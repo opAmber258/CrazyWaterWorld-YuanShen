@@ -98,4 +98,35 @@ public final class ShipyardPalette {
         }
         return Category.EQUIPMENT;
     }
+
+    /** 判断该方块是否可用于满足指定的船厂校验条件（用于“跟踪条件 → 方块库高亮”）。 */
+    public static boolean satisfiesRequirement(BlockState state, String reqId) {
+        if (state == null || reqId == null || reqId.isEmpty()) {
+            return false;
+        }
+        return switch (reqId) {
+            case "core", "helm" -> state.is(ModShipBlocks.NAVIGATION_TERMINAL.get())
+                    || state.is(ModShipBlocks.SONAR.get());
+            case "reactor" -> state.is(ModBlocks.REACTOR.get());
+            case "engine" -> state.is(ModBlocks.ENGINE.get());
+            case "pump" -> state.is(ModBlocks.DRAIN_PUMP.get())
+                    || state.is(ModBlocks.SMALL_PUMP.get());
+            case "ballast" -> state.is(ModBlocks.BALLAST_PUMP.get());
+            case "oxygen" -> state.is(ModBlocks.OXYGEN_GENERATOR.get())
+                    || state.is(ModBlocks.VENT.get());
+            case "doors" -> state.is(ModShipBlocks.BULKHEAD_DOOR.get())
+                    || state.is(ModShipBlocks.HATCH.get())
+                    || state.is(ModShipBlocks.HATCH_LADDER.get());
+            case "power" -> state.is(ModBlocks.REACTOR.get())
+                    || state.is(ModBlocks.BATTERY.get())
+                    || state.is(ModBlocks.SUPERCAPACITOR.get())
+                    || state.is(ModBlocks.JUNCTION_BOX.get());
+            case "sealed" -> state.getBlock() instanceof HullBlock
+                    || state.is(ModShipBlocks.BULKHEAD_DOOR.get())
+                    || state.is(ModShipBlocks.HATCH.get())
+                    || state.is(ModShipBlocks.HATCH_LADDER.get());
+            case "structure" -> state.getBlock() instanceof HullBlock;
+            default -> false;
+        };
+    }
 }

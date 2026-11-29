@@ -26,12 +26,14 @@ public final class ShipyardGridRenderer {
 
     @SubscribeEvent
     public static void onRenderStage(RenderLevelStageEvent event) {
+        boolean inEditor = ShipyardClient.editorActive();
+        boolean inFirstPerson = ShipyardClient.firstPersonActive();
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS
-                || !ShipyardClient.editorActive()) {
+                || (!inEditor && !inFirstPerson)) {
             return;
         }
         byte mirror = ShipyardClient.mirrorAxis();
-        boolean drawGrid = ShipyardClient.gridMode() != ShipyardClient.GridMode.OFF;
+        boolean drawGrid = inEditor && ShipyardClient.gridMode() != ShipyardClient.GridMode.OFF;
         if (!drawGrid && mirror == ShipyardShapes.MIRROR_NONE) {
             return;
         }
@@ -47,34 +49,39 @@ public final class ShipyardGridRenderer {
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableCull();
 
-        double lw = Mth.clamp(ShipyardClient.distance() * 0.0008D, 0.012D, 0.06D);
+        double intensityScale = switch (ShipyardClient.gridIntensity()) {
+            case 0 -> 0.72D;
+            case 2 -> 1.38D;
+            default -> 1.05D;
+        };
+        double lw = Mth.clamp(ShipyardClient.distance() * 0.00145D, 0.022D, 0.085D) * (0.85D + 0.15D * intensityScale);
         ShipyardStatePacket state = ShipyardClient.state();
 
         if (drawGrid) {
-            boolean global = ShipyardClient.gridMode() == ShipyardClient.GridMode.GLOBAL;
-            int radius = global ? 128 : 32;
-            int step = global ? 4 : 1;
+            int radius = ShipyardClient.gridRadius();
+            int step = 1; // 始终使用清晰的单方块网格
+            boolean global = ShipyardClient.gridIntensity() == 2;
             ShipyardClient.ViewMode view = ShipyardClient.viewMode();
             if (view == ShipyardClient.ViewMode.FRONT || view == ShipyardClient.ViewMode.BACK) {
                 double z = Math.floor(ShipyardClient.focus().z) + 0.5D;
-                int cx = Math.floorDiv(Mth.floor(ShipyardClient.focus().x), step) * step;
-                int cy = Math.floorDiv(Mth.floor(ShipyardClient.focus().y), step) * step;
+                int cx = Mth.floor(ShipyardClient.focus().x);
+                int cy = Mth.floor(ShipyardClient.focus().y);
                 drawFrontGrid(vertices, matrix, camera, cx, cy, z, radius, step, global, lw);
             } else if (view == ShipyardClient.ViewMode.SIDE || view == ShipyardClient.ViewMode.LEFT) {
                 double x = Math.floor(ShipyardClient.focus().x) + 0.5D;
-                int cy = Math.floorDiv(Mth.floor(ShipyardClient.focus().y), step) * step;
-                int cz = Math.floorDiv(Mth.floor(ShipyardClient.focus().z), step) * step;
+                int cy = Mth.floor(ShipyardClient.focus().y);
+                int cz = Mth.floor(ShipyardClient.focus().z);
                 drawSideGrid(vertices, matrix, camera, x, cy, cz, radius, step, global, lw);
             } else {
                 BlockPos target = ShipyardClient.target();
                 BlockPos center = target != null ? target : BlockPos.containing(ShipyardClient.focus());
-                int centerX = Math.floorDiv(center.getX(), step) * step;
-                int centerZ = Math.floorDiv(center.getZ(), step) * step;
-                double y = ShipyardClient.workPlaneY() + 0.004D;
+                int centerX = center.getX();
+                int centerZ = center.getZ();
+                double y = ShipyardClient.workPlaneY() + 0.008D;
                 drawHorizontalGrid(vertices, matrix, camera, centerX, centerZ, y, radius, step, global, lw);
                 if (state != null) {
                     drawOriginAxes(vertices, matrix, camera, state, centerX, centerZ,
-                            y + 0.003D, radius, lw * 1.7D);
+                            y + 0.004D, radius, lw * 1.8D);
                 }
             }
         }
@@ -90,10 +97,12 @@ public final class ShipyardGridRenderer {
 
     private static void drawHorizontalGrid(VertexConsumer vertices, Matrix4f matrix, Vec3 camera,
                                            int centerX, int centerZ, double y,
-                                           int radius, int step, boolean global, double lw) {
-        float baseR = global ? 0.52F : 0.62F;
-        float baseG = global ? 0.72F : 0.82F;
-        float baseB = global ? 0.88F : 1.00F;
+                                           int radius, int step, boolean highContrast, double lw) {
+        float baseR = highContrast ? 0.80F : 0.68F;
+        float baseG = highContrast ? 0.94F : 0.88F;
+        float baseB = 1.00F;
+        float minorBase = ShipyardClient.gridIntensity() == 0 ? 0.34F : highContrast ? 0.68F : 0.50F;
+        float majorBase = ShipyardClient.gridIntensity() == 0 ? 0.62F : highContrast ? 0.96F : 0.84F;
         for (int i = -radius; i <= radius; i += step) {
             float f = fade(i, radius);
             if (f <= 0.02F) {
@@ -101,15 +110,15 @@ public final class ShipyardGridRenderer {
             }
             int wx = centerX + i;
             boolean majorX = Math.floorMod(wx, 4) == 0;
-            double wX = majorX ? lw * 1.4D : lw;
-            float aX = f * (majorX ? 0.55F : 0.26F);
+            double wX = majorX ? lw * 1.45D : lw;
+            float aX = Math.min(1.0F, f * (majorX ? majorBase : minorBase));
             quadXZ(vertices, matrix, camera, wx - wX, centerZ - radius, wx + wX, centerZ + radius,
                     y, baseR, baseG, baseB, aX);
 
             int wz = centerZ + i;
             boolean majorZ = Math.floorMod(wz, 4) == 0;
-            double wZ = majorZ ? lw * 1.4D : lw;
-            float aZ = f * (majorZ ? 0.55F : 0.26F);
+            double wZ = majorZ ? lw * 1.45D : lw;
+            float aZ = Math.min(1.0F, f * (majorZ ? majorBase : minorBase));
             quadXZ(vertices, matrix, camera, centerX - radius, wz - wZ, centerX + radius, wz + wZ,
                     y, baseR, baseG, baseB, aZ);
         }
@@ -132,10 +141,12 @@ public final class ShipyardGridRenderer {
 
     private static void drawFrontGrid(VertexConsumer vertices, Matrix4f matrix, Vec3 camera,
                                       int cx, int cy, double z, int radius, int step,
-                                      boolean global, double lw) {
-        float r = global ? 0.52F : 0.62F;
-        float g = global ? 0.72F : 0.82F;
-        float b = global ? 0.88F : 1.00F;
+                                      boolean highContrast, double lw) {
+        float r = highContrast ? 0.80F : 0.68F;
+        float g = highContrast ? 0.94F : 0.88F;
+        float b = 1.00F;
+        float minorBase = ShipyardClient.gridIntensity() == 0 ? 0.34F : highContrast ? 0.68F : 0.50F;
+        float majorBase = ShipyardClient.gridIntensity() == 0 ? 0.62F : highContrast ? 0.96F : 0.84F;
         for (int i = -radius; i <= radius; i += step) {
             float f = fade(i, radius);
             if (f <= 0.02F) {
@@ -143,8 +154,8 @@ public final class ShipyardGridRenderer {
             }
             int wx = cx + i;
             boolean majorX = Math.floorMod(wx, 4) == 0;
-            double wX = majorX ? lw * 1.4D : lw;
-            float aX = f * (majorX ? 0.55F : 0.26F);
+            double wX = majorX ? lw * 1.45D : lw;
+            float aX = Math.min(1.0F, f * (majorX ? majorBase : minorBase));
             quad4(vertices, matrix, camera,
                     wx - wX, cy - radius, z, wx + wX, cy - radius, z,
                     wx + wX, cy + radius, z, wx - wX, cy + radius, z,
@@ -152,8 +163,8 @@ public final class ShipyardGridRenderer {
 
             int wy = cy + i;
             boolean majorY = Math.floorMod(wy, 4) == 0;
-            double wY = majorY ? lw * 1.4D : lw;
-            float aY = f * (majorY ? 0.55F : 0.26F);
+            double wY = majorY ? lw * 1.45D : lw;
+            float aY = Math.min(1.0F, f * (majorY ? majorBase : minorBase));
             quad4(vertices, matrix, camera,
                     cx - radius, wy - wY, z, cx + radius, wy - wY, z,
                     cx + radius, wy + wY, z, cx - radius, wy + wY, z,
@@ -163,10 +174,12 @@ public final class ShipyardGridRenderer {
 
     private static void drawSideGrid(VertexConsumer vertices, Matrix4f matrix, Vec3 camera,
                                      double x, int cy, int cz, int radius, int step,
-                                     boolean global, double lw) {
-        float r = global ? 0.52F : 0.62F;
-        float g = global ? 0.72F : 0.82F;
-        float b = global ? 0.88F : 1.00F;
+                                     boolean highContrast, double lw) {
+        float r = highContrast ? 0.80F : 0.68F;
+        float g = highContrast ? 0.94F : 0.88F;
+        float b = 1.00F;
+        float minorBase = ShipyardClient.gridIntensity() == 0 ? 0.34F : highContrast ? 0.68F : 0.50F;
+        float majorBase = ShipyardClient.gridIntensity() == 0 ? 0.62F : highContrast ? 0.96F : 0.84F;
         for (int i = -radius; i <= radius; i += step) {
             float f = fade(i, radius);
             if (f <= 0.02F) {
@@ -174,8 +187,8 @@ public final class ShipyardGridRenderer {
             }
             int wz = cz + i;
             boolean majorZ = Math.floorMod(wz, 4) == 0;
-            double wZ = majorZ ? lw * 1.4D : lw;
-            float aZ = f * (majorZ ? 0.55F : 0.26F);
+            double wZ = majorZ ? lw * 1.45D : lw;
+            float aZ = Math.min(1.0F, f * (majorZ ? majorBase : minorBase));
             quad4(vertices, matrix, camera,
                     x, cy - radius, wz - wZ, x, cy - radius, wz + wZ,
                     x, cy + radius, wz + wZ, x, cy + radius, wz - wZ,
@@ -183,8 +196,8 @@ public final class ShipyardGridRenderer {
 
             int wy = cy + i;
             boolean majorY = Math.floorMod(wy, 4) == 0;
-            double wY = majorY ? lw * 1.4D : lw;
-            float aY = f * (majorY ? 0.55F : 0.26F);
+            double wY = majorY ? lw * 1.45D : lw;
+            float aY = Math.min(1.0F, f * (majorY ? majorBase : minorBase));
             quad4(vertices, matrix, camera,
                     x, wy - wY, cz - radius, x, wy - wY, cz + radius,
                     x, wy + wY, cz + radius, x, wy + wY, cz - radius,
@@ -240,8 +253,8 @@ public final class ShipyardGridRenderer {
 
     private static float fade(int offset, int radius) {
         double dist = Math.abs((double) offset) / Math.max(1, radius);
-        double value = 1.0D - dist;
-        return (float) Math.max(0.0D, Math.min(1.0D, value * value));
+        double value = 1.0D - dist * 0.68D;
+        return (float) Math.max(0.0D, Math.min(1.0D, value));
     }
 
     private static void vertex(VertexConsumer vertices, Matrix4f matrix, Vec3 camera,

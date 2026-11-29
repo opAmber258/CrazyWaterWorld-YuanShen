@@ -47,7 +47,8 @@ public final class ModNetwork {
     // 47：支持椭球艇壳/材质替换刷（ShipyardFillPacket 过滤状态）及船体包围盒标尺坐标。
     // 48-49：ShipyardStatusPacket 增加舱室着色/潜艇压载与供电预算/连线拓扑，新增 ShipyardWirePacket。
     // 50：TurretFirePacket 同步电磁炮的扳机按下与松开（本分支在 43 基础上引入，合并造船厂后顺延到 50）。
-    private static final String PROTOCOL = "50";
+    // 51：ShipyardLibraryActionPacket 扩展重命名/复制/校验与所有权操作码（action 6–9）。
+    private static final String PROTOCOL = "51";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

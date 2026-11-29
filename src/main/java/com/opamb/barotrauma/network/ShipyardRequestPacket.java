@@ -9,8 +9,10 @@ import net.minecraftforge.network.NetworkEvent;
 
 import java.util.function.Supplier;
 
-/** 客户端 → 服务端：打开编辑器时请求当前地块状态。 */
+/** 客户端 → 服务端：打开编辑器时请求当前地块状态（带 500ms 节流防止空包刷全量校验）。 */
 public record ShipyardRequestPacket() {
+
+    private static final java.util.Map<java.util.UUID, Long> LAST_REQ_MS = new java.util.concurrent.ConcurrentHashMap<>();
 
     public void encode(FriendlyByteBuf buf) {
     }
@@ -27,6 +29,12 @@ public record ShipyardRequestPacket() {
                     || !level.dimension().equals(ModDimensions.SHIPYARD)) {
                 return;
             }
+            long now = System.currentTimeMillis();
+            Long prev = LAST_REQ_MS.get(player.getUUID());
+            if (prev != null && now - prev < 500L) {
+                return;
+            }
+            LAST_REQ_MS.put(player.getUUID(), now);
             ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).plot(player.getUUID());
             if (plot != null) {
                 ModNetwork.sendToPlayer(player, ShipyardStatePacket.of(plot));

@@ -90,11 +90,13 @@ public record ShipyardStatusPacket(int blocks, int sizeX, int sizeY, int sizeZ,
         int openPockets = buf.readVarInt();
         boolean connected = buf.readBoolean();
         boolean sealed = buf.readBoolean();
-        int count = buf.readVarInt();
+        int count = Math.min(64, Math.max(0, buf.readVarInt()));
+        ShipyardValidator.State[] states = ShipyardValidator.State.values();
         List<ShipyardValidator.Requirement> requirements = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             String id = buf.readUtf(32);
-            ShipyardValidator.State state = ShipyardValidator.State.values()[buf.readByte()];
+            int ord = buf.readByte() & 0xFF;
+            ShipyardValidator.State state = ord < states.length ? states[ord] : ShipyardValidator.State.MISSING;
             String detail = buf.readUtf(256);
             BlockPos target = buf.readBoolean() ? buf.readBlockPos() : null;
             requirements.add(new ShipyardValidator.Requirement(id, state, detail, target));

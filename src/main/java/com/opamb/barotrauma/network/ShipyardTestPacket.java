@@ -26,10 +26,10 @@ public record ShipyardTestPacket(boolean start) {
             if (player == null) {
                 return;
             }
-            if (player.level().dimension().equals(ModDimensions.SHIPYARD_TEST)) {
-                ShipyardTestService.stop(player);
-            } else if (start) {
-                ShipyardTestService.start(player);
+            if (start) {
+                if (!player.level().dimension().equals(ModDimensions.SHIPYARD_TEST)) {
+                    ShipyardTestService.start(player);
+                }
             } else {
                 ShipyardTestService.stop(player);
             }

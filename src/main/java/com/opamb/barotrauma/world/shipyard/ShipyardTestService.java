@@ -34,6 +34,12 @@ public final class ShipyardTestService {
     private static final int IMMEDIATE_VOLUME_LIMIT = 16384;
     private static final int BATCH_CLEAN_LIMIT = 8192;
     private static final java.util.Queue<CleanTask> CLEAN_QUEUE = new java.util.ArrayDeque<>();
+    private static PendingLaunch pendingLaunch;
+
+    private record PendingLaunch(java.util.UUID playerUuid, ServerLevel testLevel,
+                                 StructureTemplate template, BlockPos origin,
+                                 int sizeX, int sizeY, int sizeZ) {
+    }
 
     private ShipyardTestService() {
     }
@@ -46,6 +52,11 @@ public final class ShipyardTestService {
         if (!(player.level() instanceof ServerLevel level)
                 || !level.dimension().equals(ModDimensions.SHIPYARD)) {
             player.displayClientMessage(Component.translatable("shipyard.test.only_editor")
+                    .withStyle(ChatFormatting.RED), false);
+            return false;
+        }
+        if (pendingLaunch != null) {
+            player.displayClientMessage(Component.translatable("shipyard.test.busy")
                     .withStyle(ChatFormatting.RED), false);
             return false;
         }
@@ -97,16 +108,49 @@ public final class ShipyardTestService {
                 new Vec3i(sizeX, sizeY, sizeZ), false, Blocks.AIR);
         BlockPos origin = new BlockPos(ModDimensions.SHIPYARD_TEST_ORIGIN_X - sizeX / 2,
                 TEST_Y, ModDimensions.SHIPYARD_TEST_ORIGIN_Z - sizeZ / 2);
-        flushCleanups();
+
+        // 两阶段起航：先把前置清场全部做完，再 placeInWorld + launch，
+        // 避免大船分 tick 清场任务在 launch 之后把刚挂载的声纳/泵/堆/引擎交互代理删掉。
+        ShipGeometry.Bounds clearBounds = new ShipGeometry.Bounds(
+                origin.getX() - 2, origin.getY() - 4, origin.getZ() - 2,
+                origin.getX() + sizeX + 1, origin.getY() + sizeY + 1, origin.getZ() + sizeZ + 1);
+        clear(test, clearBounds);
+
+        PendingLaunch launch = new PendingLaunch(player.getUUID(), test, template, origin, sizeX, sizeY, sizeZ);
+        if (!CLEAN_QUEUE.isEmpty()) {
+            pendingLaunch = launch;
+            player.displayClientMessage(Component.literal("正在分批清理试航海域，清理完成后自动起航…")
+                    .withStyle(ChatFormatting.AQUA), false);
+            return true;
+        }
+        return finishLaunch(server, launch);
+    }
+
+    private static boolean finishLaunch(MinecraftServer server, PendingLaunch launch) {
+        ServerPlayer player = server.getPlayerList().getPlayer(launch.playerUuid());
+        ServerLevel shipyard = server.getLevel(ModDimensions.SHIPYARD);
+        if (player == null || shipyard == null) {
+            return false;
+        }
+        ShipyardSavedData data = ShipyardSavedData.get(shipyard);
+        if (VsPilot.hasShip()) {
+            player.displayClientMessage(Component.translatable("shipyard.test.ship_exists")
+                    .withStyle(ChatFormatting.RED), false);
+            return false;
+        }
+        ServerLevel test = launch.testLevel();
+        BlockPos origin = launch.origin();
+        int sizeX = launch.sizeX();
+        int sizeY = launch.sizeY();
+        int sizeZ = launch.sizeZ();
+
         // 兼容旧存档：此前生成的试航区块没有水，先在船体周围补一圈海水。
         fillWater(test, origin, sizeX, sizeZ, 12);
-        clear(test, new ShipGeometry.Bounds(origin.getX() - 2, origin.getY() - 4, origin.getZ() - 2,
-                origin.getX() + sizeX + 1, origin.getY() + sizeY + 1, origin.getZ() + sizeZ + 1));
-        template.placeInWorld(test, origin, origin, new StructurePlaceSettings(),
+        launch.template().placeInWorld(test, origin, origin, new StructurePlaceSettings(),
                 test.random, Block.UPDATE_ALL);
 
-        var cores = ShipCores.coresNear(test, origin.offset(sizeX / 2, sizeY / 2, sizeZ / 2),
-                Math.max(96.0D, Math.max(sizeX, sizeZ)));
+        BlockPos mid = origin.offset(sizeX / 2, sizeY / 2, sizeZ / 2);
+        var cores = ShipCores.coresNear(test, mid, Math.max(96.0D, Math.max(sizeX, sizeZ)));
         if (cores.isEmpty()) {
             clear(test, new ShipGeometry.Bounds(origin.getX() - 2, origin.getY() - 4, origin.getZ() - 2,
                     origin.getX() + sizeX + 1, origin.getY() + sizeY + 1, origin.getZ() + sizeZ + 1));
@@ -114,7 +158,10 @@ public final class ShipyardTestService {
                     .withStyle(ChatFormatting.RED), false);
             return false;
         }
-        var core = cores.get(0);
+        // 与 ShipyardValidator 一致：取距离船体中心最近的核心，而非盲取 cores.get(0)。
+        var core = cores.stream()
+                .min(java.util.Comparator.comparingDouble(c -> c.getBlockPos().distSqr(mid)))
+                .orElse(cores.get(0));
         ShipGeometry.Bounds testBounds = new ShipGeometry.Bounds(
                 origin.getX(), origin.getY(), origin.getZ(),
                 origin.getX() + sizeX - 1, origin.getY() + sizeY - 1, origin.getZ() + sizeZ - 1);
@@ -125,17 +172,23 @@ public final class ShipyardTestService {
             Set<BlockPos> blocks = state.collectBlocks(test);
             result = VsPilot.launch(test, blocks, state, core.getBlockPos());
         } catch (RuntimeException e) {
-            // 装配中途异常时尽量拆掉半成品，避免单船锁和残留方块。
+            // 装配中途异常时尽量拆掉半成品；仅在拆船失败且实船仍在时保留试航锁以便 stop/OP 回收。
             if (VsPilot.hasShip()) {
-                VsPilot.dock(test, true);
+                try {
+                    VsPilot.dock(test, true);
+                } catch (RuntimeException ignored) {
+                }
             }
             if (VsPilot.hasShip()) {
                 data.beginTest(player.getUUID(), origin.getX(), origin.getY(), origin.getZ(),
                         origin.getX() + sizeX - 1, origin.getY() + sizeY - 1, origin.getZ() + sizeZ - 1);
+            } else {
+                data.endTest();
             }
             clear(test, new ShipGeometry.Bounds(origin.getX() - 2, origin.getY() - 4, origin.getZ() - 2,
                     origin.getX() + sizeX + 1, origin.getY() + sizeY + 1, origin.getZ() + sizeZ + 1));
-            player.displayClientMessage(Component.translatable("shipyard.test.failed", e.getMessage())
+            player.displayClientMessage(Component.translatable("shipyard.test.failed",
+                    e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())
                     .withStyle(ChatFormatting.RED), false);
             return false;
         }
@@ -168,10 +221,22 @@ public final class ShipyardTestService {
             return false;
         }
         ShipyardSavedData data = ShipyardSavedData.get(shipyard);
-        if (data.testOwner() == null || !data.testOwner().equals(player.getUUID())) {
+        boolean isOwner = data.testOwner() != null && data.testOwner().equals(player.getUUID());
+        boolean isOp = player.hasPermissions(2);
+        boolean stuckWithoutShip = !VsPilot.hasShip()
+                && player.level().dimension().equals(ModDimensions.SHIPYARD_TEST);
+        boolean orphanRecovery = data.testOwner() == null && VsPilot.hasShip()
+                && (player.level().dimension().equals(ModDimensions.SHIPYARD_TEST) || isOp);
+        if (!isOwner && !isOp && !orphanRecovery && !stuckWithoutShip) {
             player.displayClientMessage(Component.translatable("shipyard.test.not_owner")
                     .withStyle(ChatFormatting.RED), false);
             return false;
+        }
+        // 非 owner 玩家在无船状态下滞留试航维度时，直接安全送回各自地块/主世界。
+        if (stuckWithoutShip && !isOwner && !isOp && data.testOwner() == null) {
+            teleportBackSafely(server, shipyard, data, player);
+            player.displayClientMessage(Component.translatable("shipyard.test.stopped"), false);
+            return true;
         }
         // dock 之前记下船当前的位置/尺寸：船可能已经驶离起点很远。
         var shipState = VsPilot.state();
@@ -203,28 +268,38 @@ public final class ShipyardTestService {
             clear(test, new ShipGeometry.Bounds(cx - shipRadius, cy - shipRadius, cz - shipRadius,
                     cx + shipRadius, cy + shipRadius, cz + shipRadius));
         }
-        // 测试维度只应该存在测试船和玩家；实体/掉落物/其他玩家都不应泄漏到下次试航。
-        ShipyardSavedData.Plot plot = data.plot(player.getUUID());
-        BlockPos center = plot == null ? new BlockPos(ModDimensions.SHIPYARD_TEST_ORIGIN_X, test.getMinBuildHeight() + 8,
-                ModDimensions.SHIPYARD_TEST_ORIGIN_Z) : ShipyardPlot.center(plot);
+        // 测试维度只应该存在测试船和玩家；每个玩家送回各自地块（无地块则送主世界出生点），不再塞进他人地块或虚空。
         java.util.List<net.minecraft.world.entity.Entity> entities = new java.util.ArrayList<>();
         test.getAllEntities().forEach(entities::add);
         for (net.minecraft.world.entity.Entity entity : entities) {
             if (entity instanceof ServerPlayer other) {
-                other.teleportTo(shipyard, center.getX() + 0.5D, center.getY() + 2.0D,
-                        center.getZ() + 0.5D, 0.0F, 15.0F);
+                teleportBackSafely(server, shipyard, data, other);
             } else {
                 entity.discard();
             }
         }
         data.endTest();
-        if (plot != null) {
-            player.teleportTo(shipyard, center.getX() + 0.5D, center.getY() + 2.0D,
-                    center.getZ() + 0.5D, 0.0F, 15.0F);
-            ModNetwork.sendToPlayer(player, ShipyardStatePacket.of(plot));
+        if (player.level().dimension().equals(ModDimensions.SHIPYARD_TEST)) {
+            teleportBackSafely(server, shipyard, data, player);
         }
         player.displayClientMessage(Component.translatable("shipyard.test.stopped"), false);
         return true;
+    }
+
+    private static void teleportBackSafely(MinecraftServer server, ServerLevel shipyard,
+                                           ShipyardSavedData data, ServerPlayer target) {
+        ShipyardSavedData.Plot ownPlot = data.plot(target.getUUID());
+        if (ownPlot != null) {
+            BlockPos center = ShipyardPlot.center(ownPlot);
+            target.teleportTo(shipyard, center.getX() + 0.5D, center.getY() + 2.0D,
+                    center.getZ() + 0.5D, 0.0F, 15.0F);
+            ModNetwork.sendToPlayer(target, ShipyardStatePacket.of(ownPlot));
+            return;
+        }
+        ServerLevel overworld = server.overworld();
+        BlockPos spawn = overworld.getSharedSpawnPos();
+        target.teleportTo(overworld, spawn.getX() + 0.5D, spawn.getY() + 1.0D,
+                spawn.getZ() + 0.5D, 0.0F, 0.0F);
     }
 
     private static void fillWater(ServerLevel level, BlockPos origin, int sizeX, int sizeZ, int margin) {
@@ -258,15 +333,12 @@ public final class ShipyardTestService {
 
     public static void clearPendingCleanups() {
         CLEAN_QUEUE.clear();
+        pendingLaunch = null;
     }
 
-    private static void flushCleanups() {
-        BlockState water = Blocks.WATER.defaultBlockState();
-        while (!CLEAN_QUEUE.isEmpty()) {
-            CleanTask task = CLEAN_QUEUE.poll();
-            while (!task.done()) {
-                task.step(BATCH_CLEAN_LIMIT, water);
-            }
+    public static void cancelPendingLaunch(java.util.UUID playerUuid) {
+        if (playerUuid != null && pendingLaunch != null && playerUuid.equals(pendingLaunch.playerUuid())) {
+            pendingLaunch = null;
         }
     }
 
@@ -279,6 +351,12 @@ public final class ShipyardTestService {
             if (task.done()) {
                 CLEAN_QUEUE.poll();
             }
+        }
+        if (CLEAN_QUEUE.isEmpty() && pendingLaunch != null) {
+            PendingLaunch ready = pendingLaunch;
+            pendingLaunch = null;
+            MinecraftServer server = ready.testLevel().getServer();
+            finishLaunch(server, ready);
         }
     }
 

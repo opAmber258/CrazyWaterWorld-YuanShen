@@ -231,6 +231,13 @@ public final class ShipyardSavedData extends SavedData {
             maxZ = z + 4;
         }
 
+        /** 新开潜艇工程时清空关联船库 ID、脏标记并重置扫描包围盒。 */
+        public void resetForNewProject() {
+            this.shipId = "";
+            this.dirty = false;
+            resetBounds();
+        }
+
         public void expand(net.minecraft.core.BlockPos pos) {
             int r = com.opamb.barotrauma.world.ModDimensions.SHIPYARD_PLOT_RADIUS;
             minX = Math.max(originX - r, Math.min(minX, pos.getX()));

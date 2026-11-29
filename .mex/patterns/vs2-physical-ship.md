@@ -52,7 +52,7 @@ mex:
 - **不要在 `ship/vs/` 之外 import VS2 类**；未安装 VS2 的服务器会类加载失败。
 - **物理船上右键交互必须用 `sonar_proxy`**：VS2 2.4.11 不做方块交互坐标重映射，原声纳方块在船坞坐标里，直接右键不到。
 - **`VsPilot` 是单例**：同一时刻只能管理一艘物理船；多船支持尚未实现。
-- **没有持久化**：服务器重启后 `VsPilot` 状态为空；旧船不会被认领，测试请用新世界重新 launch。
+- **没有持久化**：服务器重启后 `VsPilot` 状态为空；旧船不会被认领，测试请用新世界重新 launch。在 `barotrauma:shipyard_test` 试航维度中，玩家登出或服务器停止时 `ShipyardManager` 会自动停泊并释放试航锁，重登滞留玩家会被安全送回船厂；执行 `/barotrauma ship vs dock` 也会联动 `ShipyardTestService.stop`。
 - 空气海域下 `ShipVolumeGuard` / `LevelFluidGuardMixin` 仍保留，但主要用于旧存档兼容；不要因此往海里放真实水。
 - `VsState.offsetX/Y/Z` 是装配坐标到世界坐标的偏移；水面、干湿判定和 HUD 都依赖它，修改移动逻辑时不要绕过它。
 
