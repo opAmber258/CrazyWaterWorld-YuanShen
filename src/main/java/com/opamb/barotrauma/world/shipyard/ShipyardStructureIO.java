@@ -165,7 +165,16 @@ public final class ShipyardStructureIO {
                 }
             } catch (RuntimeException e) {
                 if (backup != null) {
-                    clearAbovePlatform(level, plot, origin, size);
+                    // 回滚时同步清理失败放置区并取消任何后台清场任务，防止后台任务误删刚恢复的旧船备份。
+                    ShipyardServer.cancelPlotClears(plot.index);
+                    for (BlockPos pos : BlockPos.betweenClosed(
+                            origin.getX() - 1, plot.originY(), origin.getZ() - 1,
+                            origin.getX() + size.getX(), origin.getY() + size.getY(), origin.getZ() + size.getZ())) {
+                        if (level.hasChunkAt(pos) && !level.getBlockState(pos).isAir()) {
+                            level.setBlock(pos, Blocks.AIR.defaultBlockState(),
+                                    Block.UPDATE_CLIENTS | Block.UPDATE_SUPPRESS_DROPS);
+                        }
+                    }
                     backup.placeInWorld(level, backupPos, backupPos,
                             new StructurePlaceSettings(), level.random, Block.UPDATE_ALL);
                 }
@@ -312,14 +321,22 @@ public final class ShipyardStructureIO {
 
     private static void clearAbovePlatform(ServerLevel level, ShipyardSavedData.Plot plot,
                                            BlockPos origin, Vec3i size) {
-        // 先取消该地块残留的异步清场任务，防止旧任务在载入后误删新蓝图方块。
-        ShipyardServer.cancelPlotClears(plot.index);
+        // 先吸收并取消该地块残留的异步清场范围，避免快速连续载入（大船 A → 小船 C）时丢弃 A 的外围清理。
+        int[] prevPending = ShipyardServer.takePendingClearBounds(plot.index);
         int minX = Math.min(plot.minX, origin.getX()) - 1;
         int minZ = Math.min(plot.minZ, origin.getZ()) - 1;
         int maxX = Math.max(plot.maxX, origin.getX() + size.getX()) + 1;
         int maxZ = Math.max(plot.maxZ, origin.getZ() + size.getZ()) + 1;
         int minY = plot.originY();
         int maxY = Math.max(plot.maxY, origin.getY() + size.getY()) + 1;
+        if (prevPending != null) {
+            minX = Math.min(minX, prevPending[0]);
+            minY = Math.min(minY, Math.max(plot.originY(), prevPending[1]));
+            minZ = Math.min(minZ, prevPending[2]);
+            maxX = Math.max(maxX, prevPending[3]);
+            maxY = Math.max(maxY, prevPending[4]);
+            maxZ = Math.max(maxZ, prevPending[5]);
+        }
         long vol = (long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
         if (vol <= 131_072L) {
             for (BlockPos pos : BlockPos.betweenClosed(minX, minY, minZ, maxX, maxY, maxZ)) {

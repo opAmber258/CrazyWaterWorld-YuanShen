@@ -105,7 +105,11 @@ public final class ShipyardLibraryServer {
         }
         String shipName = ShipLibrary.clip(name == null || name.isBlank()
                 ? "ship_" + plot.index : name);
-        String shipId = uniqueId(slug(shipName), shipName, forceNewId ? "" : plot.shipId);
+        // 普通保存优先复用当前绑定的有效档案 ID（避免另存/改名后每次保存又派生新 ID），仅另存或未绑定时分配新 ID。
+        String shipId = (!forceNewId && ShipLibrary.validId(plot.shipId)
+                && Files.isDirectory(ShipLibrary.directory(plot.shipId)))
+                ? plot.shipId
+                : uniqueId(slug(shipName), shipName, forceNewId ? "" : plot.shipId);
         boolean ok = false;
         if (canModify(player, shipId)) {
             ShipyardValidator.Report report = ShipyardValidator.validate(level, plot);
@@ -174,9 +178,10 @@ public final class ShipyardLibraryServer {
         String newId = uniqueId(slug(newName), newName, "");
         try {
             Path dstDir = ShipLibrary.directory(newId);
-            Files.createDirectories(dstDir);
-            Files.copy(srcNbt, ShipLibrary.structurePath(newId),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.createDirectories(dstDir.getParent());
+            // 独占创建目标目录，绝不覆盖已有蓝图条目。
+            Files.createDirectory(dstDir);
+            Files.copy(srcNbt, ShipLibrary.structurePath(newId));
             ShipLibrary.Entry copy = new ShipLibrary.Entry(
                     newId, newName, existing.sizeX(), existing.sizeY(), existing.sizeZ(),
                     existing.blocks(), existing.devices(), System.currentTimeMillis(), dstDir,
@@ -265,9 +270,16 @@ public final class ShipyardLibraryServer {
                 return candidate;
             }
         }
-        String fallback = (base.length() + 8 > 64 ? base.substring(0, 56) : base)
-                + "_" + System.currentTimeMillis() % 100_000L;
-        return fallback;
+        for (int attempt = 0; attempt < 64; attempt++) {
+            String suffix = "_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+            String candidate = (base.length() + suffix.length() > 64
+                    ? base.substring(0, 64 - suffix.length()) : base) + suffix;
+            if (!Files.exists(ShipLibrary.directory(candidate))) {
+                return candidate;
+            }
+        }
+        return (base.length() + 14 > 64 ? base.substring(0, 50) : base)
+                + "_" + Long.toHexString(System.nanoTime());
     }
 
     private static boolean canModify(ServerPlayer player, String id) {

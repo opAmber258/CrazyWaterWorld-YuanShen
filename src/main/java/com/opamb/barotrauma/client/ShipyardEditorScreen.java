@@ -360,9 +360,6 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         syncSearchLayout();
         List<ShipyardPalette.Entry> entries = filtered();
         ShipyardPalette.Entry activeEntry = activeEntry(entries);
-        if (activeEntry != null) {
-            ShipyardClient.setSelectedEntry(activeEntry);
-        }
 
         boolean overUi = overUiScreen(lastScreenX, lastScreenY);
         ShipyardClient.setPointerOverUi(overUi);
@@ -2500,7 +2497,7 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         if (dragPaintActive && button == 1) {
             if (ShipyardClient.toolMode() != ShipyardClient.ToolMode.SINGLE
                     || workspaceTab != WorkspaceTab.BUILD
-                    || ShipyardClient.isPointerOverUi()) {
+                    || overUiScreen((int) screenX, (int) screenY)) {
                 dragPaintActive = false;
                 lastPaintedPos = null;
                 return true;
@@ -3098,8 +3095,12 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         for (ShipyardClient.ClipboardBlock block : rotated) {
             net.minecraft.nbt.CompoundTag stTag = NbtUtils.writeBlockState(block.state());
             if (block.beTag() != null && !block.beTag().isEmpty()) {
-                stTag.put(com.opamb.barotrauma.world.shipyard.ShipyardServer.PASTE_BE_KEY,
-                        block.beTag().copy());
+                net.minecraft.nbt.CompoundTag beCopy = block.beTag().copy();
+                // 粘贴副本不能静默沿用源设备的绝对接线盒坐标，避免与原船共用接线盒或在旋转/镜像后错绑。
+                beCopy.remove("PowerBox");
+                if (!beCopy.isEmpty()) {
+                    stTag.put(com.opamb.barotrauma.world.shipyard.ShipyardServer.PASTE_BE_KEY, beCopy);
+                }
             }
             entries.add(new ShipyardPastePacket.Entry(block.rel(), stTag));
         }

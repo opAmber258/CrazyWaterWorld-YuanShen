@@ -92,7 +92,10 @@ public final class ShipyardPlot {
                         && Math.abs(pos.getZ() - center.getZ()) <= PLATFORM_HALF) {
                     continue;
                 }
-                if (level.hasChunkAt(pos) && !level.getBlockState(pos).isAir()) {
+                if (!level.hasChunkAt(pos)) {
+                    level.getChunk(pos.getX() >> 4, pos.getZ() >> 4);
+                }
+                if (!level.getBlockState(pos).isAir()) {
                     level.removeBlock(pos, false);
                 }
             }

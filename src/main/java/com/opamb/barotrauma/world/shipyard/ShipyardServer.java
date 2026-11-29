@@ -48,7 +48,7 @@ public final class ShipyardServer {
     private static final Map<Integer, Set<BlockPos>> SCAFFOLDS = new HashMap<>();
     private static final int SYNC_SCAN_LIMIT = 65_536;
     private static final int PLOT_CLEAR_BUDGET = 8192;
-    private static final int MAX_CLEAR_QUEUE = 8;
+    private static final int MAX_CLEAR_QUEUE = 16;
     private static final int MAX_PASTE_MULTIPART = 64;
     private static final int MAX_PASTE_CHANGES = 8192;
     public static final String PASTE_BE_KEY = "__baro_be";
@@ -61,14 +61,42 @@ public final class ShipyardServer {
         PLOT_CLEAR_QUEUE.removeIf(t -> t.plot.index == plotIndex);
     }
 
+    /** 收集并取消指定地块尚未完成的非脚手架清场外接盒，便于新载入合并旧清理范围而非静默丢弃。 */
+    public static int[] takePendingClearBounds(int plotIndex) {
+        int minX = Integer.MAX_VALUE;
+        int minY = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        boolean found = false;
+        for (PlotClearTask t : PLOT_CLEAR_QUEUE) {
+            if (t.plot.index == plotIndex && !t.scaffoldsOnly && !t.done()) {
+                minX = Math.min(minX, t.minX);
+                minY = Math.min(minY, t.minY);
+                minZ = Math.min(minZ, t.minZ);
+                maxX = Math.max(maxX, t.maxX);
+                maxY = Math.max(maxY, t.maxY);
+                maxZ = Math.max(maxZ, t.maxZ);
+                found = true;
+            }
+        }
+        cancelPlotClears(plotIndex);
+        return found ? new int[]{minX, minY, minZ, maxX, maxY, maxZ} : null;
+    }
+
+    public static boolean hasClearQueueCapacity(int needed) {
+        return PLOT_CLEAR_QUEUE.size() + needed <= MAX_CLEAR_QUEUE;
+    }
+
     /** 将大范围地块清理/脚手架清理切分到每 tick 8192 格预算，防止单包阻塞主线程。 */
-    public static void enqueuePlotClear(ServerLevel level, ShipyardSavedData.Plot plot,
-                                        int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
-                                        int skipMinX, int skipMinY, int skipMinZ,
-                                        int skipMaxX, int skipMaxY, int skipMaxZ,
-                                        boolean scaffoldsOnly) {
+    public static boolean enqueuePlotClear(ServerLevel level, ShipyardSavedData.Plot plot,
+                                           int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                           int skipMinX, int skipMinY, int skipMinZ,
+                                           int skipMaxX, int skipMaxY, int skipMaxZ,
+                                           boolean scaffoldsOnly) {
         if (level == null || plot == null) {
-            return;
+            return false;
         }
         // 裁剪到地块合法边界，避免镜像大框构造越界/永不结束任务。
         int cMinX = Math.max(plot.originX() - PLOT_RADIUS, minX);
@@ -78,20 +106,19 @@ public final class ShipyardServer {
         int cMinZ = Math.max(plot.originZ() - PLOT_RADIUS, minZ);
         int cMaxZ = Math.min(plot.originZ() + PLOT_RADIUS, maxZ);
         if (cMinX > cMaxX || cMinY > cMaxY || cMinZ > cMaxZ) {
-            return;
+            return true;
         }
+        // 绝不驱逐已接受的同地块清理任务；队列满时直接返回 false 由调用方拒绝并提示重试。
         if (PLOT_CLEAR_QUEUE.size() >= MAX_CLEAR_QUEUE) {
-            PLOT_CLEAR_QUEUE.removeIf(t -> t.plot.index == plot.index);
-            if (PLOT_CLEAR_QUEUE.size() >= MAX_CLEAR_QUEUE) {
-                return;
-            }
+            return false;
         }
         long gen = PLOT_GENERATION.getOrDefault(plot.index, 0L);
         PLOT_CLEAR_QUEUE.add(new PlotClearTask(level, plot, gen, cMinX, cMinY, cMinZ, cMaxX, cMaxY, cMaxZ,
                 skipMinX, skipMinY, skipMinZ, skipMaxX, skipMaxY, skipMaxZ, scaffoldsOnly));
+        return true;
     }
 
-    private static void protectPosFromActiveClears(int plotIndex, BlockPos pos) {
+    static void protectPosFromActiveClears(int plotIndex, BlockPos pos) {
         if (PLOT_CLEAR_QUEUE.isEmpty()) {
             return;
         }
@@ -162,7 +189,11 @@ public final class ShipyardServer {
             while (!done && count < limit) {
                 if (!(x >= skipMinX && x <= skipMaxX && y >= skipMinY && y <= skipMaxY && z >= skipMinZ && z <= skipMaxZ)) {
                     cursor.set(x, y, z);
-                    if (!protectedPos.contains(cursor) && insidePlot(plot, cursor) && level.hasChunkAt(cursor)) {
+                    if (!protectedPos.contains(cursor) && insidePlot(plot, cursor)) {
+                        // 分 tick 清场按需加载未加载区块，避免旧船外围在卸载区块中残留。
+                        if (!level.hasChunkAt(cursor)) {
+                            level.getChunk(x >> 4, z >> 4);
+                        }
                         BlockState cur = level.getBlockState(cursor);
                         if (!cur.isAir()) {
                             boolean shouldClear = scaffoldsOnly
@@ -421,6 +452,12 @@ public final class ShipyardServer {
             int maxY = Math.max(a.getY(), b.getY());
             int maxZ = Math.max(a.getZ(), b.getZ());
             if (estimate > SYNC_SCAN_LIMIT) {
+                int needed = hasMirror ? 2 : 1;
+                if (!hasClearQueueCapacity(needed)) {
+                    player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                            "后台清理队列繁忙，请稍候再试"), true);
+                    return;
+                }
                 enqueuePlotClear(level, plot, minX, minY, minZ, maxX, maxY, maxZ,
                         1, 1, 1, 0, 0, 0, false);
                 if (hasMirror) {
@@ -741,6 +778,11 @@ public final class ShipyardServer {
     /** 把一组方块变化的实际范围并入地块/核心扫描范围（含多方块副段）。 */
     private static void trackChanges(ServerLevel level, ShipyardSavedData.Plot plot,
                                      List<Change> changes) {
+        trackChanges(level, plot, changes, true);
+    }
+
+    private static void trackChanges(ServerLevel level, ShipyardSavedData.Plot plot,
+                                     List<Change> changes, boolean forward) {
         if (changes.isEmpty()) {
             return;
         }
@@ -752,12 +794,14 @@ public final class ShipyardServer {
         int maxZ = Integer.MIN_VALUE;
         for (Change change : changes) {
             BlockPos pos = change.pos();
-            if (!change.newState().isAir()) {
+            BlockState applied = forward ? change.newState() : change.oldState();
+            BlockState previous = forward ? change.oldState() : change.newState();
+            if (!applied.isAir()) {
                 protectPosFromActiveClears(plot.index, pos);
             }
-            if (isScaffold(change.newState())) {
+            if (isScaffold(applied)) {
                 SCAFFOLDS.computeIfAbsent(plot.index, k -> new HashSet<>()).add(pos.immutable());
-            } else if (isScaffold(change.oldState())) {
+            } else if (isScaffold(previous)) {
                 Set<BlockPos> set = SCAFFOLDS.get(plot.index);
                 if (set != null) {
                     set.remove(pos);
@@ -1149,7 +1193,7 @@ public final class ShipyardServer {
             syncScaffoldTracking(plot, c.pos(), c.oldState());
         }
         REDO.computeIfAbsent(player.getUUID(), key -> new ArrayDeque<>()).addFirst(batch);
-        refresh(player, level, changes);
+        refresh(player, level, changes, false);
     }
 
     private static void redo(ServerLevel level, ServerPlayer player) {
@@ -1170,7 +1214,7 @@ public final class ShipyardServer {
         while (undo.size() > 1 && (undo.size() > UNDO_LIMIT || cellCount(undo) > UNDO_CELL_LIMIT)) {
             undo.removeLast();
         }
-        refresh(player, level, changes);
+        refresh(player, level, changes, true);
     }
 
     private static void syncScaffoldTracking(ShipyardSavedData.Plot plot, BlockPos pos, BlockState resulting) {
@@ -1204,11 +1248,11 @@ public final class ShipyardServer {
         }
     }
 
-    private static void refresh(ServerPlayer player, ServerLevel level, List<Change> changes) {
+    private static void refresh(ServerPlayer player, ServerLevel level, List<Change> changes, boolean forward) {
         ShipyardSavedData data = ShipyardSavedData.get(level);
         ShipyardSavedData.Plot plot = data.plot(player.getUUID());
         if (plot != null) {
-            trackChanges(level, plot, changes);
+            trackChanges(level, plot, changes, forward);
             data.setDirty(player.getUUID(), true);
             data.setDirty();
             schedule(player, level, plot);

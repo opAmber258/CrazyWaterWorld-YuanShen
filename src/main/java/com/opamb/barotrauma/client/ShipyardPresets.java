@@ -72,7 +72,10 @@ public final class ShipyardPresets {
         String name = "我的舱室 #" + (CUSTOM.size() + 1);
         String sub = (maxX + 1) + "×" + (maxY + 1) + "×" + (maxZ + 1) + " · " + clip.size() + " 格（自定义）";
         CUSTOM.add(0, new Preset(name, sub, List.copyOf(clip), true));
-        saveCustom();
+        if (!saveCustom()) {
+            CUSTOM.remove(0);
+            return false;
+        }
         return true;
     }
 
@@ -116,8 +119,9 @@ public final class ShipyardPresets {
                     CompoundTag bTag = blocksTag.getCompound(j);
                     BlockPos rel = new BlockPos(bTag.getInt("x"), bTag.getInt("y"), bTag.getInt("z"));
                     BlockState st = NbtUtils.readBlockState(lookup, bTag.getCompound("s"));
+                    CompoundTag be = bTag.contains("be", Tag.TAG_COMPOUND) ? bTag.getCompound("be").copy() : null;
                     if (!st.isAir()) {
-                        blocks.add(new ShipyardClient.ClipboardBlock(rel, st));
+                        blocks.add(new ShipyardClient.ClipboardBlock(rel, st, be));
                     }
                 }
                 if (!blocks.isEmpty()) {
@@ -130,10 +134,10 @@ public final class ShipyardPresets {
         }
     }
 
-    private static void saveCustom() {
+    private static boolean saveCustom() {
         Path file = customFile();
         if (file == null) {
-            return;
+            return false;
         }
         if (customLoadFailed && Files.isRegularFile(file)) {
             try {
@@ -142,7 +146,7 @@ public final class ShipyardPresets {
                 customLoadFailed = false;
             } catch (IOException e) {
                 ShipyardClient.showAlertToast("无法备份损坏的预设文件，已取消保存以免丢失数据", true);
-                return;
+                return false;
             }
         }
         CompoundTag root = new CompoundTag();
@@ -158,6 +162,9 @@ public final class ShipyardPresets {
                 bTag.putInt("y", b.rel().getY());
                 bTag.putInt("z", b.rel().getZ());
                 bTag.put("s", NbtUtils.writeBlockState(b.state()));
+                if (b.beTag() != null && !b.beTag().isEmpty()) {
+                    bTag.put("be", b.beTag().copy());
+                }
                 blocksTag.add(bTag);
             }
             pTag.put("blocks", blocksTag);
@@ -171,8 +178,10 @@ public final class ShipyardPresets {
             Files.move(temp, file,
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            return true;
         } catch (IOException e) {
             ShipyardClient.showAlertToast("自定义舱室预设保存失败：" + e.getMessage(), true);
+            return false;
         }
     }
 

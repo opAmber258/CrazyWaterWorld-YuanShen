@@ -48,10 +48,22 @@ public final class ShipyardFirstPersonController {
 
     private static boolean altHeld;
     private static boolean altUsedWithScroll;
+    private static boolean suppressAttackUntilRelease;
     private static float smoothSlotIndex;
     private static long lastHudMs;
 
     private ShipyardFirstPersonController() {
+    }
+
+    @SubscribeEvent
+    public static void onClientTick(net.minecraftforge.event.TickEvent.ClientTickEvent event) {
+        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (suppressAttackUntilRelease && (mc.options == null || !mc.options.keyAttack.isDown())) {
+            suppressAttackUntilRelease = false;
+        }
     }
 
     /** 在船厂第一人称下按 E 键直接打开造船厂工程方块库，而不是原版合成格/背包。 */
@@ -321,13 +333,18 @@ public final class ShipyardFirstPersonController {
         if (event.isAttack()) {
             event.setCanceled(true);
             event.setSwingHand(false);
+            if (suppressAttackUntilRelease) {
+                return;
+            }
             if (ShipyardClient.dragActive()) {
                 ShipyardClient.cancelDrag();
+                suppressAttackUntilRelease = true;
                 ShipyardClient.showToast("已取消两点选区");
                 return;
             }
             if (ShipyardClient.wireAnchor() != null) {
                 ShipyardClient.setWireAnchor(null);
+                suppressAttackUntilRelease = true;
                 ShipyardClient.showToast("已取消连线起点");
                 return;
             }

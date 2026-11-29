@@ -53,6 +53,8 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
     private ShipyardPalette.Entry hoveredHotbarEntry;
     private ShipyardPalette.Entry carriedEntry;
     private boolean carriedFromHotbar;
+    private int carriedFromSet = -1;
+    private int carriedFromSlot = -1;
     private long carryPickMs;
     private float smoothHotbarSlot;
     private long lastRenderMs;
@@ -81,13 +83,34 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
     }
 
     private void returnCarriedHotbarIfAny() {
-        // 抓起快捷栏方块尚未放下就关闭/切换界面时自动放回原槽/空槽，避免静默丢失。
+        // 抓起快捷栏方块尚未放下就关闭/取消/切换界面时，优先放回来源套栏和原槽位，绝不覆盖其他已占槽位。
         if (carriedEntry != null && carriedFromHotbar) {
-            int slot = findQuickAssignSlot();
-            ShipyardClient.setHotbarSlot(slot, carriedEntry);
-            carriedEntry = null;
-            carriedFromHotbar = false;
+            int set = carriedFromSet >= 0 ? carriedFromSet : ShipyardClient.hotbarSet();
+            if (carriedFromSlot >= 0 && ShipyardClient.hotbarEntry(set, carriedFromSlot) == null) {
+                ShipyardClient.setHotbarSlot(set, carriedFromSlot, carriedEntry);
+            } else {
+                boolean placed = false;
+                for (int i = 0; i < ShipyardClient.HOTBAR_SIZE; i++) {
+                    if (ShipyardClient.hotbarEntry(set, i) == null) {
+                        ShipyardClient.setHotbarSlot(set, i, carriedEntry);
+                        placed = true;
+                        break;
+                    }
+                }
+                if (!placed) {
+                    for (int i = 0; i < ShipyardClient.HOTBAR_SIZE; i++) {
+                        if (ShipyardClient.hotbarEntry(i) == null) {
+                            ShipyardClient.setHotbarSlot(i, carriedEntry);
+                            break;
+                        }
+                    }
+                }
+            }
         }
+        carriedEntry = null;
+        carriedFromHotbar = false;
+        carriedFromSet = -1;
+        carriedFromSlot = -1;
     }
 
     @Override
@@ -455,7 +478,7 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
                     ShipyardPalette.Entry picked = entries.get(idx);
                     if (button == 1) {
                         if (carriedEntry != null) {
-                            carriedEntry = null;
+                            returnCarriedHotbarIfAny();
                         } else {
                             ShipyardClient.setHotbarSlot(ShipyardClient.hotbarSlot(), picked);
                             ShipyardClient.showToast("槽" + (ShipyardClient.hotbarSlot() + 1) + " 已装入：" + picked.name());
@@ -472,10 +495,15 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
                         return true;
                     }
                     if (carriedEntry != null && carriedEntry.state().getBlock() == picked.state().getBlock()) {
-                        carriedEntry = null;
+                        returnCarriedHotbarIfAny();
                     } else {
+                        if (carriedFromHotbar) {
+                            returnCarriedHotbarIfAny();
+                        }
                         carriedEntry = picked;
                         carriedFromHotbar = false;
+                        carriedFromSet = -1;
+                        carriedFromSlot = -1;
                         carryPickMs = System.currentTimeMillis();
                     }
                     return true;
@@ -505,6 +533,7 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
             }
             int toolBtnX = startX + totalW + 14;
             if (inBox(mx, my, toolBtnX, HOTBAR_Y - 2, 46, 28)) {
+                returnCarriedHotbarIfAny();
                 Minecraft.getInstance().setScreen(new ShipyardFpToolWheelScreen(false));
                 return true;
             }
@@ -516,8 +545,18 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
                 if (inBox(mx, my, sx, HOTBAR_Y, slotSize, slotSize)) {
                     if (button == 1) {
                         if (carriedEntry != null) {
+                            ShipyardPalette.Entry existing = ShipyardClient.hotbarEntry(i);
                             ShipyardClient.setHotbarSlot(i, carriedEntry);
                             ShipyardClient.selectHotbarSlot(i);
+                            if (carriedFromHotbar) {
+                                carriedEntry = existing;
+                                carriedFromHotbar = existing != null;
+                                carriedFromSet = existing != null ? ShipyardClient.hotbarSet() : -1;
+                                carriedFromSlot = existing != null ? i : -1;
+                                carryPickMs = System.currentTimeMillis();
+                            } else {
+                                carriedEntry = null;
+                            }
                         } else if (hasShiftDown()) {
                             ShipyardClient.setHotbarSlot(i, null);
                         } else {
@@ -533,6 +572,8 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
                             if (carriedFromHotbar) {
                                 carriedEntry = existing;
                                 carriedFromHotbar = existing != null;
+                                carriedFromSet = existing != null ? ShipyardClient.hotbarSet() : -1;
+                                carriedFromSlot = existing != null ? i : -1;
                                 carryPickMs = System.currentTimeMillis();
                             } else {
                                 carriedEntry = null;
@@ -544,6 +585,8 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
                         if (existing != null) {
                             carriedEntry = existing;
                             carriedFromHotbar = true;
+                            carriedFromSet = ShipyardClient.hotbarSet();
+                            carriedFromSlot = i;
                             carryPickMs = System.currentTimeMillis();
                             ShipyardClient.setHotbarSlot(i, null);
                         }
@@ -553,9 +596,9 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
             }
         }
 
-        // 点击面板外或空白处放下手头抓起的方块
+        // 点击面板外或空白处取消抓取：来自快捷栏的恢复原槽，来自方块库的直接丢弃。
         if (carriedEntry != null) {
-            carriedEntry = null;
+            returnCarriedHotbarIfAny();
         }
         return true;
     }
@@ -665,6 +708,7 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_TAB) {
+            returnCarriedHotbarIfAny();
             ShipyardClient.openEditor();
             return true;
         }

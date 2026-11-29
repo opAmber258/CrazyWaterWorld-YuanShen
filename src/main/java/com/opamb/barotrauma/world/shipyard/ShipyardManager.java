@@ -231,6 +231,7 @@ public final class ShipyardManager {
         ShipyardSavedData data = ShipyardSavedData.get(level);
         ShipyardSavedData.Plot plot = data.plot(player.getUUID());
         if (plot != null && ShipyardServer.insidePlot(plot, pos)) {
+            ShipyardServer.protectPosFromActiveClears(plot.index, pos);
             plot.expand(pos.offset(-4, -4, -4));
             plot.expand(pos.offset(4, 4, 4));
             data.setDirty(player.getUUID(), true);

@@ -653,18 +653,24 @@ public final class ShipyardClient {
     }
 
     public static void setHotbarSlot(int slot, ShipyardPalette.Entry entry) {
+        setHotbarSlot(hotbarSet, slot, entry);
+    }
+
+    public static void setHotbarSlot(int set, int slot, ShipyardPalette.Entry entry) {
         ensureHotbarInit();
-        if (slot < 0 || slot >= HOTBAR_SIZE) {
+        if (set < 0 || set >= HOTBAR_SETS || slot < 0 || slot >= HOTBAR_SIZE) {
             return;
         }
-        hotbars[hotbarSet][slot] = entry;
-        hotbarSlotPopMs[slot] = System.currentTimeMillis();
-        if (slot == hotbarSlot) {
-            selectedEntry = entry;
-            if (inShipyard() && !editorActive()) {
-                Minecraft mc = Minecraft.getInstance();
-                if (mc.player != null) {
-                    mc.gameRenderer.itemInHandRenderer.itemUsed(net.minecraft.world.InteractionHand.MAIN_HAND);
+        hotbars[set][slot] = entry;
+        if (set == hotbarSet) {
+            hotbarSlotPopMs[slot] = System.currentTimeMillis();
+            if (slot == hotbarSlot) {
+                selectedEntry = entry;
+                if (inShipyard() && !editorActive()) {
+                    Minecraft mc = Minecraft.getInstance();
+                    if (mc.player != null) {
+                        mc.gameRenderer.itemInHandRenderer.itemUsed(net.minecraft.world.InteractionHand.MAIN_HAND);
+                    }
                 }
             }
         }
@@ -2316,6 +2322,8 @@ public final class ShipyardClient {
             status = null;
             autoOpened = false;
             ghostState = null;
+            clearTarget();
+            lastValidTarget = null;
             wireAnchor = null;
             cancelDrag();
             pointerOverUi = false;
