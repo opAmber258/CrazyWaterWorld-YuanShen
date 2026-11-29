@@ -1,12 +1,18 @@
 package com.opamb.barotrauma.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.network.ShipyardStatusPacket;
 import com.opamb.barotrauma.world.shipyard.ShipyardShapes;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -46,24 +52,30 @@ public final class ShipyardGhostRenderer {
             ShipyardClient.setCameraMatrices(new Matrix4f(event.getPoseStack().last().pose()),
                     new Matrix4f(event.getProjectionMatrix()), event.getCamera().getPosition());
         }
+        boolean inEditor = ShipyardClient.editorActive();
+        boolean inFirstPerson = ShipyardClient.firstPersonActive();
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS
-                || !ShipyardClient.editorActive()) {
+                || (!inEditor && !inFirstPerson)) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
             return;
         }
-        if (ShipyardClient.matricesReady() && mc.getWindow() != null
-                && !ShipyardClient.isPointerOverUi()) {
-            ShipyardClient.updateTarget(ShipyardClient.lastMouseX(), ShipyardClient.lastMouseY(),
-                    mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
+        if (inEditor) {
+            if (ShipyardClient.matricesReady() && mc.getWindow() != null
+                    && !ShipyardClient.isPointerOverUi()) {
+                ShipyardClient.updateTarget(ShipyardClient.lastMouseX(), ShipyardClient.lastMouseY(),
+                        mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
+            }
+        } else {
+            ShipyardClient.updateFirstPersonTarget();
         }
         Vec3 camera = event.getCamera().getPosition();
         PoseStack pose = event.getPoseStack();
         Matrix4f matrix = pose.last().pose();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-        float pulse = 0.5F + 0.5F * Mth.sin((mc.level.getGameTime() + event.getPartialTick()) * 0.35F);
+        float pulse = 0.5F + 0.5F * Mth.sin((mc.level.getGameTime() + event.getPartialTick()) * 0.16F);
 
         if (ShipyardClient.dragActive()) {
             renderDragPreview(pose, matrix, buffers, camera, pulse);
@@ -74,7 +86,7 @@ public final class ShipyardGhostRenderer {
             renderDiagnostics(pose, matrix, buffers, camera, pulse);
         }
         if (ShipyardClient.showCompartments()) {
-            renderCompartments(matrix, buffers, camera);
+            renderCompartments(pose, matrix, buffers, camera);
         }
         if (ShipyardClient.showWiring() || ShipyardClient.toolMode() == ShipyardClient.ToolMode.WIRE) {
             renderWiring(pose, buffers, camera);
@@ -87,7 +99,10 @@ public final class ShipyardGhostRenderer {
         int mirrorCoord = ShipyardClient.mirrorCoord();
         BlockPos target = ShipyardClient.target();
         if (target != null) {
-            boolean eraseMode = ShipyardClient.toolMode() == ShipyardClient.ToolMode.BOX_ERASE;
+            boolean eraseMode = inEditor
+                    ? ShipyardClient.toolMode() == ShipyardClient.ToolMode.BOX_ERASE
+                    : ShipyardClient.firstPersonBuildMode()
+                    && ShipyardClient.fpTool() == ShipyardClient.FpTool.BOX_ERASE;
             float r = 1.0F;
             float g = eraseMode ? 0.25F : 0.92F;
             float b = eraseMode ? 0.25F : 0.65F;
@@ -101,25 +116,48 @@ public final class ShipyardGhostRenderer {
             }
         }
 
+        if (inFirstPerson && ShipyardClient.firstPersonBuildMode()) {
+            ShipyardClient.FpTool fp = ShipyardClient.fpTool();
+            if (fp == ShipyardClient.FpTool.WAND_EXTRUDE) {
+                List<BlockPos> cells = ShipyardClient.firstPersonWandPreview();
+                if (!cells.isEmpty()) {
+                    renderCellBatchPreview(pose, matrix, buffers, camera, cells,
+                            0.28F, 0.88F, 0.72F, 0.16F + 0.10F * pulse, mirror, mirrorCoord);
+                }
+                return;
+            }
+            if (fp == ShipyardClient.FpTool.REPLACE_BRUSH) {
+                List<BlockPos> cells = ShipyardClient.firstPersonReplacePreview();
+                if (!cells.isEmpty()) {
+                    renderCellBatchPreview(pose, matrix, buffers, camera, cells,
+                            0.30F, 0.92F, 0.55F, 0.18F + 0.10F * pulse, mirror, mirrorCoord);
+                }
+                return;
+            }
+            if (fp == ShipyardClient.FpTool.BOX_ERASE || fp == ShipyardClient.FpTool.WIRE) {
+                return;
+            }
+        }
+
         BlockPos pos = ShipyardClient.placePos();
         if (pos == null) {
             return;
         }
-        if (ShipyardClient.toolMode() == ShipyardClient.ToolMode.PASTE && ShipyardClient.hasClipboard()) {
+        if (inEditor && ShipyardClient.toolMode() == ShipyardClient.ToolMode.PASTE && ShipyardClient.hasClipboard()) {
             renderPastePreview(mc, pose, matrix, buffers, camera,
                     pos.offset(ShipyardClient.pasteNudgeOffset()), pulse, mirror, mirrorCoord);
             return;
         }
 
         if (ShipyardClient.ghostState() == null
-                || ShipyardClient.toolMode() == ShipyardClient.ToolMode.BOX_ERASE
+                || (inEditor && (ShipyardClient.toolMode() == ShipyardClient.ToolMode.BOX_ERASE
                 || ShipyardClient.toolMode() == ShipyardClient.ToolMode.REPLACE
                 || ShipyardClient.toolMode() == ShipyardClient.ToolMode.COPY_SELECT
                 || ShipyardClient.toolMode() == ShipyardClient.ToolMode.CUT_SELECT
-                || ShipyardClient.toolMode() == ShipyardClient.ToolMode.WIRE) {
+                || ShipyardClient.toolMode() == ShipyardClient.ToolMode.WIRE))) {
             return;
         }
-        float alpha = 0.16F + 0.14F * pulse;
+        float alpha = 0.10F + 0.09F * pulse;
         BlockState ghost = ShipyardClient.ghostState();
         renderGhostBlock(mc, pose, matrix, buffers, camera, pos, ghost, 1.0F, 0.55F, 0.18F, alpha);
         drawWireCube(pose, buffers, camera, pos, 0.003D, 1.0F, 0.68F, 0.25F, 0.85F);
@@ -147,7 +185,7 @@ public final class ShipyardGhostRenderer {
         if (disconnected.isEmpty() && leaks.isEmpty()) {
             return;
         }
-        float alpha = 0.16F + 0.14F * pulse;
+        float alpha = 0.10F + 0.09F * pulse;
         VertexConsumer vertices = buffers.getBuffer(RenderType.debugQuads());
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
@@ -189,7 +227,7 @@ public final class ShipyardGhostRenderer {
                 0.35F, 0.85F, 0.55F, 0.55F);
     }
 
-    private static void renderCompartments(Matrix4f matrix, MultiBufferSource.BufferSource buffers, Vec3 camera) {
+    private static void renderCompartments(PoseStack pose, Matrix4f matrix, MultiBufferSource.BufferSource buffers, Vec3 camera) {
         ShipyardStatusPacket status = ShipyardClient.status();
         if (status == null) {
             return;
@@ -197,6 +235,15 @@ public final class ShipyardGhostRenderer {
         List<BlockPos> ballast = status.ballastFloorCells();
         List<BlockPos> dry = status.dryFloorCells();
         if (ballast.isEmpty() && dry.isEmpty()) {
+            // 尚无封闭舱室时用青色虚框高亮船体轮廓，明确反馈“舱室着色已开启但未形成封闭舱”。
+            if (status.minPos() != null && status.maxPos() != null) {
+                BlockPos min = status.minPos();
+                BlockPos max = status.maxPos();
+                drawWireBox(pose, buffers, camera,
+                        min.getX() - 0.05D, min.getY() - 0.05D, min.getZ() - 0.05D,
+                        max.getX() + 1.05D, max.getY() + 1.05D, max.getZ() + 1.05D,
+                        0.30F, 0.85F, 1.00F, 0.78F);
+            }
             return;
         }
         VertexConsumer vertices = buffers.getBuffer(RenderType.debugQuads());
@@ -204,22 +251,16 @@ public final class ShipyardGhostRenderer {
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableCull();
         for (BlockPos p : ballast) {
-            float y = (float) (p.getY() + 0.03D - camera.y);
-            quad(vertices, matrix,
-                    (float) (p.getX() + 0.04D - camera.x), y, (float) (p.getZ() + 0.04D - camera.z),
-                    (float) (p.getX() + 0.96D - camera.x), y, (float) (p.getZ() + 0.04D - camera.z),
-                    (float) (p.getX() + 0.96D - camera.x), y, (float) (p.getZ() + 0.96D - camera.z),
-                    (float) (p.getX() + 0.04D - camera.x), y, (float) (p.getZ() + 0.96D - camera.z),
-                    0.22F, 0.58F, 1.00F, 0.34F);
+            drawBox(vertices, matrix, camera,
+                    p.getX() + 0.04F, p.getY() + 0.04F, p.getZ() + 0.04F,
+                    p.getX() + 0.96F, p.getY() + 0.75F, p.getZ() + 0.96F,
+                    0.20F, 0.62F, 1.00F, 0.42F);
         }
         for (BlockPos p : dry) {
-            float y = (float) (p.getY() + 0.03D - camera.y);
-            quad(vertices, matrix,
-                    (float) (p.getX() + 0.06D - camera.x), y, (float) (p.getZ() + 0.06D - camera.z),
-                    (float) (p.getX() + 0.94D - camera.x), y, (float) (p.getZ() + 0.06D - camera.z),
-                    (float) (p.getX() + 0.94D - camera.x), y, (float) (p.getZ() + 0.94D - camera.z),
-                    (float) (p.getX() + 0.06D - camera.x), y, (float) (p.getZ() + 0.94D - camera.z),
-                    0.22F, 0.85F, 0.55F, 0.22F);
+            drawBox(vertices, matrix, camera,
+                    p.getX() + 0.06F, p.getY() + 0.04F, p.getZ() + 0.06F,
+                    p.getX() + 0.94F, p.getY() + 0.65F, p.getZ() + 0.94F,
+                    0.22F, 0.90F, 0.56F, 0.30F);
         }
         buffers.endBatch(RenderType.debugQuads());
         RenderSystem.enableCull();
@@ -252,6 +293,35 @@ public final class ShipyardGhostRenderer {
         buffers.endBatch(RenderType.lines());
         if (wireAnchor != null) {
             drawWireCube(pose, buffers, camera, wireAnchor, 0.015D, 0.35F, 1.00F, 0.75F, 0.95F);
+        }
+        // 连线模式下高亮尚未通电的用电器：以服务端权威 wireLinks 过滤已连线设备，并限制单帧最大扫描步数。
+        Minecraft mc = Minecraft.getInstance();
+        if (ShipyardClient.toolMode() == ShipyardClient.ToolMode.WIRE
+                && mc.level != null && status != null
+                && status.minPos() != null && status.maxPos() != null) {
+            java.util.Set<BlockPos> wired = new java.util.HashSet<>();
+            for (var link : links) {
+                if (link.kind() == com.opamb.barotrauma.world.shipyard.ShipyardValidator.WIRE_POWER) {
+                    wired.add(link.from());
+                }
+            }
+            int shown = 0;
+            int scanned = 0;
+            for (BlockPos p : BlockPos.betweenClosed(status.minPos(), status.maxPos())) {
+                if (++scanned > 16_384) {
+                    break;
+                }
+                if (!mc.level.hasChunkAt(p)) {
+                    continue;
+                }
+                if (mc.level.getBlockEntity(p) instanceof com.opamb.barotrauma.ship.PowerConsumer
+                        && !wired.contains(p)) {
+                    drawWireCube(pose, buffers, camera, p, 0.025D, 1.0F, 0.85F, 0.15F, 0.95F);
+                    if (++shown >= 48) {
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -291,6 +361,7 @@ public final class ShipyardGhostRenderer {
         int maxX = Integer.MIN_VALUE;
         int maxY = Integer.MIN_VALUE;
         int maxZ = Integer.MIN_VALUE;
+        boolean anyConflict = false;
         for (ShipyardClient.ClipboardBlock entry : entries) {
             BlockPos p = anchor.offset(entry.rel());
             minX = Math.min(minX, p.getX());
@@ -299,11 +370,14 @@ public final class ShipyardGhostRenderer {
             maxX = Math.max(maxX, p.getX());
             maxY = Math.max(maxY, p.getY());
             maxZ = Math.max(maxZ, p.getZ());
+            if (!anyConflict && (!ShipyardClient.insidePlot(p) || !mc.level.getBlockState(p).canBeReplaced())) {
+                anyConflict = true;
+            }
         }
         drawWireBox(pose, buffers, camera,
                 minX - 0.006D, minY - 0.006D, minZ - 0.006D,
                 maxX + 1.006D, maxY + 1.006D, maxZ + 1.006D,
-                0.55F, 0.48F, 1.0F, 0.95F);
+                anyConflict ? 1.0F : 0.55F, anyConflict ? 0.25F : 0.48F, anyConflict ? 0.25F : 1.0F, 0.95F);
 
         VertexConsumer vertices = buffers.getBuffer(RenderType.debugQuads());
         RenderSystem.enableBlend();
@@ -313,7 +387,7 @@ public final class ShipyardGhostRenderer {
         if (entries.size() <= DETAIL_PREVIEW_LIMIT) {
             for (ShipyardClient.ClipboardBlock entry : entries) {
                 BlockPos p = anchor.offset(entry.rel());
-                boolean conflict = !mc.level.getBlockState(p).canBeReplaced();
+                boolean conflict = !ShipyardClient.insidePlot(p) || !mc.level.getBlockState(p).canBeReplaced();
                 float r = conflict ? 1.0F : 0.55F;
                 float g = conflict ? 0.18F : 0.48F;
                 float b = conflict ? 0.18F : 1.0F;
@@ -323,7 +397,7 @@ public final class ShipyardGhostRenderer {
                         r, g, b, alpha);
                 if (mirror != ShipyardShapes.MIRROR_NONE) {
                     BlockPos mp = ShipyardShapes.mirrorPos(p, mirror, mirrorCoord);
-                    if (!mp.equals(p)) {
+                    if (!mp.equals(p) && ShipyardClient.insidePlot(mp)) {
                         drawBox(vertices, matrix, camera,
                                 mp.getX() + 0.02F, mp.getY() + 0.02F, mp.getZ() + 0.02F,
                                 mp.getX() + 0.98F, mp.getY() + 0.98F, mp.getZ() + 0.98F,
@@ -348,10 +422,11 @@ public final class ShipyardGhostRenderer {
         BlockPos anchor = ShipyardClient.dragAnchor();
         BlockPos current = ShipyardClient.dragCurrent();
         byte mode = ShipyardClient.dragMode();
+        int modeLimit = ShipyardShapes.maxVolumeForMode(mode);
         long count = mode == ShipyardShapes.MODE_ELLIPSOID
                 ? ShipyardShapes.collectCells(anchor, current, mode, ShipyardShapes.MAX_VOLUME).size()
                 : ShipyardShapes.estimateCount(anchor, current, mode);
-        boolean overLimit = count > ShipyardShapes.MAX_VOLUME || count <= 0;
+        boolean overLimit = count > modeLimit || count <= 0;
 
         float r;
         float g;
@@ -376,6 +451,10 @@ public final class ShipyardGhostRenderer {
             r = 0.35F;
             g = 0.90F;
             b = 0.75F;
+        } else if (ShipyardClient.toolMode() == ShipyardClient.ToolMode.SCAFFOLD) {
+            r = 1.00F;
+            g = 0.86F;
+            b = 0.18F;
         } else if (mode == ShipyardShapes.MODE_LINE) {
             r = 0.30F;
             g = 0.90F;
@@ -447,6 +526,48 @@ public final class ShipyardGhostRenderer {
         RenderSystem.disableBlend();
     }
 
+    /** 第一人称延展法杖与材质替换刷的逐格半透明 + 线框实时预览（同步渲染镜像投影）。 */
+    private static void renderCellBatchPreview(PoseStack pose, Matrix4f matrix,
+                                               MultiBufferSource.BufferSource buffers,
+                                               Vec3 camera, List<BlockPos> cells,
+                                               float r, float g, float b, float alpha,
+                                               byte mirror, int mirrorCoord) {
+        VertexConsumer vertices = buffers.getBuffer(RenderType.debugQuads());
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableCull();
+        for (BlockPos cell : cells) {
+            drawBox(vertices, matrix, camera,
+                    cell.getX() + 0.015F, cell.getY() + 0.015F, cell.getZ() + 0.015F,
+                    cell.getX() + 0.985F, cell.getY() + 0.985F, cell.getZ() + 0.985F,
+                    r, g, b, alpha);
+            if (mirror != ShipyardShapes.MIRROR_NONE) {
+                BlockPos mCell = ShipyardShapes.mirrorPos(cell, mirror, mirrorCoord);
+                if (!mCell.equals(cell)) {
+                    drawBox(vertices, matrix, camera,
+                            mCell.getX() + 0.015F, mCell.getY() + 0.015F, mCell.getZ() + 0.015F,
+                            mCell.getX() + 0.985F, mCell.getY() + 0.985F, mCell.getZ() + 0.985F,
+                            0.25F, 0.85F, 1.0F, alpha * 0.85F);
+                }
+            }
+        }
+        buffers.endBatch(RenderType.debugQuads());
+        RenderSystem.enableCull();
+        RenderSystem.disableBlend();
+
+        int wireLimit = Math.min(cells.size(), 81);
+        for (int i = 0; i < wireLimit; i++) {
+            BlockPos cell = cells.get(i);
+            drawWireCube(pose, buffers, camera, cell, 0.004D, r, g, b, 0.88F);
+            if (mirror != ShipyardShapes.MIRROR_NONE) {
+                BlockPos mCell = ShipyardShapes.mirrorPos(cell, mirror, mirrorCoord);
+                if (!mCell.equals(cell)) {
+                    drawWireCube(pose, buffers, camera, mCell, 0.004D, 0.25F, 0.90F, 1.0F, 0.68F);
+                }
+            }
+        }
+    }
+
     private static void renderGhostBlock(Minecraft mc, PoseStack pose, Matrix4f matrix,
                                          MultiBufferSource.BufferSource buffers, Vec3 camera,
                                          BlockPos pos, BlockState ghost,
@@ -497,10 +618,11 @@ public final class ShipyardGhostRenderer {
                     minX - 0.004D, minY - 0.004D, minZ - 0.004D,
                     maxX + 1.004D, maxY + 1.004D, maxZ + 1.004D,
                     r, g, b, 0.92F);
-            if (ghost.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
-                drawFacingArrow(pose, buffers, camera,
-                        (minX + maxX + 1) * 0.5D, maxY + 1.08D, (minZ + maxZ + 1) * 0.5D,
-                        ghost.getValue(BlockStateProperties.HORIZONTAL_FACING), r, g, b);
+            if (ShipyardClient.editorActive()) {
+                Direction dir = resolveGhostFacing(ghost);
+                drawTopmostSurfaceArrow(matrix, buffers, camera,
+                        minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D,
+                        dir, r, g, b);
             }
             return;
         }
@@ -522,33 +644,142 @@ public final class ShipyardGhostRenderer {
         buffers.endBatch(RenderType.debugQuads());
         RenderSystem.enableCull();
         RenderSystem.disableBlend();
+
+        if (ShipyardClient.editorActive()) {
+            Direction dir = resolveGhostFacing(ghost);
+            drawTopmostSurfaceArrow(matrix, buffers, camera,
+                    pos.getX() + box.minX, pos.getY() + box.minY, pos.getZ() + box.minZ,
+                    pos.getX() + box.maxX, pos.getY() + box.maxY, pos.getZ() + box.maxZ,
+                    dir, r, g, b);
+        }
     }
 
-    private static void drawFacingArrow(PoseStack pose, MultiBufferSource.BufferSource buffers,
-                                        Vec3 camera, double cx, double y, double cz,
-                                        Direction facing, float r, float g, float b) {
+    private static Direction resolveGhostFacing(BlockState ghost) {
+        if (ghost != null) {
+            if (ghost.hasProperty(BlockStateProperties.FACING)) {
+                return ghost.getValue(BlockStateProperties.FACING);
+            }
+            if (ghost.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
+                return ghost.getValue(BlockStateProperties.HORIZONTAL_FACING);
+            }
+        }
+        return ShipyardClient.placementDirection();
+    }
+
+    /**
+     * 在最高渲染层（关闭深度测试）于方块表面绘制与方块绑定的三维朝向小箭头，支持六向（东南西北上下）。
+     * 采用正交双面箭头（杆 + 三角尖），从任意角度与距离都不会被遮挡。
+     */
+    private static void drawTopmostSurfaceArrow(Matrix4f matrix, MultiBufferSource.BufferSource buffers,
+                                                Vec3 camera,
+                                                double minX, double minY, double minZ,
+                                                double maxX, double maxY, double maxZ,
+                                                Direction facing, float r, float g, float b) {
+        double cx = (minX + maxX) * 0.5D;
+        double cy = (minY + maxY) * 0.5D;
+        double cz = (minZ + maxZ) * 0.5D;
+        double hx = (maxX - minX) * 0.5D;
+        double hy = (maxY - minY) * 0.5D;
+        double hz = (maxZ - minZ) * 0.5D;
+
         double fx = facing.getStepX();
+        double fy = facing.getStepY();
         double fz = facing.getStepZ();
-        double rx = -fz;
-        double rz = fx;
-        VertexConsumer lines = buffers.getBuffer(RenderType.lines());
-        Matrix4f m = pose.last().pose();
-        float x0 = (float) (cx - fx * 0.35D - camera.x);
-        float z0 = (float) (cz - fz * 0.35D - camera.z);
-        float tipX = (float) (cx + fx * 0.55D - camera.x);
-        float tipZ = (float) (cz + fz * 0.55D - camera.z);
-        float wy = (float) (y - camera.y);
-        float w1X = (float) (cx + fx * 0.20D + rx * 0.28D - camera.x);
-        float w1Z = (float) (cz + fz * 0.20D + rz * 0.28D - camera.z);
-        float w2X = (float) (cx + fx * 0.20D - rx * 0.28D - camera.x);
-        float w2Z = (float) (cz + fz * 0.20D - rz * 0.28D - camera.z);
-        lines.vertex(m, x0, wy, z0).color(r, g, b, 1.0F).normal(0.0F, 1.0F, 0.0F).endVertex();
-        lines.vertex(m, tipX, wy, tipZ).color(r, g, b, 1.0F).normal(0.0F, 1.0F, 0.0F).endVertex();
-        lines.vertex(m, tipX, wy, tipZ).color(r, g, b, 1.0F).normal(0.0F, 1.0F, 0.0F).endVertex();
-        lines.vertex(m, w1X, wy, w1Z).color(r, g, b, 1.0F).normal(0.0F, 1.0F, 0.0F).endVertex();
-        lines.vertex(m, tipX, wy, tipZ).color(r, g, b, 1.0F).normal(0.0F, 1.0F, 0.0F).endVertex();
-        lines.vertex(m, w2X, wy, w2Z).color(r, g, b, 1.0F).normal(0.0F, 1.0F, 0.0F).endVertex();
-        buffers.endBatch(RenderType.lines());
+
+        // 两个与朝向正交的局部侧轴 u, v，用于构建十字立体箭头
+        double ux, uy, uz, vx, vy, vz;
+        if (Math.abs(fy) > 0.5D) {
+            ux = 1.0D; uy = 0.0D; uz = 0.0D;
+            vx = 0.0D; vy = 0.0D; vz = 1.0D;
+        } else {
+            ux = -fz; uy = 0.0D; uz = fx;
+            vx = 0.0D; vy = 1.0D; vz = 0.0D;
+        }
+
+        // 箭头贴合在方块目标朝向表面并明显放大外探，确保一眼看清六向朝向
+        double surfaceDist = Math.abs(fx) * hx + Math.abs(fy) * hy + Math.abs(fz) * hz;
+        double baseOffset = surfaceDist - 0.12D;
+        double neckOffset = surfaceDist + 0.34D;
+        double tipOffset = surfaceDist + 0.80D;
+        double shaftHalf = 0.095D;
+        double headHalf = 0.30D;
+
+        // 提亮为高对比金黄/亮青箭头（先画暗色描边底层，再画亮色主体，亮/暗背景下都清晰）
+        float ar = Math.min(1.0F, r * 0.45F + 0.55F);
+        float ag = Math.min(1.0F, g * 0.45F + 0.50F);
+        float ab = Math.min(1.0F, b * 0.45F + 0.20F);
+
+        // 直接使用 Tesselator + BufferUploader 绕过 RenderType.debugQuads() 强制重开深度测试的问题，
+        // 真正处于所有世界方块、虚影与线框的最高层，永不被方块自身或墙体遮挡。
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableCull();
+        RenderSystem.disableDepthTest();
+        RenderSystem.depthMask(false);
+        try {
+            BufferBuilder builder = Tesselator.getInstance().getBuilder();
+            builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+            // 暗色高对比底衬
+            drawArrowPlane(builder, matrix, camera, cx, cy, cz, fx, fy, fz, ux, uy, uz,
+                    baseOffset - 0.03D, neckOffset, tipOffset + 0.06D,
+                    shaftHalf + 0.035D, headHalf + 0.055D, 0.05F, 0.07F, 0.09F, 0.88F);
+            drawArrowPlane(builder, matrix, camera, cx, cy, cz, fx, fy, fz, vx, vy, vz,
+                    baseOffset - 0.03D, neckOffset, tipOffset + 0.06D,
+                    shaftHalf + 0.035D, headHalf + 0.055D, 0.05F, 0.07F, 0.09F, 0.88F);
+            // 亮色箭头主体
+            drawArrowPlane(builder, matrix, camera, cx, cy, cz, fx, fy, fz, ux, uy, uz,
+                    baseOffset, neckOffset, tipOffset, shaftHalf, headHalf, ar, ag, ab, 0.98F);
+            drawArrowPlane(builder, matrix, camera, cx, cy, cz, fx, fy, fz, vx, vy, vz,
+                    baseOffset, neckOffset, tipOffset, shaftHalf, headHalf, ar, ag, ab, 0.98F);
+            BufferUploader.drawWithShader(builder.end());
+        } finally {
+            RenderSystem.depthMask(true);
+            RenderSystem.enableDepthTest();
+            RenderSystem.enableCull();
+            RenderSystem.disableBlend();
+        }
+    }
+
+    private static void drawArrowPlane(VertexConsumer v, Matrix4f m, Vec3 cam,
+                                       double cx, double cy, double cz,
+                                       double fx, double fy, double fz,
+                                       double sx, double sy, double sz,
+                                       double d0, double d1, double d2,
+                                       double sw, double hw,
+                                       float r, float g, float b, float a) {
+        float bx0 = (float) (cx + fx * d0 - sx * sw - cam.x);
+        float by0 = (float) (cy + fy * d0 - sy * sw - cam.y);
+        float bz0 = (float) (cz + fz * d0 - sz * sw - cam.z);
+
+        float bx1 = (float) (cx + fx * d0 + sx * sw - cam.x);
+        float by1 = (float) (cy + fy * d0 + sy * sw - cam.y);
+        float bz1 = (float) (cz + fz * d0 + sz * sw - cam.z);
+
+        float nx1 = (float) (cx + fx * d1 + sx * sw - cam.x);
+        float ny1 = (float) (cy + fy * d1 + sy * sw - cam.y);
+        float nz1 = (float) (cz + fz * d1 + sz * sw - cam.z);
+
+        float nx0 = (float) (cx + fx * d1 - sx * sw - cam.x);
+        float ny0 = (float) (cy + fy * d1 - sy * sw - cam.y);
+        float nz0 = (float) (cz + fz * d1 - sz * sw - cam.z);
+
+        quad(v, m, bx0, by0, bz0, bx1, by1, bz1, nx1, ny1, nz1, nx0, ny0, nz0, r, g, b, a);
+
+        // 箭头三角尖（用退化 Quad 绘制）
+        float hx0 = (float) (cx + fx * d1 - sx * hw - cam.x);
+        float hy0 = (float) (cy + fy * d1 - sy * hw - cam.y);
+        float hz0 = (float) (cz + fz * d1 - sz * hw - cam.z);
+
+        float hx1 = (float) (cx + fx * d1 + sx * hw - cam.x);
+        float hy1 = (float) (cy + fy * d1 + sy * hw - cam.y);
+        float hz1 = (float) (cz + fz * d1 + sz * hw - cam.z);
+
+        float tx = (float) (cx + fx * d2 - cam.x);
+        float ty = (float) (cy + fy * d2 - cam.y);
+        float tz = (float) (cz + fz * d2 - cam.z);
+
+        quad(v, m, hx0, hy0, hz0, hx1, hy1, hz1, tx, ty, tz, tx, ty, tz, r, g, b, a);
     }
 
     private static void drawWireCube(PoseStack pose, MultiBufferSource.BufferSource buffers,

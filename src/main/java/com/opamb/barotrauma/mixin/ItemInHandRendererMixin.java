@@ -2,16 +2,20 @@ package com.opamb.barotrauma.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import com.opamb.barotrauma.client.ShipyardClient;
 import com.opamb.barotrauma.item.TwoHanded;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.ItemInHandRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -28,6 +32,9 @@ public abstract class ItemInHandRendererMixin {
     private void barotrauma$renderTwoHanded(float partialTicks, PoseStack poseStack,
                                             MultiBufferSource.BufferSource buffer, LocalPlayer player,
                                             int light, CallbackInfo ci) {
+        if (ShipyardClient.inShipyard() && !ShipyardClient.editorActive()) {
+            return;
+        }
         ItemStack held = TwoHanded.heldBy(player);
         if (held.isEmpty()) {
             return;
@@ -66,5 +73,57 @@ public abstract class ItemInHandRendererMixin {
         poseStack.mulPose(Axis.XP.rotationDegrees(-8.0F));
         accessor.barotrauma$renderPlayerArm(poseStack, buffer, light, 0.0F, 0.0F, arm);
         poseStack.popPose();
+    }
+
+    /** 造船厂第一人称下主手渲染工程快捷栏当前选中的船体方块（或漫游/空槽露出右手），保留完整切槽抬手与挥臂手感。 */
+    @Redirect(method = "tick",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/client/player/LocalPlayer;getMainHandItem()Lnet/minecraft/world/item/ItemStack;"))
+    private ItemStack barotrauma$shipyardMainHandTick(LocalPlayer player) {
+        if (ShipyardClient.inShipyard() && !ShipyardClient.editorActive()) {
+            return ShipyardClient.firstPersonHeldVisual();
+        }
+        return player.getMainHandItem();
+    }
+
+    @Redirect(method = "tick",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/client/player/LocalPlayer;getOffhandItem()Lnet/minecraft/world/item/ItemStack;"))
+    private ItemStack barotrauma$shipyardOffHandTick(LocalPlayer player) {
+        if (ShipyardClient.inShipyard() && !ShipyardClient.editorActive()) {
+            return ItemStack.EMPTY;
+        }
+        return player.getOffhandItem();
+    }
+
+    @Redirect(method = "evaluateWhichHandsToRender",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/client/player/LocalPlayer;getMainHandItem()Lnet/minecraft/world/item/ItemStack;"))
+    private static ItemStack barotrauma$shipyardMainHandEval(LocalPlayer player) {
+        if (ShipyardClient.inShipyard() && !ShipyardClient.editorActive()) {
+            return ShipyardClient.firstPersonHeldVisual();
+        }
+        return player.getMainHandItem();
+    }
+
+    @Redirect(method = "evaluateWhichHandsToRender",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/client/player/LocalPlayer;getOffhandItem()Lnet/minecraft/world/item/ItemStack;"))
+    private static ItemStack barotrauma$shipyardOffHandEval(LocalPlayer player) {
+        if (ShipyardClient.inShipyard() && !ShipyardClient.editorActive()) {
+            return ItemStack.EMPTY;
+        }
+        return player.getOffhandItem();
+    }
+
+    @Redirect(method = "tick",
+            at = @At(value = "FIELD",
+                    target = "Lnet/minecraft/world/entity/player/Inventory;selected:I",
+                    opcode = Opcodes.GETFIELD))
+    private int barotrauma$shipyardSelectedSlot(Inventory inventory) {
+        if (ShipyardClient.inShipyard() && !ShipyardClient.editorActive()) {
+            return ShipyardClient.hotbarSlot();
+        }
+        return inventory.selected;
     }
 }

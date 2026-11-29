@@ -3,36 +3,185 @@ package com.opamb.barotrauma.client;
 import com.opamb.barotrauma.registry.ModBlocks;
 import com.opamb.barotrauma.registry.ModShipBlocks;
 import com.opamb.barotrauma.world.shipyard.ShipyardShapes;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 造船厂内置模块化潜艇分段/舱室预制件，一键装入三维剪贴板并支持旋转/镜像拼装。 */
+/** 造船厂内置 + 玩家自定义模块化潜艇分段/舱室预制件，支持持久化与一键装入三维剪贴板。 */
 public final class ShipyardPresets {
 
-    public record Preset(String name, String subtitle, List<ShipyardClient.ClipboardBlock> blocks) {
+    public record Preset(String name, String subtitle, List<ShipyardClient.ClipboardBlock> blocks, boolean custom) {
+        public Preset(String name, String subtitle, List<ShipyardClient.ClipboardBlock> blocks) {
+            this(name, subtitle, blocks, false);
+        }
     }
 
-    private static List<Preset> cache;
+    private static List<Preset> builtIn;
+    private static final List<Preset> CUSTOM = new ArrayList<>();
+    private static boolean customLoaded;
 
     private ShipyardPresets() {
     }
 
     public static List<Preset> all() {
-        if (cache != null) {
-            return cache;
+        if (builtIn == null) {
+            builtIn = List.of(
+                    buildStandardCabin(),
+                    buildStreamlinedBow(),
+                    buildDoubleBallast(),
+                    buildAirlockSection()
+            );
         }
-        cache = List.of(
-                buildStandardCabin(),
-                buildStreamlinedBow(),
-                buildDoubleBallast(),
-                buildAirlockSection()
-        );
-        return cache;
+        ensureCustomLoaded();
+        if (CUSTOM.isEmpty()) {
+            return builtIn;
+        }
+        List<Preset> combined = new ArrayList<>(builtIn.size() + CUSTOM.size());
+        combined.addAll(CUSTOM);
+        combined.addAll(builtIn);
+        return combined;
+    }
+
+    /** 将当前三维剪贴板保存为玩家自定义舱室预设并落盘到本地。 */
+    public static boolean saveCurrentClipboardAsPreset() {
+        List<ShipyardClient.ClipboardBlock> clip = ShipyardClient.rotatedClipboard();
+        if (clip.isEmpty()) {
+            return false;
+        }
+        ensureCustomLoaded();
+        int maxX = 0, maxY = 0, maxZ = 0;
+        for (ShipyardClient.ClipboardBlock b : clip) {
+            maxX = Math.max(maxX, b.rel().getX());
+            maxY = Math.max(maxY, b.rel().getY());
+            maxZ = Math.max(maxZ, b.rel().getZ());
+        }
+        String name = "我的舱室 #" + (CUSTOM.size() + 1);
+        String sub = (maxX + 1) + "×" + (maxY + 1) + "×" + (maxZ + 1) + " · " + clip.size() + " 格（自定义）";
+        CUSTOM.add(0, new Preset(name, sub, List.copyOf(clip), true));
+        saveCustom();
+        return true;
+    }
+
+    public static void deleteCustomPreset(Preset preset) {
+        if (preset == null || !preset.custom()) {
+            return;
+        }
+        ensureCustomLoaded();
+        if (CUSTOM.remove(preset)) {
+            saveCustom();
+        }
+    }
+
+    private static boolean customLoadFailed;
+
+    private static void ensureCustomLoaded() {
+        if (customLoaded) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null) {
+            return;
+        }
+        customLoaded = true;
+        customLoadFailed = false;
+        Path file = customFile();
+        if (file == null || !Files.isRegularFile(file)) {
+            return;
+        }
+        try {
+            CompoundTag root = NbtIo.readCompressed(file.toFile());
+            ListTag presetsTag = root.getList("presets", Tag.TAG_COMPOUND);
+            var lookup = mc.level.holderLookup(Registries.BLOCK);
+            for (int i = 0; i < presetsTag.size(); i++) {
+                CompoundTag pTag = presetsTag.getCompound(i);
+                String name = pTag.getString("name");
+                String sub = pTag.getString("sub");
+                ListTag blocksTag = pTag.getList("blocks", Tag.TAG_COMPOUND);
+                List<ShipyardClient.ClipboardBlock> blocks = new ArrayList<>();
+                for (int j = 0; j < blocksTag.size(); j++) {
+                    CompoundTag bTag = blocksTag.getCompound(j);
+                    BlockPos rel = new BlockPos(bTag.getInt("x"), bTag.getInt("y"), bTag.getInt("z"));
+                    BlockState st = NbtUtils.readBlockState(lookup, bTag.getCompound("s"));
+                    if (!st.isAir()) {
+                        blocks.add(new ShipyardClient.ClipboardBlock(rel, st));
+                    }
+                }
+                if (!blocks.isEmpty()) {
+                    CUSTOM.add(new Preset(name, sub, List.copyOf(blocks), true));
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            customLoadFailed = true;
+            ShipyardClient.showAlertToast("自定义舱室预设读取失败，已阻止覆盖原文件（请检查 barotrauma-shipyard-presets.nbt）", true);
+        }
+    }
+
+    private static void saveCustom() {
+        Path file = customFile();
+        if (file == null) {
+            return;
+        }
+        if (customLoadFailed && Files.isRegularFile(file)) {
+            try {
+                Path backup = file.resolveSibling(file.getFileName().toString() + ".corrupt.bak");
+                Files.copy(file, backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                customLoadFailed = false;
+            } catch (IOException e) {
+                ShipyardClient.showAlertToast("无法备份损坏的预设文件，已取消保存以免丢失数据", true);
+                return;
+            }
+        }
+        CompoundTag root = new CompoundTag();
+        ListTag presetsTag = new ListTag();
+        for (Preset p : CUSTOM) {
+            CompoundTag pTag = new CompoundTag();
+            pTag.putString("name", p.name());
+            pTag.putString("sub", p.subtitle());
+            ListTag blocksTag = new ListTag();
+            for (ShipyardClient.ClipboardBlock b : p.blocks()) {
+                CompoundTag bTag = new CompoundTag();
+                bTag.putInt("x", b.rel().getX());
+                bTag.putInt("y", b.rel().getY());
+                bTag.putInt("z", b.rel().getZ());
+                bTag.put("s", NbtUtils.writeBlockState(b.state()));
+                blocksTag.add(bTag);
+            }
+            pTag.put("blocks", blocksTag);
+            presetsTag.add(pTag);
+        }
+        root.put("presets", presetsTag);
+        try {
+            Files.createDirectories(file.getParent());
+            Path temp = file.resolveSibling(file.getFileName().toString() + ".tmp");
+            NbtIo.writeCompressed(root, temp.toFile());
+            Files.move(temp, file,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            ShipyardClient.showAlertToast("自定义舱室预设保存失败：" + e.getMessage(), true);
+        }
+    }
+
+    private static Path customFile() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.gameDirectory == null) {
+            return null;
+        }
+        return mc.gameDirectory.toPath().resolve("config").resolve("barotrauma-shipyard-presets.nbt");
     }
 
     private static Preset buildStandardCabin() {

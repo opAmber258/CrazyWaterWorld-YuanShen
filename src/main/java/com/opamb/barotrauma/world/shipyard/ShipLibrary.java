@@ -62,6 +62,7 @@ public final class ShipLibrary {
 
     public static boolean validId(String id) {
         return id != null && !id.isBlank() && id.length() <= 64
+                && !"exports".equals(id)
                 && id.matches("[a-z0-9][a-z0-9_-]*");
     }
 
