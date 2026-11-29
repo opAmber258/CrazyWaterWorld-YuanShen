@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.registry;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.entity.HammerheadEntity;
 import com.opamb.barotrauma.entity.VesselEntity;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EntityType;
@@ -83,11 +84,21 @@ public final class ModEntities {
                     .clientTrackingRange(10)
                     .build(new ResourceLocation(BarotraumaMod.MOD_ID, "advanced_balloon_dummy").toString()));
 
+    public static final RegistryObject<EntityType<HammerheadEntity>> HAMMERHEAD =
+            ENTITIES.register("hammerhead", () -> EntityType.Builder
+                    .of(HammerheadEntity::new, MobCategory.WATER_CREATURE)
+                    .sized(HammerheadEntity.BODY_WIDTH, HammerheadEntity.BODY_HEIGHT)
+                    .clientTrackingRange(10)
+                    // Send each checked pose to keep visual turns close to the collision path.
+                    .updateInterval(1)
+                    .build(new ResourceLocation(BarotraumaMod.MOD_ID, "hammerhead").toString()));
+
     /** Forge 要求所有 Mob 在这里注册基础属性，否则生成时会报 "does not have any attributes"。 */
     public static void onAttributes(
             net.minecraftforge.event.entity.EntityAttributeCreationEvent event) {
         event.put(NPC.get(),
                 com.opamb.barotrauma.entity.NpcEntity.createAttributes().build());
+        event.put(HAMMERHEAD.get(), HammerheadEntity.createAttributes().build());
         event.put(TRAINING_DUMMY.get(),
                 com.opamb.barotrauma.entity.TrainingDummyEntity.createAttributes().build());
         event.put(ADVANCED_TRAINING_DUMMY.get(),

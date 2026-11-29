@@ -159,6 +159,7 @@ public final class ClientSetup {
         event.registerEntityRenderer(ModEntities.COILGUN_BOLT.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         event.registerEntityRenderer(ModEntities.COILGUN_INTERACTION.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         event.registerEntityRenderer(ModEntities.TRAINING_DUMMY.get(), TrainingDummyRenderer::new);
+        event.registerEntityRenderer(ModEntities.HAMMERHEAD.get(), HammerheadRenderer::new);
         event.registerEntityRenderer(ModEntities.ADVANCED_TRAINING_DUMMY.get(),
                 AdvancedTrainingDummyRenderer::new);
         event.registerEntityRenderer(ModEntities.BALLOON_DUMMY.get(),

@@ -1,4 +1,8 @@
 {
+  "entity.barotrauma.hammerhead": "Hammerhead",
+  "item.barotrauma.swim_bladder": "Swim Bladder",
+  "item.barotrauma.alien_blood": "Alien Blood",
+  "item.barotrauma.hammerhead_ribs": "Hammerhead Ribs",
   "station.barotrauma.starter.engineering": "Engineering",
   "station.barotrauma.starter.diving": "Diving Gear",
   "station.barotrauma.starter.oxygen": "Oxygen Refill",

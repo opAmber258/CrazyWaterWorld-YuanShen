@@ -40,7 +40,7 @@ edges:
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-11-27
+last_updated: 2026-11-28
 ---
 
 # Session Bootstrap
@@ -70,6 +70,8 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 这是随 Git 分享的开工阅读入口，不是自动通知；合作者获取包含本提醒的提交后才能看到。
 
 ## Current Project State
+
+- **普通锤头煞撞船**。用船芯定位船，只要正前方有可达外板即可起冲。起冲前用整身扫掠确认至船板的路线，再在最多 12 格的助跑距离内逐刻加速；近板找角度时按慢游处理。撞上完整板时卸去朝板的速度，保留沿板余速，躯干领转时游速方向每刻最多转 6°，沿弧线向外退开，击穿残板后可继续顶入破口，受阻当刻即可接入撤退。结构撞击由同一冷却门控制，脱困后接续新的撤退方向，读档恢复冷却中的撤退方向。冷却期间撤退和脱困路线受离船方向约束，VS2 船用当前船位更新。普通追船的前行和转向同时被船板挡住时直接脱困。起冲与命中共用同一个头部接触扫掠。撞前受阻时保持朝向，横移或倒游找空间。三节尾骨随实移距离摆动。四根爪臂各有两节受限关节，服务端按加速度、转身和撞击更新并同步给渲染器。船边有障碍时使用扫掠和脱困。见[原作与实测](../PLAN.md#2026-11-28-普通锤头煞撞船行为复核)。
 
 - **独立造船厂系统（2026-11-27，任务分支 `feat/shipyard-20261126`）**：
   新增独立编辑维度 `barotrauma:shipyard` 与试航海水维度 `barotrauma:shipyard_test`（`ModDimensions`、`ShipyardChunkGenerator`），每玩家独立地块（`ShipyardSavedData`、`ShipyardPlot`、`ShipyardManager`、`ShipyardCommand`）。客户端编辑器 `ShipyardEditorScreen`（`640×360` `ScaledScreen` 悬浮 HUD）提供 12 种建模/连线工具（单块/`Alt` 连绘、填充、方壳、椭球艇壳、舱壁、直线、替换、框删、复制、剪切、旋转翻转微调粘贴、编辑器内连线绑定）、舱室预制件、分类方块库、Y 轴剖面（`ShipyardSliceMixin`）、舱室分区 3D 着色、多方块虚影与朝向箭头、问题优先校验卡（含压载%/发电负载/引擎预算与点击定位）、Gizmo 轴向视角。服务端支持原子撤销/重做、镜像对称、大船防抖校验（16 tick）、跨存档船库 `ShipLibrary`（`SCHEMA=2` 记录 `ownerUuid`/`ownerName`/`verified`）及试航分批清场（`>16384` 格每 tick 8192 格），`ModNetwork.PROTOCOL` 升至 **49**。详情见 `docs/SHIPYARD.md`。

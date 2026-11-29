@@ -330,6 +330,11 @@ public final class VsPilot {
         }
     }
 
+    @Nullable
+    public static Vec3 shipPosition(ServerLevel level) {
+        return lastLevel == level ? shipPosition() : null;
+    }
+
     /**
      * 刚体中心到方块核心的偏移（装配时定下，随船平移不变）。
      * 传送到副本码头时用它把"核心应该落在哪"换算成 {@link #teleportShipTo} 要的船中心坐标。
@@ -2364,8 +2369,7 @@ public final class VsPilot {
         if (terminal == null || terminal.condition() <= 0.0D) {
             return false;
         }
-        BlockPos cell = toAssembly(terminal.getBlockPos());
-        return cell != null && control.simulation().consumerVoltage(cell)
+        return terminal.operatingVoltage(lastLevel, control, true)
                 >= com.opamb.barotrauma.blockentity.ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
     }
 

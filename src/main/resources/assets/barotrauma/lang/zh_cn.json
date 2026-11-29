@@ -1,4 +1,8 @@
 {
+  "entity.barotrauma.hammerhead": "锤头煞",
+  "item.barotrauma.swim_bladder": "自愈囊泡",
+  "item.barotrauma.alien_blood": "异星血浆",
+  "item.barotrauma.hammerhead_ribs": "锤头煞肋排",
   "station.barotrauma.starter.engineering": "工程间",
   "station.barotrauma.starter.diving": "潜水装备间",
   "station.barotrauma.starter.oxygen": "氧气补充",

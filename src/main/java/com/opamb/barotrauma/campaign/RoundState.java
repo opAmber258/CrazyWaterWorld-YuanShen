@@ -34,6 +34,21 @@ public final class RoundState {
     private TerrainTemplate terrain = TerrainTemplate.LEGACY;
     private boolean connection;
     private int stationNode = -1;
+    private int resolvedHammerheadEvents;
+    private long nextHammerheadEvent;
+
+    public boolean hammerheadEventResolved(int slot) {
+        return (resolvedHammerheadEvents & (1 << slot)) != 0;
+    }
+
+    public long nextHammerheadEvent() {
+        return nextHammerheadEvent;
+    }
+
+    public void resolveHammerheadEvent(int slot, long cooldownUntil) {
+        resolvedHammerheadEvents |= 1 << slot;
+        nextHammerheadEvent = Math.max(nextHammerheadEvent, cooldownUntil);
+    }
 
     /** 独立航行关的坐标和预设按海图连线的固定顺序保存。 */
     public boolean connection() {
@@ -165,6 +180,8 @@ public final class RoundState {
         origin = from;
         destination = to;
         startedAtGameTime = gameTime;
+        resolvedHammerheadEvents = 0;
+        nextHammerheadEvent = 0;
         startHasOutpost = startOutpost;
         endHasOutpost = endOutpost;
     }
@@ -207,6 +224,8 @@ public final class RoundState {
         tag.putString("terrain", terrain.id());
         tag.putBoolean("connection", connection);
         tag.putInt("stationNode", stationNode);
+        tag.putInt("resolvedHammerheadEvents", resolvedHammerheadEvents);
+        tag.putLong("nextHammerheadEvent", nextHammerheadEvent);
         return tag;
     }
 
@@ -220,6 +239,8 @@ public final class RoundState {
         origin = tag.getInt("origin");
         destination = tag.getInt("destination");
         startedAtGameTime = tag.getLong("startedAt");
+        resolvedHammerheadEvents = tag.getInt("resolvedHammerheadEvents");
+        nextHammerheadEvent = tag.getLong("nextHammerheadEvent");
         instanceX = tag.contains("instanceX") ? tag.getInt("instanceX") : Integer.MIN_VALUE;
         instanceY = tag.contains("instanceY") ? tag.getInt("instanceY") : Integer.MIN_VALUE;
         instanceZ = tag.contains("instanceZ") ? tag.getInt("instanceZ") : Integer.MIN_VALUE;

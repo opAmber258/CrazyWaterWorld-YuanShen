@@ -201,6 +201,19 @@ public final class CampaignGameTests {
         helper.assertTrue(deep.getBlockEntity(stationCore) instanceof ShipCoreBlockEntity
                 && state.currentNode() == 1 && state.round().phase() == RoundPhase.AT_NODE
                 && state.round().stationNode() == 1 && !state.round().hasInstance(), "船或战役未进入独立 B 站");
+        var dockedTerminal = (ShipCoreBlockEntity) deep.getBlockEntity(stationCore);
+        helper.assertTrue(com.opamb.barotrauma.world.StarterOutpost.terminalShoreVoltage(deep, dockedTerminal)
+                        >= ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE,
+                "B 站对接后导航终端应接上岸电");
+        var terminalBox = (com.opamb.barotrauma.blockentity.JunctionBoxBlockEntity)
+                deep.getBlockEntity(dockedTerminal.powerBox());
+        terminalBox.damage(200);
+        try {
+            helper.assertTrue(com.opamb.barotrauma.world.StarterOutpost.terminalShoreVoltage(deep, dockedTerminal) == 0.0D,
+                    "船侧接线盒损坏时必须切断导航终端岸电");
+        } finally {
+            terminalBox.applyRepair(200);
+        }
 
         helper.assertTrue(CampaignManager.startTravel(requester, 1, 0, List.of()), "B 站无法启程返往起始站");
         helper.assertTrue(state.round().levelSeed() == route.seed()

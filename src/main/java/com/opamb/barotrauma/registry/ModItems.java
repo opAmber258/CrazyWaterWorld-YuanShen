@@ -29,6 +29,13 @@ public final class ModItems {
     public static final DeferredRegister<Item> ITEMS =
             DeferredRegister.create(ForgeRegistries.ITEMS, BarotraumaMod.MOD_ID);
 
+    public static final RegistryObject<Item> SWIM_BLADDER = ITEMS.register("swim_bladder",
+            () -> new Item(new Item.Properties()));
+    public static final RegistryObject<Item> ALIEN_BLOOD = ITEMS.register("alien_blood",
+            () -> new Item(new Item.Properties()));
+    public static final RegistryObject<Item> HAMMERHEAD_RIBS = ITEMS.register("hammerhead_ribs",
+            () -> new Item(new Item.Properties()));
+
     /** 氧气瓶：耐久即氧气量，右键补满氧气。 */
     public static final RegistryObject<Item> OXYGEN_TANK = ITEMS.register("oxygen_tank",
             () -> new OxygenTankItem(new Item.Properties().stacksTo(1).durability(300)));

@@ -104,11 +104,11 @@ public class SonarMenu extends DeviceMenu {
     }
 
     public boolean controls(ShipState ship, Player player) {
-        if (!stillValid(player) || terminal == null || terminal.condition() <= 0.0D) return false;
+        if (!(player.level() instanceof ServerLevel level) || !stillValid(player)
+                || terminal == null || terminal.condition() <= 0.0D) return false;
         ShipState controlled = physical ? VsState.activeState() : terminal.state();
         if (controlled != ship) return false;
-        BlockPos cell = physical ? VsPilot.toAssembly(terminal.getBlockPos()) : terminal.getBlockPos();
-        return ship.simulation().consumerVoltage(cell) >= ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
+        return terminal.operatingVoltage(level, ship, physical) >= ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
     }
 
     @Override
