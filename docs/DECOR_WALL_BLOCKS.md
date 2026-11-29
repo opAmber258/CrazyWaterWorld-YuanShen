@@ -10,6 +10,9 @@
 | --- | --- | --- | --- | --- |
 | 暗绿马赛克瓷砖墙 / Dark Green Mosaic Tile Wall | `dark_green_mosaic_tile_wall` | 标准 + 血污 1-4 + 脏污 1-3（8 张） | 标准 30%，其余 7 张各 10% | `DarkGreenMosaicTileWallBlock` |
 | 四方白皮墙 / Square White Panel Wall | `square_white_panel_wall` | 标准 + 划损 1-2 + 坑损（4 张） | 标准 90%，划损各 3%，坑损 4% | `SquareWhitePanelWallBlock` |
+| 平滑水泥墙 / Smooth Cement Wall | `smooth_cement_wall` | 标准 + 竖纹 1-2 + 横纹 1-3（6 张） | 标准 50%，竖纹各 2.5%，横纹各 15%（分母 200） | `SmoothCementWallBlock` |
+
+例外登记：平滑水泥墙**只进模组「潜渊症」页签**（不进原版"建筑方块"），破坏音效用原版混凝土的 `SoundType.STONE`（其余墙为下界合金音效）；数值与破坏方式仍与潜艇装甲板一致（2026-11-29 用户要求）。
 
 共同约定：
 

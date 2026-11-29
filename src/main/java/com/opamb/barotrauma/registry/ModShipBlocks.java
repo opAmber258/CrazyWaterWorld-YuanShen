@@ -316,6 +316,7 @@ public final class ModShipBlocks {
                 // isShipBlock 的话装配/范围识别会把它们留在原地，耐久系统也够不到。
                 || block == ModBlocks.DARK_GREEN_MOSAIC_TILE_WALL.get()
                 || block == ModBlocks.SQUARE_WHITE_PANEL_WALL.get()
+                || block == ModBlocks.SMOOTH_CEMENT_WALL.get()
                 // 排水泵是船上设备：必须被扫描当作船体方块收进刚体，否则装船后泵会
                 // 留在世界原地不跟船走（用户实测"水泵不会受到物理效果影响"）。
                 || block == ModBlocks.DRAIN_PUMP.get()
@@ -376,6 +377,9 @@ public final class ModShipBlocks {
             return com.opamb.barotrauma.ship.HullDamage.PLATING_MAX_HEALTH;
         }
         if (state.is(ModBlocks.SQUARE_WHITE_PANEL_WALL.get())) {
+            return com.opamb.barotrauma.ship.HullDamage.PLATING_MAX_HEALTH;
+        }
+        if (state.is(ModBlocks.SMOOTH_CEMENT_WALL.get())) {
             return com.opamb.barotrauma.ship.HullDamage.PLATING_MAX_HEALTH;
         }
         return 0.0F;

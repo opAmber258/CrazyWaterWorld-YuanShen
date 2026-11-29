@@ -39,6 +39,8 @@ public final class ModCreativeTabs {
                         // 两面潜渊症风格装饰墙：同时进原版"建筑方块"页签（用户要求 2026-11-28）
                         output.accept(ModItems.DARK_GREEN_MOSAIC_TILE_WALL.get());
                         output.accept(ModItems.SQUARE_WHITE_PANEL_WALL.get());
+                        // 平滑水泥墙：只进本页签（用户要求 2026-11-29）
+                        output.accept(ModItems.SMOOTH_CEMENT_WALL.get());
                         output.accept(ModItems.HULL_GLASS.get());
                         output.accept(ModItems.TEST_HULL.get());
                         output.accept(ModItems.SONAR.get());
