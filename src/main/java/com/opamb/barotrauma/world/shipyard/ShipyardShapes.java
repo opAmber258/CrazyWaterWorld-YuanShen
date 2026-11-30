@@ -10,9 +10,13 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * 造船厂编辑器共用的纯几何、镜像、旋转与施工平面交点算法。
@@ -35,6 +39,18 @@ public final class ShipyardShapes {
     public static final byte MIRROR_Z = 2;
 
     public static final int MAX_VOLUME = 4096;
+    /** 框选删除选区允许的外接盒最大格数（绝大多数是空气，服务端仅流式扫描非空船体方块）。 */
+    public static final int MAX_CLEAR_VOLUME = 524_288;
+    /** 复制/剪切与区域替换选区允许的外接盒最大格数（实际非空方块数仍受安全上限约束）。 */
+    public static final int MAX_COPY_VOLUME = 131_072;
+
+    public static int maxVolumeForMode(byte mode) {
+        return switch (mode) {
+            case MODE_CLEAR -> MAX_CLEAR_VOLUME;
+            case MODE_COPY, MODE_REPLACE -> MAX_COPY_VOLUME;
+            default -> MAX_VOLUME;
+        };
+    }
 
     private ShipyardShapes() {
     }
@@ -391,6 +407,10 @@ public final class ShipyardShapes {
             case "deconstructor", "fabricator" -> gridFootprint(axis, back, 0, 1, 0, 2, 0, 0);
             case "hatch", "hatch_ladder" -> gridFootprint(axis, back, -1, 1, 0, 0, 0, 0);
             case "bulkhead_door" -> gridFootprint(axis, back, 0, 0, 0, 1, 0, 0);
+            case "coilgun" -> gridFootprint(axis, back, -2, 2, 0, 0, -2, 2);
+            case "medium_steel_cabinet", "large_steel_cabinet", "medical_cabinet", "toxins_cabinet" ->
+                    gridFootprint(axis, back, 0, 0, 0, 2, 0, 0);
+            case "diving_suit_station" -> gridFootprint(axis, back, 0, 0, 0, 3, 0, 0);
             default -> List.of(BlockPos.ZERO);
         };
     }
@@ -408,5 +428,82 @@ public final class ShipyardShapes {
             }
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * 建筑法杖（Construction Wand）式共面延展算法：
+     * 从 {@code start} 出发，在垂直于 {@code face} 的平面内按 4-邻接 BFS 扩散同类源方块，
+     * 返回每个源方块沿 {@code face} 外扩一格后的可放置目标坐标（最多 {@code maxBlocks} 格）。
+     */
+    public static List<BlockPos> collectExtrudeFace(BlockPos start, Direction face, int maxBlocks,
+                                                    Predicate<BlockPos> matchesSource,
+                                                    Predicate<BlockPos> canPlace) {
+        if (start == null || face == null || maxBlocks <= 0 || matchesSource == null || canPlace == null) {
+            return List.of();
+        }
+        BlockPos origin = start.immutable();
+        if (!matchesSource.test(origin) || !canPlace.test(origin.relative(face))) {
+            return List.of();
+        }
+        Direction[] planeDirs = planarDirections(face.getAxis());
+        ArrayDeque<BlockPos> queue = new ArrayDeque<>();
+        Set<BlockPos> visited = new HashSet<>();
+        List<BlockPos> out = new ArrayList<>(Math.min(maxBlocks, 64));
+        queue.add(origin);
+        visited.add(origin);
+        int visitLimit = Math.max(maxBlocks * 8, 512);
+        while (!queue.isEmpty() && out.size() < maxBlocks && visited.size() < visitLimit) {
+            BlockPos curr = queue.poll();
+            BlockPos dest = curr.relative(face);
+            if (canPlace.test(dest)) {
+                out.add(dest.immutable());
+                if (out.size() >= maxBlocks) {
+                    break;
+                }
+            }
+            for (Direction d : planeDirs) {
+                BlockPos next = curr.relative(d);
+                // 即使某桥接格的外扩位被占，只要源面共面连通仍继续向外探索，避免贴墙或单宽走廊漏放。
+                if (visited.add(next) && matchesSource.test(next)) {
+                    queue.add(next);
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * 材质替换刷（Exchanger）的共面矩形范围：
+     * 以 {@code center} 为中心，在垂直于 {@code face} 的平面内向两侧各扩展 {@code radius} 格，
+     * 返回 {@code [min, max]} 两端点供预览与 {@code MODE_REPLACE} 批量替换共用。
+     */
+    public static BlockPos[] planarBrushBounds(BlockPos center, Direction face, int radius) {
+        if (center == null) {
+            return null;
+        }
+        int r = Math.max(0, Math.min(radius, 8));
+        Direction.Axis axis = face == null ? Direction.Axis.Y : face.getAxis();
+        int cx = center.getX();
+        int cy = center.getY();
+        int cz = center.getZ();
+        BlockPos min = switch (axis) {
+            case X -> new BlockPos(cx, cy - r, cz - r);
+            case Y -> new BlockPos(cx - r, cy, cz - r);
+            case Z -> new BlockPos(cx - r, cy - r, cz);
+        };
+        BlockPos max = switch (axis) {
+            case X -> new BlockPos(cx, cy + r, cz + r);
+            case Y -> new BlockPos(cx + r, cy, cz + r);
+            case Z -> new BlockPos(cx + r, cy + r, cz);
+        };
+        return new BlockPos[]{min, max};
+    }
+
+    private static Direction[] planarDirections(Direction.Axis normalAxis) {
+        return switch (normalAxis) {
+            case X -> new Direction[]{Direction.UP, Direction.DOWN, Direction.NORTH, Direction.SOUTH};
+            case Y -> new Direction[]{Direction.EAST, Direction.WEST, Direction.NORTH, Direction.SOUTH};
+            case Z -> new Direction[]{Direction.UP, Direction.DOWN, Direction.EAST, Direction.WEST};
+        };
     }
 }

@@ -130,6 +130,16 @@ public class ShipyardChunkGenerator extends ChunkGenerator {
     }
 
     @Override
+    public net.minecraft.util.random.WeightedRandomList<net.minecraft.world.level.biome.MobSpawnSettings.SpawnerData> getMobsAt(
+            net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome,
+            StructureManager structureManager,
+            net.minecraft.world.entity.MobCategory category,
+            BlockPos pos) {
+        // 彻底关闭造船厂与试航海域的自然刷怪（兼容已保存为 plains 的旧区块）。
+        return net.minecraft.world.level.biome.MobSpawnSettings.EMPTY_MOB_LIST;
+    }
+
+    @Override
     public int getGenDepth() {
         return height;
     }

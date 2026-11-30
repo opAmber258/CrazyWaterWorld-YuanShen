@@ -74,9 +74,17 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 ## Current Project State
 
 - **普通锤头煞撞船**。用船芯定位船，只要正前方有可达外板即可起冲。起冲前用整身扫掠确认至船板的路线，再在最多 12 格的助跑距离内逐刻加速；近板找角度时按慢游处理。撞上完整板时卸去朝板的速度，保留沿板余速，躯干领转时游速方向每刻最多转 6°，沿弧线向外退开，击穿残板后可继续顶入破口，受阻当刻即可接入撤退。结构撞击由同一冷却门控制，脱困后接续新的撤退方向，读档恢复冷却中的撤退方向。冷却期间撤退和脱困路线受离船方向约束，VS2 船用当前船位更新。普通追船的前行和转向同时被船板挡住时直接脱困。起冲与命中共用同一个头部接触扫掠。撞前受阻时保持朝向，横移或倒游找空间。三节尾骨随实移距离摆动。四根爪臂各有两节受限关节，服务端按加速度、转身和撞击更新并同步给渲染器。船边有障碍时使用扫掠和脱困。见[原作与实测](../PLAN.md#2026-11-28-普通锤头煞撞船行为复核)。
-- **锤头煞尸体**。死亡后保留实体和四格物品栏，右键打开，默认 G 键抓放（可改键，松手时无需对准尸体，协议 51）。拖拽从点到的身体部位拉动尸体，死亡时保留余速，头尾短暂反向屈动后松弛，四根爪臂继续按惯性衰减；尸体保留贴图原色。沉降和拖拽使用整身地形与船壳碰撞。尸体物品随存档保存，旧尸体的 `CorpseLoot` 自动迁移。任务锤头煞随远征结束清理。
+- **锤头煞尸体**。死亡后保留实体和四格物品栏，右键打开，默认 G 键抓放（可改键，松手时无需对准尸体，协议 52）。拖拽从点到的身体部位拉动尸体，死亡时保留余速，头尾短暂反向屈动后松弛，四根爪臂继续按惯性衰减；尸体保留贴图原色。沉降和拖拽使用整身地形与船壳碰撞。尸体物品随存档保存，旧尸体的 `CorpseLoot` 自动迁移。任务锤头煞随远征结束清理。
 - **自带维度的实验提示**。深海、造船厂和试航维度按稳定条目注册，创建和打开常规模组世界时不会因这三个维度弹出实验设置提示。其他维度与实验功能继续走 Minecraft 自身的生命周期判断。
 
+- **造船厂增量迭代与全面审计修复（2026-11-29，任务分支 `feat/shipyard-20261129`；协议升至 **51**）**：在上一条基线之上完成实机试玩反馈迭代、第一人称建筑工具套件与全量 P0/P1/P2/P3 审查修复：
+  - **编辑器 UI**：`ShipyardEditorScreen` 改为贴边悬浮 HUD（`PANEL 740×416`），四个工作页签（建造/组件/校验/设置），主题（墨绿/雾幕/深铁）、透明度、网格强度/半径、标尺/接线/诊断/舱室着色等偏好落盘 `config/barotrauma-shipyard-settings.properties`（`ShipyardSettings`）。组件页支持滚动与删除自定义预设；底栏「舱室预设 / 剪贴板」独立切换；Alt 连绘在切工具或悬停 UI 时自动停止。
+  - **视角（2026-11-29 互换）**：**左键拖动 = 1:1 平移，中键拖动 = 轨道旋转**（Shift+中键仍可平移；左键/中键短按仍分别是拆除/吸取），右下角 XYZ 轴球旋转不变；拉近下限 1.5 格。`ShipyardClient.orbit` 从任意正交视图自动切回透视再旋转；镜像中心改 `Math.floorDiv` 对齐负坐标，剖面区块刷新覆盖实际船体包围盒（限 `±10` 区块），粘贴预览越界标红。
+  - **第一人称建筑工具套件**：`ShipyardFirstPersonController` + `ShipyardFpToolWheelScreen`（自适应 `G` 键 8 扇区圆形工具轮盘：单块/魔杖延展/替换刷/直线/实心框/空心框/框删/连线，支持 `Ctrl+滚轮` 参数调节、射程 `6/12/20/32`、空中放置）+ `ShipyardInventoryScreen`（原版式鼠标抓放/交换，`E` 键打开）+ 双套 9 格快捷栏（`Alt` 轻按/滚轮切换与平滑滑轨）。造船厂内 `mayfly`（旁观模式自动切回并在离场/登出/重生时恢复）。
+  - **校验、脚手架与船只管理**：校验跟踪琥珀呼吸高亮；`ShipyardManualScreen` + `ShipyardKeybinds`（拒绝保留键与冲突互换）；临时脚手架（`YELLOW_STAINED_GLASS`，保存自动过滤，不计入船体/校验）；`ShipyardLibraryScreen` + `ShipyardLibraryActionPacket` 新增 action `6–9`（`NEW_PROJECT`/`SAVE_AS_NEW`/`DUPLICATE`/`RENAME`，协议升至 **51**），导出目录移至 `barotrauma/shipyard-exports/`，加载校验剥离外部 `blocks[].nbt` 危险字段并限制单格 NBT 体积。
+  - **服务端安全与试航加固**：按 `masterPos` 精确解析多方块归属（修复单格拆除误删相邻批量多方块），两阶段删除修复多方块撤销；大面积清场走 `PlotClearTask`（8192 格/tick + `PLOT_GENERATION` 代次取消）；试航改为 `PendingLaunch` 两阶段发射、登出/停服自动停泊清理、重登滞留自动送回船厂，`/barotrauma ship vs dock` 在试航维联动 `ShipyardTestService.stop`；`/barotrauma shipyard leave|plot|status` 对非 OP 玩家开放。
+  - **去怪与去雨**：`shipyard.json` 群系改 `minecraft:the_void`；`ShipyardChunkGenerator.getMobsAt` 返回空；`ShipyardManager` 拦截并清理非训练人偶/NPC 的 `Mob`；`LevelFluidGuardMixin` 在造船厂/试航维度恒定无天气。
+  - **验证状态**：新增 `ShipyardValidatorTest` 与 `ShipyardShapesTest` 边界用例，全量 L1 单测与 `build -x test` 通过。详情见 `docs/SHIPYARD.md`。
 - **独立造船厂系统（2026-11-27，任务分支 `feat/shipyard-20261126`）**：
   新增独立编辑维度 `barotrauma:shipyard` 与试航海水维度 `barotrauma:shipyard_test`（`ModDimensions`、`ShipyardChunkGenerator`），每玩家独立地块（`ShipyardSavedData`、`ShipyardPlot`、`ShipyardManager`、`ShipyardCommand`）。客户端编辑器 `ShipyardEditorScreen`（`640×360` `ScaledScreen` 悬浮 HUD）提供 12 种建模/连线工具（单块/`Alt` 连绘、填充、方壳、椭球艇壳、舱壁、直线、替换、框删、复制、剪切、旋转翻转微调粘贴、编辑器内连线绑定）、舱室预制件、分类方块库、Y 轴剖面（`ShipyardSliceMixin`）、舱室分区 3D 着色、多方块虚影与朝向箭头、问题优先校验卡（含压载%/发电负载/引擎预算与点击定位）、Gizmo 轴向视角。服务端支持原子撤销/重做、镜像对称、大船防抖校验（16 tick）、跨存档船库 `ShipLibrary`（`SCHEMA=2` 记录 `ownerUuid`/`ownerName`/`verified`）及试航分批清场（`>16384` 格每 tick 8192 格），`ModNetwork.PROTOCOL` 升至 **49**。详情见 `docs/SHIPYARD.md`。
 - **舱内微光、儒艮供电与玩家界面复核（2026-11-26）**：舱内中性光图混合调整至 0.105（名义 20/255）。儒艮引擎 600 kW、堆 3000 kW，导航终端含两颗 5 kW 背光。电池按可用输出并联分担，最后 1 kW·min 按余量降充电速率。电池面板显示实际有功流量和断线，配电箱面板区分本地电压与全船读数。已装配物理船允许从单台引擎直接设置正反推力，舵台接管会清掉本机设定；水泵有独立启停。协议 **41–42**。玩家界面按机电仪表、物资与战役服务、人体诊断重新布局，维修段保留在设备面板下方。详细证据见 [PLAN.md](../PLAN.md)。

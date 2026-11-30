@@ -21,11 +21,15 @@ public final class ShipyardCommand {
 
     public static LiteralArgumentBuilder<CommandSourceStack> node() {
         return Commands.literal("shipyard")
-                .requires(source -> source.hasPermission(2))
                 .executes(ctx -> {
+                    if (!ctx.getSource().hasPermission(2)) {
+                        ctx.getSource().sendFailure(Component.translatable("commands.help.failed"));
+                        return 0;
+                    }
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     return ShipyardManager.enter(player) ? 1 : 0;
                 })
+                // leave / plot / status 对非 OP 玩家开放，确保被带入船厂的普通玩家随时可安全离开和查询地块。
                 .then(Commands.literal("leave").executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     return ShipyardManager.leave(player) ? 1 : 0;
@@ -39,23 +43,29 @@ public final class ShipyardCommand {
                     return 1;
                 }))
                 .then(Commands.literal("test")
+                        .requires(source -> source.hasPermission(2))
                         .executes(ctx -> ShipyardTestService.start(
                                 ctx.getSource().getPlayerOrException()) ? 1 : 0)
                         .then(Commands.literal("stop").executes(ctx -> ShipyardTestService.stop(
                                 ctx.getSource().getPlayerOrException()) ? 1 : 0)))
                 .then(Commands.literal("save")
+                        .requires(source -> source.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.greedyString())
                                 .executes(ctx -> save(ctx.getSource().getPlayerOrException(),
                                         StringArgumentType.getString(ctx, "name")))))
                 .then(Commands.literal("load")
+                        .requires(source -> source.hasPermission(2))
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .executes(ctx -> load(ctx.getSource().getPlayerOrException(),
                                         StringArgumentType.getString(ctx, "id")))))
                 .then(Commands.literal("export")
+                        .requires(source -> source.hasPermission(2))
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .executes(ctx -> export(ctx.getSource().getPlayerOrException(),
                                         StringArgumentType.getString(ctx, "id")))))
-                .then(Commands.literal("library").executes(ctx -> {
+                .then(Commands.literal("library")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     List<ShipLibrary.Entry> entries = ShipLibrary.list();
                     if (entries.isEmpty()) {

@@ -913,6 +913,9 @@ public final class DeepSeaEvents {
             return 0;
         }
         ServerPlayer player = ctx.getSource().getPlayerOrException();
+        if (player.serverLevel().dimension().equals(ModDimensions.SHIPYARD_TEST)) {
+            return com.opamb.barotrauma.world.shipyard.ShipyardTestService.stop(player) ? 1 : 0;
+        }
         player.sendSystemMessage(Component.literal(VsPilot.dock(player.serverLevel(), true))
                 .withStyle(ChatFormatting.AQUA));
         return 1;

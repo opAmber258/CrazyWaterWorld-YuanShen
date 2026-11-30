@@ -165,4 +165,65 @@ class ShipyardShapesTest {
         assertTrue(shell.contains(new BlockPos(4, 0, 4)));
         assertTrue(shell.contains(new BlockPos(0, 3, 4)));
     }
+
+    @Test
+    void collectExtrudeFaceExpandsCoplanarAndRespectsObstaclesAndLimit() {
+        Set<BlockPos> wall = new HashSet<>();
+        for (int x = 0; x < 4; x++) {
+            for (int y = 0; y < 3; y++) {
+                wall.add(new BlockPos(x, y, 5));
+            }
+        }
+        // 墙外一格在 (1,1,6) 已有障碍物，不应覆盖
+        Set<BlockPos> blocked = Set.of(new BlockPos(1, 1, 6));
+        List<BlockPos> extruded = ShipyardShapes.collectExtrudeFace(
+                new BlockPos(0, 0, 5), Direction.SOUTH, 64,
+                wall::contains, pos -> !blocked.contains(pos));
+        assertEquals(11, extruded.size());
+        assertTrue(extruded.contains(new BlockPos(0, 0, 6)));
+        assertTrue(extruded.contains(new BlockPos(3, 2, 6)));
+        assertTrue(!extruded.contains(new BlockPos(1, 1, 6)));
+
+        // 上限裁剪
+        List<BlockPos> capped = ShipyardShapes.collectExtrudeFace(
+                new BlockPos(0, 0, 5), Direction.SOUTH, 5,
+                wall::contains, pos -> true);
+        assertEquals(5, capped.size());
+    }
+
+    @Test
+    void planarBrushBoundsMatchesFaceAxis() {
+        BlockPos center = new BlockPos(10, 20, 30);
+        BlockPos[] yPlane = ShipyardShapes.planarBrushBounds(center, Direction.UP, 2);
+        assertEquals(new BlockPos(8, 20, 28), yPlane[0]);
+        assertEquals(new BlockPos(12, 20, 32), yPlane[1]);
+
+        BlockPos[] xPlane = ShipyardShapes.planarBrushBounds(center, Direction.EAST, 1);
+        assertEquals(new BlockPos(10, 19, 29), xPlane[0]);
+        assertEquals(new BlockPos(10, 21, 31), xPlane[1]);
+
+        BlockPos[] zPlane = ShipyardShapes.planarBrushBounds(center, Direction.NORTH, 1);
+        assertEquals(new BlockPos(9, 19, 30), zPlane[0]);
+        assertEquals(new BlockPos(11, 21, 30), zPlane[1]);
+    }
+
+    @Test
+    void extrudeContinuesAcrossBlockedBridgeCellAndFootprintsCoverCabinetsAndCoilgun() {
+        // 单宽墙：(0,0,5) - (1,0,5) - (2,0,5)，中间 (1,0,6) 被挡，仍应能越过桥接格延展 (2,0,6)
+        Set<BlockPos> strip = Set.of(new BlockPos(0, 0, 5), new BlockPos(1, 0, 5), new BlockPos(2, 0, 5));
+        Set<BlockPos> blocked = Set.of(new BlockPos(1, 0, 6));
+        List<BlockPos> out = ShipyardShapes.collectExtrudeFace(
+                new BlockPos(0, 0, 5), Direction.SOUTH, 16,
+                strip::contains, p -> !blocked.contains(p));
+        assertEquals(2, out.size());
+        assertTrue(out.contains(new BlockPos(0, 0, 6)));
+        assertTrue(out.contains(new BlockPos(2, 0, 6)));
+
+        assertEquals(25, ShipyardShapes.footprintOffsets("coilgun", Direction.NORTH).size());
+        assertEquals(3, ShipyardShapes.footprintOffsets("medium_steel_cabinet", Direction.NORTH).size());
+        assertEquals(4, ShipyardShapes.footprintOffsets("diving_suit_station", Direction.NORTH).size());
+        assertEquals(ShipyardShapes.MAX_CLEAR_VOLUME, ShipyardShapes.maxVolumeForMode(ShipyardShapes.MODE_CLEAR));
+        assertEquals(ShipyardShapes.MAX_COPY_VOLUME, ShipyardShapes.maxVolumeForMode(ShipyardShapes.MODE_COPY));
+        assertEquals(ShipyardShapes.MAX_VOLUME, ShipyardShapes.maxVolumeForMode(ShipyardShapes.MODE_FILL_SOLID));
+    }
 }

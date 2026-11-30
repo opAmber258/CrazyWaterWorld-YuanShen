@@ -38,19 +38,49 @@ public record ShipyardTeleportPacket(BlockPos pos, float yaw, float pitch) {
                 return;
             }
             BlockPos target = safeStand(level, plot, pos);
+            boolean hoverInAir = false;
             if (target == null) {
-                // 焦点在虚空上方时回退到平台中心，避免玩家从高空坠入虚空。
-                target = safeStand(level, plot,
-                        new BlockPos(plot.originX(), plot.originY() + 1, plot.originZ()));
-            }
-            if (target == null) {
-                return;
+                // 焦点悬在空中或船侧时先向上找两格无碰撞空气，绝不把玩家塞进实心船体里窒息/卡墙。
+                BlockPos air = findAirClearance(level, plot, pos);
+                if (air != null) {
+                    target = air;
+                    hoverInAir = true;
+                } else {
+                    target = safeStand(level, plot, new BlockPos(plot.originX(), plot.originY() + 1, plot.originZ()));
+                    if (target == null) {
+                        target = new BlockPos(plot.originX(), plot.originY() + 2, plot.originZ());
+                        hoverInAir = true;
+                    }
+                }
             }
             level.getChunkAt(target);
+            com.opamb.barotrauma.world.shipyard.ShipyardManager.grantShipyardFlight(player);
+            if (hoverInAir) {
+                player.getAbilities().flying = true;
+                player.onUpdateAbilities();
+            }
+            float safeYaw = Float.isFinite(yaw) ? yaw : player.getYRot();
+            float safePitch = Float.isFinite(pitch) ? net.minecraft.util.Mth.clamp(pitch, -90.0F, 90.0F) : player.getXRot();
             player.teleportTo(level, target.getX() + 0.5D, target.getY(),
-                    target.getZ() + 0.5D, yaw, pitch);
+                    target.getZ() + 0.5D, safeYaw, safePitch);
         });
         context.setPacketHandled(true);
+    }
+
+    private static BlockPos findAirClearance(ServerLevel level, ShipyardSavedData.Plot plot, BlockPos pos) {
+        int baseY = Math.max(plot.originY() + 1, pos.getY());
+        int maxY = Math.min(baseY + 8, plot.originY() + ShipyardServer.PLOT_RADIUS - 2);
+        for (int y = baseY; y <= maxY; y++) {
+            BlockPos p = new BlockPos(pos.getX(), y, pos.getZ());
+            if (!ShipyardServer.insidePlot(plot, p)) {
+                continue;
+            }
+            if (level.getBlockState(p).getCollisionShape(level, p).isEmpty()
+                    && level.getBlockState(p.above()).getCollisionShape(level, p.above()).isEmpty()) {
+                return p;
+            }
+        }
+        return null;
     }
 
     /** 从 pos 上方往下找一块有碰撞的地面，返回其上方两格空气的落脚点。 */

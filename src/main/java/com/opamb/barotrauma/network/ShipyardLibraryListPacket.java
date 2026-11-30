@@ -26,9 +26,13 @@ public record ShipyardLibraryListPacket(List<Entry> entries) {
                 .toList());
     }
 
+    private static final int MAX_ENTRIES = 512;
+
     public void encode(FriendlyByteBuf buf) {
-        buf.writeVarInt(entries.size());
-        for (Entry entry : entries) {
+        int count = Math.min(MAX_ENTRIES, entries.size());
+        buf.writeVarInt(count);
+        for (int i = 0; i < count; i++) {
+            Entry entry = entries.get(i);
             buf.writeUtf(entry.id(), 64);
             buf.writeUtf(entry.name(), 64);
             buf.writeVarInt(entry.blocks());
@@ -41,7 +45,7 @@ public record ShipyardLibraryListPacket(List<Entry> entries) {
     }
 
     public static ShipyardLibraryListPacket decode(FriendlyByteBuf buf) {
-        int count = buf.readVarInt();
+        int count = Math.min(MAX_ENTRIES, Math.max(0, buf.readVarInt()));
         List<Entry> entries = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             entries.add(new Entry(buf.readUtf(64), buf.readUtf(64),
