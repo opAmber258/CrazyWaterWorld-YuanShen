@@ -754,6 +754,13 @@ public final class VsPilot {
         return knownInteriorCells.contains(cell);
     }
 
+    /** Test both feet and torso so a deck or ladder boundary does not exclude a rider. */
+    public static boolean isAboard(ServerLevel level, ServerPlayer player) {
+        return player.serverLevel() == level && lastLevel == level
+                && (isInsideInterior(level, player.position())
+                || isInsideInterior(level, player.getBoundingBox().getCenter()));
+    }
+
     /**
      * 世界坐标 → 装配坐标格子（实时逆变换，不受传送/停靠平移影响）。
      *
@@ -2278,6 +2285,9 @@ public final class VsPilot {
                     .comparingInt((BlockPos p) -> p.getY()).thenComparingInt(p -> p.getX())
                     .thenComparingInt(p -> p.getZ())).toList()) {
                 if (!compartment.cells().contains(original.above())) continue;
+                BlockPos below = original.below();
+                BlockState floor = snapshot.get(below);
+                if (floor == null || !floor.isFaceSturdy(level, toYard(below), Direction.UP)) continue;
                 Vec3 center = toWorld(original);
                 if (!Double.isFinite(center.x) || !Double.isFinite(center.y) || !Double.isFinite(center.z)) {
                     continue;
@@ -3199,7 +3209,7 @@ public final class VsPilot {
             // 不再用固定 32 格球预先排除：核心扫描是每轴 24 格的立方体，
             // 斜角舱室里的玩家距离可能超过 32。直接按“是否真在舱内”判断。
             for (ServerPlayer candidate : level.players()) {
-                if (candidate.level() == level && isInsideInterior(level, candidate.position())) {
+                if (isAboard(level, candidate)) {
                     riders.add(candidate);
                 }
             }
@@ -3244,8 +3254,8 @@ public final class VsPilot {
             }
             berth = com.opamb.barotrauma.campaign.CampaignManager.transferDock(level, dockSite);
             if (!berth.equals(dockSite)) {
-                if (!com.opamb.barotrauma.campaign.CampaignManager.crewAboard(level)) {
-                    return "还有船员未登艇";
+                if (!com.opamb.barotrauma.campaign.CampaignManager.canFinishPassage(level, dockSite)) {
+                    return "需要有存活船员在潜艇或对接哨站内";
                 }
                 com.opamb.barotrauma.world.MissionInstance.preloadNear(level, berth.at(0, -72, 0), 2);
                 com.opamb.barotrauma.world.DockingBay.ensureStationHatch(level, berth);

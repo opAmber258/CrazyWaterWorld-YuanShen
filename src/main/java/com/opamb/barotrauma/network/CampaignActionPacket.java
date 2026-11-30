@@ -29,7 +29,7 @@ public record CampaignActionPacket(int origin, int destination, List<String> mis
                 com.opamb.barotrauma.BarotraumaMod.LOGGER.info(
                         "[campaign] 收到下潜请求 origin={} dest={} missions={}",
                         origin, destination, missions);
-                boolean ok = CampaignManager.startTravel(player, origin, destination, missions);
+                boolean ok = CampaignManager.requestTravel(player, origin, destination, missions);
                 com.opamb.barotrauma.BarotraumaMod.LOGGER.info("[campaign] 下潜请求结果={}", ok);
             }
         });

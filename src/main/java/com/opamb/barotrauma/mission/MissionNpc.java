@@ -167,7 +167,8 @@ public final class MissionNpc {
      */
     public static void talk(ServerPlayer player, NpcEntity npc) {
         ServerLevel level = player.serverLevel();
-        int node = com.opamb.barotrauma.campaign.CampaignState.wallet(level).currentNode();
+        var campaign = com.opamb.barotrauma.campaign.CampaignState.wallet(level);
+        int node = campaign.currentNode();
         com.opamb.barotrauma.campaign.CampaignManager.sync(player);
         ModNetwork.sendToPlayer(player,
                 com.opamb.barotrauma.network.MissionStatePacket.build(player, level));
@@ -185,11 +186,12 @@ public final class MissionNpc {
                 npc -> NpcEntity.ROLE_MISSION.equals(npc.role())).isEmpty()) {
             return;
         }
-        int node = com.opamb.barotrauma.campaign.CampaignState.wallet(level).currentNode();
+        var campaign = com.opamb.barotrauma.campaign.CampaignState.wallet(level);
+        int node = campaign.currentNode();
         MissionSavedData data = MissionSavedData.get(level);
         List<Integer> granted = java.util.List.of();
         if (data.beginVisit(node)) {
-            granted = data.grantBatch(node, destinationsFor(node),
+            granted = data.grantBatch(node, destinationsFor(campaign, node),
                     MissionSavedData.GRANTS_PER_VISIT);
         }
         List<Integer> offers = data.offerIds(node);
@@ -207,18 +209,12 @@ public final class MissionNpc {
     }
 
     /** 本站能发往的目的地：优先哨站（货运要在站里结算），没有哨站再退回所有相邻节点。 */
-    private static List<Integer> destinationsFor(int node) {
-        List<Integer> outposts = new java.util.ArrayList<>();
-        for (int next : com.opamb.barotrauma.campaign.CampaignMap.neighbors(node)) {
-            com.opamb.barotrauma.campaign.MapNode target =
-                    com.opamb.barotrauma.campaign.CampaignMap.node(next);
-            if (target != null && target.type() == com.opamb.barotrauma.campaign.NodeType.OUTPOST) {
-                outposts.add(next);
-            }
-        }
-        return outposts.isEmpty()
-                ? new java.util.ArrayList<>(com.opamb.barotrauma.campaign.CampaignMap.neighbors(node))
-                : outposts;
+    private static List<Integer> destinationsFor(com.opamb.barotrauma.campaign.CampaignState campaign, int node) {
+        List<Integer> open = campaign.node(node).neighbors().stream()
+                .filter(next -> campaign.connects(node, next)).toList();
+        List<Integer> outposts = open.stream()
+                .filter(next -> campaign.node(next).type() == com.opamb.barotrauma.campaign.NodeType.OUTPOST).toList();
+        return outposts.isEmpty() ? open : outposts;
     }
 
     /** 海图勾选的这批报价能不能接（站里挂着 / 目的地一致 / 还没被接走 / 总条数不超 3）。 */

@@ -27,6 +27,9 @@ public final class CampaignState extends SavedData {
     private long roundSerial;
     private java.util.List<String> selectedMissions = java.util.List.of();
     private final Set<Integer> visited = new LinkedHashSet<>();
+    private final Set<Long> passed = new LinkedHashSet<>();
+    private GeneratedCampaignMap map;
+    private boolean initializedMap;
     private final RoundState round = new RoundState();
     @Nullable
     private CompoundTag snapshot;
@@ -65,6 +68,25 @@ public final class CampaignState extends SavedData {
         setDirty();
     }
 
+    public void initializeMap(long worldSeed, boolean legacyFixture) {
+        if (initializedMap) return;
+        if (!legacyFixture) map = GeneratedCampaignMap.generate(Long.toString(worldSeed));
+        initializedMap = true;
+        setDirty();
+    }
+
+    public GeneratedCampaignMap map() { return map; }
+
+    public MapNode node(int node) {
+        return map == null ? CampaignMap.node(node) : map.node(node);
+    }
+
+    public boolean connects(int from, int to) {
+        if (map == null) return CampaignMap.connects(from, to);
+        var edge = map.edge(from, to);
+        return edge != null && edge.navigable();
+    }
+
     public int currentNode() {
         return currentNode;
     }
@@ -81,6 +103,10 @@ public final class CampaignState extends SavedData {
 
     public Set<Integer> visited() {
         return Set.copyOf(visited);
+    }
+
+    public Set<Long> passed() {
+        return Set.copyOf(passed);
     }
 
     public RoundState round() {
@@ -156,6 +182,7 @@ public final class CampaignState extends SavedData {
 
     public void beginTravel(int destination, long gameTime,
                             boolean startHasOutpost, boolean endHasOutpost) {
+        initializedMap = true;
         round.beginTravel(currentNode, destination, gameTime, startHasOutpost, endHasOutpost);
         roundSerial++;
         setDirty();
@@ -173,7 +200,10 @@ public final class CampaignState extends SavedData {
     }
 
     void finishTravel(int node, boolean station) {
-        if (node != currentNode && CampaignMap.isValid(node)) {
+        if (node != currentNode && node(node) != null) {
+            if (connects(currentNode, node)) {
+                passed.add(CampaignMap.edgeKey(currentNode, node));
+            }
             currentNode = node;
             visited.add(node);
             roundsCompleted++;
@@ -221,24 +251,31 @@ public final class CampaignState extends SavedData {
         tag.putInt("roundsCompleted", roundsCompleted);
         tag.putLong("roundSerial", roundSerial);
         tag.putIntArray("visited", visited.stream().mapToInt(Integer::intValue).toArray());
+        tag.putLongArray("passed", passed.stream().mapToLong(Long::longValue).toArray());
         tag.put("round", round.save());
         return tag;
     }
 
     private void loadCore(CompoundTag tag) {
-        currentNode = CampaignMap.isValid(tag.getInt("currentNode"))
+        currentNode = node(tag.getInt("currentNode")) != null
                 ? tag.getInt("currentNode") : CampaignMap.START_NODE;
         credits = Math.max(0, tag.getInt("credits"));
         roundsCompleted = Math.max(0, tag.getInt("roundsCompleted"));
         roundSerial = tag.getLong("roundSerial");
         visited.clear();
         for (int id : tag.getIntArray("visited")) {
-            if (CampaignMap.isValid(id)) {
+            if (node(id) != null) {
                 visited.add(id);
             }
         }
         visited.add(currentNode);
-        round.load(tag.getCompound("round"));
+        passed.clear();
+        for (long edge : tag.getLongArray("passed")) {
+            int first = (int) (edge >>> 32);
+            int second = (int) edge;
+            if (first < second && connects(first, second)) passed.add(edge);
+        }
+        round.load(tag.getCompound("round"), id -> node(id) != null);
         selectedMissions = java.util.List.of();
         // 旧版名单可能是占位任务。新航次只恢复展示用的已勾选名单，任务仍由 MissionSavedData 持有。
         if (round.connection() && round.isDiving()) {
@@ -254,6 +291,8 @@ public final class CampaignState extends SavedData {
     @Override
     public CompoundTag save(CompoundTag tag) {
         tag.put("core", saveCore());
+        tag.putBoolean("initializedMap", initializedMap);
+        if (map != null) tag.put("map", map.save());
         tag.putBoolean("legacyCreditsMigrated", legacyCreditsMigrated);
         tag.putInt("nextInstanceSlot", nextInstanceSlot);
         if (snapshot != null) {
@@ -264,6 +303,9 @@ public final class CampaignState extends SavedData {
 
     static CampaignState load(CompoundTag tag) {
         CampaignState state = new CampaignState();
+        if (tag.contains("map")) state.map = GeneratedCampaignMap.load(tag.getCompound("map"));
+        // 旧档没有此标记，保持原地图。先于首登自动保存的新档会显式保留未初始化标记。
+        state.initializedMap = !tag.contains("initializedMap") || tag.getBoolean("initializedMap");
         if (tag.contains("core")) {
             state.loadCore(tag.getCompound("core"));
         }

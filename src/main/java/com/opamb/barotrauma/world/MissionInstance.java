@@ -70,9 +70,14 @@ public final class MissionInstance {
      *
      * <p>{@code null} = 没有活动关卡，地形完全走原来的全局 {@link SeaTerrain}。</p>
      */
-    public record RouteLevel(int slot, LevelType type, long seed, int difficulty,
-                             int startDistance, int anchorX, TerrainTemplate terrain) {
-        public RouteLevel(int slot, LevelType type, long seed, int difficulty, int startDistance, int anchorX) {
+    public record RouteLevel(int slot, LevelType type, long seed, float difficulty,
+                             int startDistance, int anchorX, TerrainTemplate terrain, int originalWidth) {
+        public RouteLevel(int slot, LevelType type, long seed, float difficulty, int startDistance, int anchorX,
+                          TerrainTemplate terrain) {
+            this(slot, type, seed, difficulty, startDistance, anchorX, terrain, 0);
+        }
+
+        public RouteLevel(int slot, LevelType type, long seed, float difficulty, int startDistance, int anchorX) {
             this(slot, type, seed, difficulty, startDistance, anchorX, TerrainTemplate.LEGACY);
         }
     }

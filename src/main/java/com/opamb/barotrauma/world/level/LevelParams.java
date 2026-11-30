@@ -122,9 +122,30 @@ public record LevelParams(
         return (int) Math.round(dims.tunnelRadius() * TERRAIN_SCALE / SCALE);
     }
 
+    /** 原作按海图边长插值预设的宽度并取整到 2000 原作单位。 */
+    public int connectionWidth(float mapDistance) {
+        float amount = Math.max(0, Math.min(1, (mapDistance - 100F) / 900F));
+        int min = (int) (dims.widthMin() * UNITS_PER_BLOCK / SCALE);
+        int max = (int) (dims.widthMax() * UNITS_PER_BLOCK / SCALE);
+        int originalUnits = (int) (min + (max - min) * amount);
+        return originalUnits / 2000 * 2000;
+    }
+
+    public int terrainWidthForConnection(int originalWidth) {
+        return originalWidth > 0
+                ? (int) Math.round(blocks(originalWidth) * TERRAIN_SCALE / SCALE) : terrainWidth();
+    }
+
+    public int terrainRouteLengthForWidth(int originalWidth) {
+        return terrainRouteLength(terrainWidthForConnection(originalWidth));
+    }
+
     /** 同原作在内缩后的区间插值两个端点。 */
     public int terrainRouteLength() {
-        int width = terrainWidth();
+        return terrainRouteLength(terrainWidth());
+    }
+
+    private int terrainRouteLength(int width) {
         int inset = Math.min(terrainTunnelRadius(), width / 5);
         return Math.max(1, (int) Math.round((width - 2 * inset) * (route.endX() - route.startX())));
     }
@@ -223,6 +244,7 @@ public record LevelParams(
                 case ADVANCED -> advanced();
                 case MAZE -> maze();
                 case OUTPOST -> outpost();
+                default -> throw new IllegalArgumentException("尚无三维地形参数：" + type.id());
             };
             CACHE[index] = cached;
         }

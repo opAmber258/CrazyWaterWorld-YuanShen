@@ -3,10 +3,14 @@ package com.opamb.barotrauma.campaign;
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.mission.MissionCargo;
 import com.opamb.barotrauma.world.ModDimensions;
+import com.opamb.barotrauma.world.CampaignLevels;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.common.util.FakePlayer;
+import net.minecraftforge.event.server.ServerStartedEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -15,11 +19,29 @@ import net.minecraftforge.fml.common.Mod;
 public final class CampaignEvents {
     private CampaignEvents() {}
 
+    // 先发布海图，再让 DeepSeaEvents 恢复在途航段与入口。
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void started(ServerStartedEvent event) {
+        var deep = event.getServer().getLevel(ModDimensions.THE_DEEP);
+        if (deep != null) CampaignLevels.setServerMap(CampaignState.get(deep).map());
+    }
+
+    @SubscribeEvent
+    public static void stopped(ServerStoppedEvent event) {
+        CampaignManager.clearPendingDeparture();
+        CampaignLevels.setServerMap(null);
+    }
+
     @SubscribeEvent
     public static void login(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             var deep = player.server.getLevel(ModDimensions.THE_DEEP);
             if (deep != null) {
+                if (!(player instanceof FakePlayer)) {
+                    var state = CampaignState.get(deep);
+                    state.initializeMap(deep.getSeed(), Boolean.getBoolean("barotrauma.legacyCampaignFixture"));
+                    CampaignLevels.setServerMap(state.map());
+                }
                 MissionCargo.clearExpiredInventory(deep, player);
                 CampaignSpectating.onLogin(player, deep);
             }

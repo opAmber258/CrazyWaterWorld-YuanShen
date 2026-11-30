@@ -13,7 +13,22 @@ public enum LevelType {
     BASIC("coldcavernsbasic"),
     ADVANCED("coldcavernsadvanced"),
     MAZE("coldcavernsmaze"),
-    OUTPOST("coldcavernsoutpost");
+    OUTPOST("coldcavernsoutpost"),
+    COLD_CAVERNS_TRANSITION("coldcavernstransition"),
+    RIDGE_BASIC("ridgebasic"),
+    RIDGE_ADVANCED("ridgeadvanced"),
+    RIDGE_TRANSITION("ridgetransition"),
+    PLATEAU_BASIC("plateaubasic"),
+    PLATEAU_ADVANCED("plateauadvanced"),
+    PLATEAU_GARDEN("plateaugarden"),
+    PLATEAU_TRANSITION("plateautransition"),
+    GREAT_SEA_BASIC("greatseabasic"),
+    GREAT_SEA_VERTICAL("greatseavertical"),
+    GREAT_SEA_OPEN("greatseaopen"),
+    GREAT_SEA_TRANSITION("greatseatransition"),
+    WASTES_BASIC("wastesbasic"),
+    WASTES_ABYSS("wastesabyss"),
+    END_LOCATION_BASIC("endlocationbasic");
 
     private final String id;
 
@@ -26,9 +41,9 @@ public enum LevelType {
         return this.id;
     }
 
-    /** 连接关：参与按难度/权重随机；outpost 不参与。 */
+    /** 有可用三维关卡参数的寒冷深穴航段，供旧图选型和地形生成使用。 */
     public boolean isConnection() {
-        return this != OUTPOST;
+        return this == TUTORIAL || this == BASIC || this == ADVANCED || this == MAZE;
     }
 
     public LevelParams params() {

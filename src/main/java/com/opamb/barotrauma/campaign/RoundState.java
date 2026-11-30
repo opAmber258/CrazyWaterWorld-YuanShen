@@ -23,7 +23,7 @@ public final class RoundState {
     /** 本轮航行关卡类型/种子/难度；旧存档没有就是 basic/0。 */
     private String levelType = "coldcavernsbasic";
     private long levelSeed;
-    private int levelDifficulty;
+    private float levelDifficulty;
     /**
      * 本轮出发站到目的站的实际距离。存下来是为了读档/改代码后不会把已经生成的
      * 航道端点挪走；旧存档没有这个字段（0）时回退到关卡参数的 routeLength。
@@ -133,7 +133,7 @@ public final class RoundState {
         return levelSeed;
     }
 
-    public int levelDifficulty() {
+    public float levelDifficulty() {
         return levelDifficulty;
     }
 
@@ -150,21 +150,21 @@ public final class RoundState {
     }
 
     /** 记录本轮关卡类型/种子/难度（在 beginTravel 之后调用，失败回滚会恢复上一轮）。 */
-    public void setLevel(String typeId, long seed, int difficulty) {
+    public void setLevel(String typeId, long seed, float difficulty) {
         setLevel(typeId, seed, difficulty, 0);
     }
 
     /** 记录本轮关卡类型/种子/难度/实际路线距离。 */
-    public void setLevel(String typeId, long seed, int difficulty, int distance) {
+    public void setLevel(String typeId, long seed, float difficulty, int distance) {
         setLevel(typeId, seed, difficulty, distance, 0);
     }
 
     /** 记录本轮关卡类型/种子/难度/实际路线距离/槽位间距。 */
-    public void setLevel(String typeId, long seed, int difficulty, int distance, int spacing) {
+    public void setLevel(String typeId, long seed, float difficulty, int distance, int spacing) {
         setLevel(typeId, seed, difficulty, distance, spacing, TerrainTemplate.LEGACY);
     }
 
-    public void setLevel(String typeId, long seed, int difficulty, int distance, int spacing,
+    public void setLevel(String typeId, long seed, float difficulty, int distance, int spacing,
                          TerrainTemplate terrain) {
         this.levelType = typeId == null || typeId.isBlank() ? "coldcavernsbasic" : typeId;
         this.levelSeed = seed;
@@ -234,7 +234,7 @@ public final class RoundState {
         tag.putBoolean("endHasOutpost", endHasOutpost);
         tag.putString("levelType", levelType);
         tag.putLong("levelSeed", levelSeed);
-        tag.putInt("levelDifficulty", levelDifficulty);
+        tag.putFloat("levelDifficulty", levelDifficulty);
         tag.putInt("levelDistance", levelDistance);
         tag.putInt("levelSpacing", levelSpacing);
         tag.putString("terrain", terrain.id());
@@ -246,6 +246,10 @@ public final class RoundState {
     }
 
     public void load(CompoundTag tag) {
+        load(tag, CampaignMap::isValid);
+    }
+
+    void load(CompoundTag tag, java.util.function.IntPredicate validNode) {
         try {
             phase = RoundPhase.valueOf(tag.getString("phase"));
         } catch (IllegalArgumentException e) {
@@ -272,7 +276,7 @@ public final class RoundState {
                 .fromId(tag.contains("levelType") ? tag.getString("levelType") : null).id();
         levelSeed = tag.contains("levelSeed") ? tag.getLong("levelSeed") : 0L;
         levelDifficulty = tag.contains("levelDifficulty")
-                ? Math.max(0, tag.getInt("levelDifficulty")) : 0;
+                ? Math.max(0, tag.getFloat("levelDifficulty")) : 0;
         boolean hadDistance = tag.contains("levelDistance");
         boolean hadSpacing = tag.contains("levelSpacing");
         levelDistance = hadDistance ? Math.max(0, tag.getInt("levelDistance")) : 0;
@@ -280,7 +284,7 @@ public final class RoundState {
         terrain = TerrainTemplate.fromId(tag.getString("terrain"));
         connection = hasInstance() && tag.getBoolean("connection");
         stationNode = tag.contains("stationNode") ? tag.getInt("stationNode") : -1;
-        if (!CampaignMap.isValid(stationNode) || phase != RoundPhase.AT_NODE || hasInstance()) {
+        if (!validNode.test(stationNode) || phase != RoundPhase.AT_NODE || hasInstance()) {
             stationNode = -1;
         }
         if (hasInstance()) {
@@ -294,10 +298,10 @@ public final class RoundState {
                 levelSpacing = 1024;
             }
         }
-        if (!CampaignMap.isValid(origin)) {
+        if (!validNode.test(origin)) {
             origin = CampaignMap.START_NODE;
         }
-        if (!CampaignMap.isValid(destination)) {
+        if (!validNode.test(destination)) {
             destination = -1;
         }
         if (phase == RoundPhase.AT_NODE) {
