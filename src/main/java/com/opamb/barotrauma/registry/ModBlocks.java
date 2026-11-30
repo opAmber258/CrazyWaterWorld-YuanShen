@@ -5,11 +5,14 @@ import com.opamb.barotrauma.block.AdvancedTrainingDummyStationBlock;
 import com.opamb.barotrauma.block.BallastPumpBlock;
 import com.opamb.barotrauma.block.BalloonStationBlock;
 import com.opamb.barotrauma.block.Cpu6700X3DBlock;
+import com.opamb.barotrauma.block.DarkGreenMosaicTileWallBlock;
 import com.opamb.barotrauma.block.DrainPumpBlock;
 import com.opamb.barotrauma.block.FreeAimTurretBlock;
 import com.opamb.barotrauma.block.HullBlock;
 import com.opamb.barotrauma.block.IronLadderBlock;
 import com.opamb.barotrauma.block.MissionTerminalBlock;
+import com.opamb.barotrauma.block.SquareWhitePanelWallBlock;
+import com.opamb.barotrauma.block.SmoothCementWallBlock;
 import com.opamb.barotrauma.block.TrackingTurretBlock;
 import com.opamb.barotrauma.block.TrainingDummyStationBlock;
 import com.opamb.barotrauma.block.TurretBlock;
@@ -481,6 +484,54 @@ public final class ModBlocks {
                 .sound(SoundType.STONE)
                 .requiresCorrectToolForDrops();
     }
+
+    /**
+     * 暗绿马赛克瓷砖墙：潜渊症风格装饰墙，HullBlock 船壳类型（带 breached 状态），
+     * 数值与潜艇装甲板一致。放置时按固定权重随机 8 种差分贴图
+     * （标准 30%，血污 1-4 / 脏污 1-3 各 10%），手持形态固定标准贴图。
+     * 归入原版"建筑方块"创造页签，无合成方式。
+     */
+    public static final RegistryObject<Block> DARK_GREEN_MOSAIC_TILE_WALL =
+            BLOCKS.register("dark_green_mosaic_tile_wall",
+                    () -> new DarkGreenMosaicTileWallBlock(BlockBehaviour.Properties.of()
+                            .mapColor(MapColor.COLOR_GREEN)
+                            .strength(25.0F, 1200.0F)
+                            .sound(SoundType.NETHERITE_BLOCK)
+                            .requiresCorrectToolForDrops()
+                            .isViewBlocking((state, level, pos) -> !HullBlock.isBreached(state))
+                            .isSuffocating((state, level, pos) -> !HullBlock.isBreached(state))));
+
+    /**
+     * 四方白皮墙：潜渊症风格白色舱壁板装饰墙，HullBlock 船壳类型（带 breached 状态），
+     * 数值与潜艇装甲板一致。放置时按固定权重随机 4 种差分贴图
+     * （标准 90%，划损 1/划损 2 各 3%，坑损 4%），手持形态固定标准贴图。
+     * 归入原版"建筑方块"创造页签，无合成方式。
+     */
+    public static final RegistryObject<Block> SQUARE_WHITE_PANEL_WALL =
+            BLOCKS.register("square_white_panel_wall",
+                    () -> new SquareWhitePanelWallBlock(BlockBehaviour.Properties.of()
+                            .mapColor(MapColor.COLOR_GRAY)
+                            .strength(25.0F, 1200.0F)
+                            .sound(SoundType.NETHERITE_BLOCK)
+                            .requiresCorrectToolForDrops()
+                            .isViewBlocking((state, level, pos) -> !HullBlock.isBreached(state))
+                            .isSuffocating((state, level, pos) -> !HullBlock.isBreached(state))));
+
+    /**
+     * 平滑水泥墙：潜渊症风格水泥舱壁装饰墙，HullBlock 船壳类型（带 breached 状态），
+     * 数值与潜艇装甲板一致，破坏音效为原版混凝土的 STONE。放置时按固定权重随机
+     * 6 种差分贴图（标准 50%，竖纹 1/2 各 2.5%，横纹 1-3 各 15%），手持形态固定标准贴图。
+     * 归入模组「潜渊症」创造页签，无合成方式。
+     */
+    public static final RegistryObject<Block> SMOOTH_CEMENT_WALL =
+            BLOCKS.register("smooth_cement_wall",
+                    () -> new SmoothCementWallBlock(BlockBehaviour.Properties.of()
+                            .mapColor(MapColor.COLOR_GRAY)
+                            .strength(25.0F, 1200.0F)
+                            .sound(SoundType.STONE)
+                            .requiresCorrectToolForDrops()
+                            .isViewBlocking((state, level, pos) -> !HullBlock.isBreached(state))
+                            .isSuffocating((state, level, pos) -> !HullBlock.isBreached(state))));
 
     private ModBlocks() {
     }

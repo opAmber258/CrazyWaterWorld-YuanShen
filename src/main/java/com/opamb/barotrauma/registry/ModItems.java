@@ -98,6 +98,18 @@ public final class ModItems {
     public static final RegistryObject<Item> SUBMARINE_PLATING =
             blockItem("submarine_plating", ModBlocks.SUBMARINE_PLATING);
 
+    /** 暗绿马赛克瓷砖墙：装饰方块物品，进原版"建筑方块"页签。 */
+    public static final RegistryObject<Item> DARK_GREEN_MOSAIC_TILE_WALL =
+            blockItem("dark_green_mosaic_tile_wall", ModBlocks.DARK_GREEN_MOSAIC_TILE_WALL);
+
+    /** 四方白皮墙：装饰方块物品，进原版"建筑方块"页签。 */
+    public static final RegistryObject<Item> SQUARE_WHITE_PANEL_WALL =
+            blockItem("square_white_panel_wall", ModBlocks.SQUARE_WHITE_PANEL_WALL);
+
+    /** 平滑水泥墙：装饰方块物品，进模组"潜渊症"页签。 */
+    public static final RegistryObject<Item> SMOOTH_CEMENT_WALL =
+            blockItem("smooth_cement_wall", ModBlocks.SMOOTH_CEMENT_WALL);
+
     // ---- M3 潜艇方块 ----
     public static final RegistryObject<Item> HULL_GLASS = blockItem("hull_glass", ModShipBlocks.HULL_GLASS);
     /** 测试用透明船壳（调试专用）。 */

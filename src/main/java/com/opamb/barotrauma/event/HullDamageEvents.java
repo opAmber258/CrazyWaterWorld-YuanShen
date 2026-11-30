@@ -127,4 +127,36 @@ public final class HullDamageEvents {
                     radius + 0.75D, base);
         }
     }
+
+    /**
+     * 方块船上新放的船壳方块立即重扫入几何。
+     *
+     * <p>geometry 只在世界加载/破口/舱壁门·舱口·声纳放置/爆炸后重扫：运行中的世界
+     * 里新放的船壳方块不在 {@code geometry.owns()} 里，{@code ShipBreakMixin} 的伤害
+     * 接管会直接放行原版破坏——新放的潜艇装甲板也是这个表现（用户实测平滑水泥墙
+     * "是原版的一般的破坏方式"）。舱壁门/舱口放置时本来就各自触发重扫，这里给
+     * 其余可修复船壳方块补上同样的即时重扫。</p>
+     *
+     * <p>物理船不需要：激活期间新放的方块由 {@code VsPilot.recordPlacedBlock}
+     * 走装配快照，耐久结算读的是快照状态。</p>
+     */
+    @SubscribeEvent
+    public static void onHullBlockPlaced(net.minecraftforge.event.level.BlockEvent.EntityPlaceEvent event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        if (!ModShipBlocks.isRepairableHull(event.getPlacedBlock())) {
+            return;
+        }
+        ShipCoreBlockEntity core = ShipCores.nearestCore(level, event.getPos(), 64.0D);
+        if (core == null) {
+            return;
+        }
+        // 活动物理船的核心：方块走装配快照管理，重扫它的几何没有意义。
+        ShipState state = core.state();
+        if (state != null && state == VsState.activeState()) {
+            return;
+        }
+        core.rescan(level);
+    }
 }

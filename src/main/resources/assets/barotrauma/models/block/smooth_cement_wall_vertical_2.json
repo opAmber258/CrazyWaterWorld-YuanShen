@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "barotrauma:block/smooth_cement_wall_vertical_2"
+  }
+}
