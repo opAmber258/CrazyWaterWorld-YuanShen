@@ -41,6 +41,8 @@ public final class BarotraumaMod {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
 
         ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, ClientConfig.SPEC);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER,
+                com.opamb.barotrauma.campaign.CampaignDeathConfig.SPEC);
         ModBlocks.register(modBus);
         ModItems.register(modBus);
         // 玩家装备栏（ID卡/耳机/头盔/护甲/腰带/潜水服/氧气瓶）的独立注册表。

@@ -1,5 +1,6 @@
 package com.opamb.barotrauma.gametest;
 
+import com.mojang.serialization.Lifecycle;
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.block.BulkheadDoorBlock;
 import com.opamb.barotrauma.block.EquipmentLayout;
@@ -20,14 +21,20 @@ import com.opamb.barotrauma.world.StarterOutpost;
 import com.opamb.barotrauma.world.StarterSub;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -44,6 +51,21 @@ public final class StarterOutpostGameTests {
     private static final BlockPos QUARTERS_WALL = new BlockPos(-1, -54, 2);
     private static final BlockPos OLD_EXIT = new BlockPos(-3, -62, 10);
     private static final BlockPos OLD_STEP = new BlockPos(-3, -63, 13);
+
+    @GameTest(batch = "starter_outpost", template = "empty_16x8x16")
+    public static void bundledDimensionsAreStable(GameTestHelper helper) {
+        var live = helper.getLevel().registryAccess().registryOrThrow(Registries.LEVEL_STEM);
+        var world = new WorldDimensions(live);
+        var empty = new MappedRegistry<LevelStem>(Registries.LEVEL_STEM, Lifecycle.stable());
+        helper.assertTrue(world.bake(empty.freeze()).lifecycle() == Lifecycle.stable(),
+                "Bundled dimensions must not mark the world as experimental");
+        var additional = new MappedRegistry<LevelStem>(Registries.LEVEL_STEM, Lifecycle.stable());
+        var extra = ResourceKey.create(Registries.LEVEL_STEM, new ResourceLocation("fixture", "unrecognized_dimension"));
+        additional.register(extra, live.getOrThrow(LevelStem.OVERWORLD), Lifecycle.stable());
+        helper.assertTrue(world.bake(additional.freeze()).lifecycle() == Lifecycle.experimental(),
+                "An unrelated custom dimension must still be marked experimental");
+        helper.succeed();
+    }
 
     @GameTest(batch = "starter_outpost", template = "empty_16x8x16")
     public static void starterOutpostBuildsAndPowersFacilities(GameTestHelper helper) {

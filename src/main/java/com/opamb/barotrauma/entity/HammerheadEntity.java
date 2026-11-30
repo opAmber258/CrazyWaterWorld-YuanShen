@@ -8,6 +8,7 @@ import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.medical.MedicalCapabilities;
 import com.opamb.barotrauma.medical.affliction.AfflictionType;
 import com.opamb.barotrauma.medical.affliction.Limb;
+import com.opamb.barotrauma.menu.HammerheadCorpseMenu;
 import com.opamb.barotrauma.registry.ModItems;
 import com.opamb.barotrauma.registry.ModShipBlocks;
 import com.opamb.barotrauma.ship.RepairTarget;
@@ -19,6 +20,7 @@ import com.opamb.barotrauma.world.OceanEnvironment;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -28,6 +30,7 @@ import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffects;
@@ -39,6 +42,7 @@ import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.control.LookControl;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
@@ -48,6 +52,8 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.entity.PartEntity;
+import net.minecraftforge.items.ItemStackHandler;
+import net.minecraftforge.network.NetworkHooks;
 import org.jetbrains.annotations.Nullable;
 import software.bernie.geckolib.animatable.GeoEntity;
 import software.bernie.geckolib.core.animatable.instance.AnimatableInstanceCache;
@@ -59,6 +65,7 @@ import software.bernie.geckolib.util.GeckoLibUtil;
 
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 public final class HammerheadEntity extends Mob implements GeoEntity {
     public static final float BODY_WIDTH = 2.6F;
@@ -70,6 +77,7 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
     private static final double FAST_ANIMATION_SPEED = (CRUISE + FAST) / 2;
     private static final double RAM_RUN_UP = 12;
     private static final int RAM_ATTACK_TICKS = 32;
+    private static final int BREACH_COAST_TICKS = 3;
     private static final double RAM_LUNGE_SPEED = 23.0 / 20;
     private static final double RAM_ACCELERATION = 0.065;
     private static final double RAM_DEPARTURE_TURN = Math.toRadians(6);
@@ -92,10 +100,17 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
     private static final float RAM_DAMAGE = 90;
     private static final float SHOCKWAVE_DAMAGE = 40;
     private static final double SHOCKWAVE_RADIUS = 2.5;
+    public static final int CORPSE_SLOTS = 4;
+    private static final double CORPSE_REACH = 5;
+    private static final double DRAG_RELEASE_DISTANCE = 8;
+    private static final int DYING_TICKS = 20;
+    private static final float MAX_CORPSE_BANK = 10;
     private static final EntityDataAccessor<Byte> MOTION =
             SynchedEntityData.defineId(HammerheadEntity.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Integer> BEND =
             SynchedEntityData.defineId(HammerheadEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Float> CORPSE_ROLL =
+            SynchedEntityData.defineId(HammerheadEntity.class, EntityDataSerializers.FLOAT);
     private static final RawAnimation CRUISE_ANIMATION = RawAnimation.begin().thenLoop("animation.hammerhead.swim_cruise");
     private static final RawAnimation FAST_ANIMATION = RawAnimation.begin().thenLoop("animation.hammerhead.swim_fast");
 
@@ -163,7 +178,14 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
     private Attack strike;
     private LivingEntity strikeVictim;
     private long encounterRound = Long.MIN_VALUE;
-    private byte loot;
+    private final ItemStackHandler corpseItems = new ItemStackHandler(CORPSE_SLOTS);
+    private UUID corpseDragger;
+    private int grabbedPart = -1;
+    private double dragSlack;
+    private Vec3 corpseVelocity = Vec3.ZERO;
+    private float previousCorpseRoll;
+    private float currentCorpseRoll;
+    private boolean corpseResting;
 
     public HammerheadEntity(EntityType<? extends HammerheadEntity> type, Level level) {
         super(type, level);
@@ -186,6 +208,7 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
         entityData.define(MOTION, (byte) 0);
         entityData.define(BEND, 0);
         entityData.define(STROKE, 0);
+        entityData.define(CORPSE_ROLL, 0F);
         for (var pose : CLAW_POSE) entityData.define(pose, 0);
     }
 
@@ -215,14 +238,16 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
         float startPitch = getXRot();
         super.tick();
         if (level().isClientSide) {
+            previousCorpseRoll = currentCorpseRoll;
+            currentCorpseRoll = entityData.get(CORPSE_ROLL);
             for (int i = 0; i < clawPose.length; i++) {
                 previousClawPose[i] = clawPose[i];
                 clawPose[i] = entityData.get(CLAW_POSE.get(i));
             }
             previousBend = bend;
             bend = HammerheadBend.unpack(entityData.get(BEND), HammerheadBend.Stroke.unpack(entityData.get(STROKE)));
-        } else if (level() instanceof ServerLevel server && isAlive()) {
-            advanceTailStroke(server, position().distanceTo(new Vec3(xo, yo, zo)));
+        } else if (level() instanceof ServerLevel server) {
+            if (isAlive()) advanceTailStroke(server, position().distanceTo(new Vec3(xo, yo, zo)));
             Vec3 velocity = position().subtract(startPosition);
             clawMotion.step(velocity, getLookAngle(), Vec3.directionFromRotation(0, getYRot() - 90),
                     Mth.wrapDegrees(getYRot() - startYaw), getXRot() - startPitch, clawImpact);
@@ -561,7 +586,7 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
             Vec3 departure = tangent.scale(0.9).add(normal.scale(0.45)).normalize();
             ramDeparture = departure;
             if (HullBlock.isBreached(level.getBlockState(hit.getBlockPos()))) {
-                breachCoastTicks = 3;
+                breachCoastTicks = BREACH_COAST_TICKS;
                 setDeltaMovement(heading.scale(speed));
                 return;
             }
@@ -1065,81 +1090,278 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
     }
 
     @Override public void die(DamageSource cause) {
-        if (!level().isClientSide && !dead && loot == 0) {
-            loot = (byte) (random.nextInt(4) == 0 ? 2 : 1);
-        }
+        boolean wasDead = dead;
+        Vec3 velocity = getDeltaMovement();
         super.die(cause);
-        setDeltaMovement(Vec3.ZERO);
+        if (!level().isClientSide && !wasDead && dead) {
+            fillCorpseInventory(random.nextInt(4) == 0);
+            corpseVelocity = velocity;
+            bendSteering = bend;
+            entityData.set(MOTION, (byte) 0);
+            setDeltaMovement(Vec3.ZERO);
+        }
+    }
+
+    private void fillCorpseInventory(boolean ribs) {
+        corpseItems.setStackInSlot(0, new ItemStack(ModItems.SWIM_BLADDER.get()));
+        corpseItems.setStackInSlot(1, new ItemStack(ribs ? ModItems.HAMMERHEAD_RIBS.get() : ModItems.ALIEN_BLOOD.get()));
     }
 
     @Override protected void tickDeath() {
-        deathTime = Math.min(20, deathTime + 1);
-        if (!level().isClientSide) {
-            move(MoverType.SELF, new Vec3(0, -0.035, 0));
-            if (loot == 0 && deathTime >= 20) discard();
+        deathTime = Math.min(DYING_TICKS, deathTime + 1);
+        if (level() instanceof ServerLevel server) tickCorpse(server);
+    }
+
+    private void tickCorpse(ServerLevel server) {
+        Vec3 center = bodyCenter();
+        Vec3 pull = Vec3.ZERO;
+        if (corpseDragger != null) {
+            Player player = server.getPlayerByUUID(corpseDragger);
+            Vec3 grip = corpseGrip(grabbedPart);
+            if (player == null || !player.isAlive() || player.isSpectator() || player.level() != server
+                    || grip.distanceToSqr(player.position()) > DRAG_RELEASE_DISTANCE * DRAG_RELEASE_DISTANCE) {
+                if (player != null) tellCorpseDrag(player, "released");
+                corpseDragger = null;
+            } else {
+                Vec3 tether = player.getBoundingBox().getCenter().subtract(grip);
+                double stretch = tether.length() - dragSlack;
+                if (stretch > 0) pull = tether.normalize().scale(Math.min(0.42, stretch * 0.20));
+            }
         }
+
+        if (corpseResting && pull.lengthSqr() == 0 && tickCount % 5 != 0) return;
+        boolean submerged = isInWater() || OceanEnvironment.isSubmerged(server, center);
+        Vec3 movement = corpseVelocity.scale(submerged ? 0.68 : 0.83)
+                .add(pull).add(0, submerged ? -0.012 : -0.045, 0);
+        double maxSpeed = 0.43;
+        if (movement.lengthSqr() > maxSpeed * maxSpeed) movement = movement.normalize().scale(maxSpeed);
+        float roll = entityData.get(CORPSE_ROLL);
+        float lateral = (float) movement.dot(Vec3.directionFromRotation(0, getYRot() - 90));
+        float nextRoll = Mth.lerp(0.20F, roll, Mth.clamp(-lateral * 30, -MAX_CORPSE_BANK, MAX_CORPSE_BANK));
+        if (Math.abs(nextRoll) < 0.05F) nextRoll = 0;
+        // A brief opposing head/tail motion dies away as the body coasts and the joints relax.
+        float strength = 1 - deathTime / (float) DYING_TICKS;
+        float twitch = 9 * strength * Mth.sin(deathTime * 0.48F);
+        HammerheadBend relaxed = bendSteering.lerp(HammerheadBend.dying(twitch), 0.27F);
+        int jointPose = relaxed.pack();
+        int tailStroke = relaxed.stroke().pack();
+        HammerheadBend candidate = HammerheadBend.unpack(jointPose, HammerheadBend.Stroke.unpack(tailStroke));
+        HammerheadCollision collision = new HammerheadCollision(server, this, center, maxSpeed);
+        Set<HammerheadCollision.Contact> allowed = collision.corpseContacts(center, getYRot(), getXRot(), roll, bend);
+        // Keep the relaxed pose in the same hull collision space as the moving corpse.
+        if (collision.corpseClear(center, getYRot(), getXRot(), nextRoll, candidate, allowed)) {
+            roll = nextRoll;
+            bendSteering = relaxed;
+            bend = candidate;
+            entityData.set(CORPSE_ROLL, roll);
+            entityData.set(BEND, jointPose);
+            entityData.set(STROKE, tailStroke);
+        }
+        Vec3 advanced = Vec3.ZERO;
+        int steps = Math.max(1, Mth.ceil(movement.length() / 0.15));
+        Vec3 step = movement.scale(1.0 / steps);
+        for (int i = 0; i < steps; i++) {
+            Vec3 next = center.add(advanced);
+            if (canMoveCorpse(server, collision, next.add(step), roll, allowed)) {
+                advanced = advanced.add(step);
+                continue;
+            }
+            // When settling or towing along a wall, preserve motion along its free axes.
+            for (Vec3 axis : List.of(new Vec3(step.x, 0, 0), new Vec3(0, 0, step.z), new Vec3(0, step.y, 0))) {
+                if (axis.lengthSqr() > 0
+                        && canMoveCorpse(server, collision, center.add(advanced).add(axis), roll, allowed)) {
+                    advanced = advanced.add(axis);
+                }
+            }
+        }
+        if (advanced.lengthSqr() > 0) setPos(position().add(advanced));
+        corpseVelocity = advanced;
+        corpseResting = advanced.lengthSqr() == 0 && deathTime >= DYING_TICKS;
+    }
+
+    private boolean canMoveCorpse(ServerLevel server, HammerheadCollision collision, Vec3 center, float roll,
+                                  Set<HammerheadCollision.Contact> allowed) {
+        BlockPos pos = BlockPos.containing(center);
+        return !server.isOutsideBuildHeight(pos) && server.hasChunkAt(pos)
+                && collision.corpseClear(center, getYRot(), getXRot(), roll, bend, allowed);
+    }
+
+    public float corpseRoll(float partialTick) {
+        return level().isClientSide ? Mth.lerp(partialTick, previousCorpseRoll, currentCorpseRoll)
+                : entityData.get(CORPSE_ROLL);
+    }
+
+    private Vec3 corpseGrip(int part) {
+        return part < 0 ? bodyCenter() : parts[part].contact(bodyCenter());
+    }
+
+    public boolean canAccessCorpse(Player player) {
+        if (!isDeadOrDying() || isRemoved() || !player.isAlive() || player.isSpectator()
+                || player.level() != level()) return false;
+        Vec3 eye = player.getEyePosition();
+        if (canReachCorpseBox(eye, getBoundingBox())) return true;
+        for (HammerheadPart part : parts) {
+            if (canReachCorpseBox(eye, part.getBoundingBox())) return true;
+        }
+        return false;
+    }
+
+    private boolean canReachCorpseBox(Vec3 eye, AABB box) {
+        Vec3 closest = new Vec3(Mth.clamp(eye.x, box.minX, box.maxX), Mth.clamp(eye.y, box.minY, box.maxY),
+                Mth.clamp(eye.z, box.minZ, box.maxZ));
+        return eye.distanceToSqr(closest) <= CORPSE_REACH * CORPSE_REACH
+                && clip(level(), eye, closest).getType() == HitResult.Type.MISS;
+    }
+
+    public HammerheadCorpseMenu createCorpseMenu(int id, Inventory inventory) {
+        return new HammerheadCorpseMenu(id, inventory, this, corpseItems);
+    }
+
+    private static void tellCorpseDrag(Player player, String key) {
+        player.displayClientMessage(Component.translatable("interaction.barotrauma.hammerhead_corpse." + key,
+                Component.keybind("key.barotrauma.hammerhead_corpse")), true);
+    }
+
+    public static boolean toggleCorpseDrag(ServerLevel level, Player player, int targetId) {
+        if (!player.isAlive() || player.isSpectator() || player.level() != level) return false;
+        // The grab point can be on the tail, well away from the entity's center.
+        for (HammerheadEntity corpse : level.getEntitiesOfClass(HammerheadEntity.class,
+                player.getBoundingBox().inflate(DRAG_RELEASE_DISTANCE + 14))) {
+            if (player.getUUID().equals(corpse.corpseDragger)) {
+                corpse.corpseDragger = null;
+                tellCorpseDrag(player, "released");
+                return true;
+            }
+        }
+
+        Entity target = level.getEntityOrPart(targetId);
+        HammerheadEntity corpse;
+        int part = -1;
+        if (target instanceof HammerheadPart limb) {
+            corpse = limb.getParent();
+            part = limb.getId() - corpse.getId() - 1;
+        } else if (target instanceof HammerheadEntity hammerhead) {
+            corpse = hammerhead;
+        } else {
+            return false;
+        }
+        if (!corpse.isDeadOrDying() || corpse.isRemoved()
+                || !corpse.canReachCorpseBox(player.getEyePosition(), target.getBoundingBox())) return false;
+        if (corpse.corpseDragger != null) {
+            tellCorpseDrag(player, "busy");
+            return false;
+        }
+
+        corpse.grabbedPart = part;
+        corpse.corpseDragger = player.getUUID();
+        corpse.dragSlack = Mth.clamp(player.getBoundingBox().getCenter().distanceTo(corpse.corpseGrip(part)), 1.5, 3.5);
+        tellCorpseDrag(player, "grabbed");
+        return true;
+    }
+
+    private InteractionResult interactCorpse(Player player, InteractionHand hand, int part) {
+        if (!isDeadOrDying() || player.isSpectator() || hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+        if (level().isClientSide) return InteractionResult.SUCCESS;
+        AABB box = part < 0 ? getBoundingBox() : parts[part].getBoundingBox();
+        if (!canAccessCorpse(player) || !canReachCorpseBox(player.getEyePosition(), box)) return InteractionResult.PASS;
+        if (player instanceof ServerPlayer serverPlayer) {
+            NetworkHooks.openScreen(serverPlayer, new SimpleMenuProvider((id, inventory, owner) ->
+                    createCorpseMenu(id, inventory), Component.translatable("container.barotrauma.hammerhead_corpse")));
+        }
+        return InteractionResult.CONSUME;
     }
 
     @Override public InteractionResult interactAt(Player player, Vec3 hit, InteractionHand hand) {
-        if (!isDeadOrDying() || player.isSpectator()) return InteractionResult.PASS;
-        if (!level().isClientSide && loot != 0) {
-            byte drop = loot;
-            loot = 0;
-            player.getInventory().placeItemBackInInventory(new ItemStack(ModItems.SWIM_BLADDER.get()));
-            player.getInventory().placeItemBackInInventory(new ItemStack(
-                    drop == 2 ? ModItems.HAMMERHEAD_RIBS.get() : ModItems.ALIEN_BLOOD.get()));
-        }
-        return InteractionResult.sidedSuccess(level().isClientSide);
+        return interactCorpse(player, hand, -1);
     }
 
     @Override public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
-        tag.putByte("CorpseLoot", loot);
-        tag.putLong("EncounterRound", encounterRound);
-        tag.putInt("RamCooldown", ramCooldown);
-        tag.putInt("NoseCooldown", noseCooldown);
-        tag.putInt("ClawCooldown", clawCooldown);
-        if (ramCooldown > 0 && fallback != null) {
-            tag.putDouble("RamRetreatX", fallback.x);
-            tag.putDouble("RamRetreatY", fallback.y);
-            tag.putDouble("RamRetreatZ", fallback.z);
-            if (ramContactNormal != null) {
-                tag.putDouble("RamNormalX", ramContactNormal.x);
-                tag.putDouble("RamNormalY", ramContactNormal.y);
-                tag.putDouble("RamNormalZ", ramContactNormal.z);
-                tag.putBoolean("RamMovingShip", ramHitMovingShip);
+        if (isDeadOrDying()) {
+            tag.put("CorpseItems", corpseItems.serializeNBT());
+            tag.putFloat("CorpseBank", entityData.get(CORPSE_ROLL));
+            tag.putInt("CorpseBend", bend.pack());
+            tag.putInt("CorpseStroke", bend.stroke().pack());
+            writeVector(tag, "CorpseVelocity", corpseVelocity);
+        } else {
+            tag.putInt("RamCooldown", ramCooldown);
+            if (ramCooldown > 0 && fallback != null) {
+                writeVector(tag, "RamRetreat", fallback);
+                if (ramDeparture != null) writeVector(tag, "RamDeparture", ramDeparture);
+                if (ramContactNormal != null) {
+                    writeVector(tag, "RamNormal", ramContactNormal);
+                    tag.putBoolean("RamMovingShip", ramHitMovingShip);
+                }
+            }
+            if (ramChargeHeading != null && (ramChargeTicks > 0 || breachCoastTicks > 0)) {
+                writeVector(tag, "RamHeading", ramChargeHeading);
+                tag.putInt("RamChargeTicks", ramChargeTicks);
+                tag.putBoolean("RamImpulseApplied", ramImpulseApplied);
+                tag.putInt("BreachCoastTicks", breachCoastTicks);
             }
         }
-        if (patrolCenter != null) {
-            tag.putDouble("PatrolX", patrolCenter.x);
-            tag.putDouble("PatrolY", patrolCenter.y);
-            tag.putDouble("PatrolZ", patrolCenter.z);
-        }
+        tag.putLong("EncounterRound", encounterRound);
+        tag.putInt("NoseCooldown", noseCooldown);
+        tag.putInt("ClawCooldown", clawCooldown);
+        if (patrolCenter != null) writeVector(tag, "Patrol", patrolCenter);
     }
 
     @Override public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
-        loot = tag.getByte("CorpseLoot");
-        encounterRound = tag.contains("EncounterRound") ? tag.getLong("EncounterRound") : Long.MIN_VALUE;
-        ramCooldown = Math.max(0, tag.getInt("RamCooldown"));
-        if (ramCooldown > 0 && tag.contains("RamRetreatX")) {
-            Vec3 savedRetreat = new Vec3(tag.getDouble("RamRetreatX"), tag.getDouble("RamRetreatY"),
-                    tag.getDouble("RamRetreatZ")).normalize();
-            if (savedRetreat.lengthSqr() > 0) {
-                fallback = savedRetreat;
-                ramDeparture = savedRetreat;
-                ramContactNormal = tag.contains("RamNormalX")
-                        ? new Vec3(tag.getDouble("RamNormalX"), tag.getDouble("RamNormalY"),
-                                tag.getDouble("RamNormalZ")).normalize()
-                        : savedRetreat;
-                ramHitMovingShip = tag.getBoolean("RamMovingShip");
+        if (isDeadOrDying()) {
+            if (tag.contains("CorpseItems")) {
+                corpseItems.deserializeNBT(tag.getCompound("CorpseItems"));
+            } else if (tag.getByte("CorpseLoot") > 0) {
+                fillCorpseInventory(tag.getByte("CorpseLoot") == 2);
             }
+            float bank = tag.getFloat("CorpseBank");
+            entityData.set(CORPSE_ROLL, Float.isFinite(bank) ? Mth.clamp(bank, -MAX_CORPSE_BANK, MAX_CORPSE_BANK) : 0);
+            entityData.set(BEND, tag.getInt("CorpseBend"));
+            entityData.set(STROKE, tag.getInt("CorpseStroke"));
+            bend = HammerheadBend.unpack(entityData.get(BEND), HammerheadBend.Stroke.unpack(entityData.get(STROKE)));
+            bendSteering = bend;
+            corpseVelocity = readVector(tag, "CorpseVelocity");
+        } else {
+            restoreRam(tag);
         }
+        encounterRound = tag.contains("EncounterRound") ? tag.getLong("EncounterRound") : Long.MIN_VALUE;
         noseCooldown = Math.max(0, tag.getInt("NoseCooldown"));
         clawCooldown = Math.max(0, tag.getInt("ClawCooldown"));
-        if (tag.contains("PatrolX")) {
-            patrolCenter = new Vec3(tag.getDouble("PatrolX"), tag.getDouble("PatrolY"), tag.getDouble("PatrolZ"));
+        if (tag.contains("PatrolX")) patrolCenter = readVector(tag, "Patrol");
+    }
+
+    private void restoreRam(CompoundTag tag) {
+        ramCooldown = Math.max(0, tag.getInt("RamCooldown"));
+        Vec3 retreat = readVector(tag, "RamRetreat").normalize();
+        if (ramCooldown > 0 && retreat.lengthSqr() > 0) {
+            fallback = retreat;
+            Vec3 departure = readVector(tag, "RamDeparture").normalize();
+            ramDeparture = departure.lengthSqr() > 0 ? departure : retreat;
+            Vec3 normal = readVector(tag, "RamNormal").normalize();
+            ramContactNormal = normal.lengthSqr() > 0 ? normal : retreat;
+            ramHitMovingShip = tag.getBoolean("RamMovingShip");
         }
+        Vec3 heading = readVector(tag, "RamHeading").normalize();
+        if (heading.lengthSqr() == 0) return;
+        if (ramCooldown == 0) {
+            ramChargeTicks = Mth.clamp(tag.getInt("RamChargeTicks"), 0, RAM_ATTACK_TICKS);
+            ramImpulseApplied = tag.getBoolean("RamImpulseApplied");
+        } else if (fallback != null) {
+            breachCoastTicks = Mth.clamp(tag.getInt("BreachCoastTicks"), 0, BREACH_COAST_TICKS);
+        }
+        if (ramChargeTicks > 0 || breachCoastTicks > 0) ramChargeHeading = heading;
+    }
+
+    private static void writeVector(CompoundTag tag, String prefix, Vec3 vector) {
+        tag.putDouble(prefix + "X", vector.x);
+        tag.putDouble(prefix + "Y", vector.y);
+        tag.putDouble(prefix + "Z", vector.z);
+    }
+
+    private static Vec3 readVector(CompoundTag tag, String prefix) {
+        Vec3 vector = new Vec3(tag.getDouble(prefix + "X"), tag.getDouble(prefix + "Y"),
+                tag.getDouble(prefix + "Z"));
+        return Double.isFinite(vector.lengthSqr()) ? vector : Vec3.ZERO;
     }
 
     @Override public AnimatableInstanceCache getAnimatableInstanceCache() { return animationCache; }
@@ -1177,7 +1399,8 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
                 case TAIL -> parent.bend.tailPoint(offset);
                 case CLAW -> offset;
             };
-            return center.add(local.xRot(-parent.getXRot() * Mth.DEG_TO_RAD)
+            return center.add(local.zRot(-parent.entityData.get(CORPSE_ROLL) * Mth.DEG_TO_RAD)
+                    .xRot(-parent.getXRot() * Mth.DEG_TO_RAD)
                     .yRot(-parent.getYRot() * Mth.DEG_TO_RAD));
         }
 
@@ -1190,10 +1413,11 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
         }
 
         @Override public boolean isPickable() { return !getParent().isRemoved(); }
+        @Override public boolean canBeHitByProjectile() { return getParent().isAlive() && super.canBeHitByProjectile(); }
         @Override public boolean is(Entity other) { return this == other || getParent() == other; }
         @Override public boolean hurt(DamageSource source, float amount) { return getParent().hurtPart(region, source, amount); }
         @Override public InteractionResult interactAt(Player player, Vec3 position, InteractionHand hand) {
-            return getParent().interactAt(player, position, hand);
+            return getParent().interactCorpse(player, hand, getId() - getParent().getId() - 1);
         }
         @Override protected void defineSynchedData() { }
         @Override protected void readAdditionalSaveData(CompoundTag tag) { }

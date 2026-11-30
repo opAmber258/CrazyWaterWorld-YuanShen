@@ -15,7 +15,7 @@ edges:
   - target: context/tools.md
     condition: when changing texture generation, GameTest templates, or the AsmDump helper
 grounds_to: []
-last_updated: 2026-11-28
+last_updated: 2026-11-30
 mex:
   id: mx_01M6FTBTA32ESJGHB433FWZZZ3
   type: architecture
@@ -74,6 +74,8 @@ mex:
 - **`event/`** — `DeepSeaEvents`（登录、命令、自检）、`UnderwaterSurvival`（空气海域的氧气/溺水）。
 - **`mission/` + `campaign/`** — 站务员 NPC（`NpcEntity`/`MissionNpc`）右键对话：`NpcTalkPacket` 请求活儿，服务端按站点发最多 3 条报价（任务模板 → 相邻目的地），`NpcDialoguePacket` 回任务列表；`MissionSavedData` 按站点保存报价与进行中任务，未接的留站、离站后重新靠泊刷新、完成复位可再发；`CampaignMapScreen` 只列当前站去所选目的地的报价并勾选；`MissionCargo` 把真箱子装进 `crate_shelf`（装配后的货架按船坞偏移读取），无货架时在玩家进艇后于脚边生成散箱，靠泊目的站按 98% 结算并清货；`MissionStatePacket` 下发当前站报价 + 进行中任务目的地，协议 8。
 
+- **首航死亡与恢复**。船和在途航段由 `VsPilot` 在正常重启后认领。合同的签发 UUID 随箱和航次保存，起点返港关闭本趟合同。`CampaignSpectating` 确认阵亡后用 Forge 克隆及旁观模式承载死亡到恢复的过程，由服务端管理重生决定、轮次间恢复与团灭终止。协议 55 同步死因、船员列表和倒计时。单人结算在哨站与航段共用 1 秒整屏淡入，船员条目依次出现。联机倒计时在深度下方，打开聊天时在聊天界面绘制完成后画一次；C 打开船员列表，镜头可定位于船员的一次坐标，跟随潜艇只使用艇速。单人和局域网房主从 `CampaignCheckpoint` 恢复上一份完整存档，需等内置服释放锁。专用服结算后的完整回档与 AI 接管仍待接入。见[首航回归](../../docs/FIRST_VOYAGE.md)。
+
 ## External Dependencies
 
 - **Minecraft 1.20.1 + Forge 47.4.0** — 所有方块、实体、网络和事件都走 Forge API；不能用 Fabric 或更高版本的类。
@@ -85,7 +87,6 @@ mex:
 ## What Does NOT Exist Here
 
 - **没有真实海水方块**：深海维度是空气，水下感由客户端雾/滤镜和 `UnderwaterSurvival` 提供；不要再往海里放 `Blocks.WATER`。
-- **没有物理船持久化/世界加载认领**：服务器重启后已装配的 VS2 船不会被 `VsPilot` 找回，`ShipState`、guard cells、声纳代理和推进器都要重新建立。
 - **没有多船支持**：`VsPilot` 是 `static` 单例，同一时刻只管理一艘物理船。
 - **大船水盒兜底**：单船超过 2048 个盒子时，每个水体用一个包围盒发送。落水路径仍按实际舱内格计算。
 - **没有物理船碰撞→船壳伤害**：VS2 2.4.11 没有暴露方便的 CollisionEvent 订阅入口；目前只有玩家左键、爆炸、方块船撞击会扣耐久。物理船撞地形仍是“刚体被挡住”，不掉血。

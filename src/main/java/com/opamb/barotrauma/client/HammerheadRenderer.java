@@ -7,6 +7,7 @@ import com.opamb.barotrauma.entity.HammerheadBend;
 import com.opamb.barotrauma.entity.HammerheadEntity;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import software.bernie.geckolib.core.animation.AnimationState;
@@ -16,6 +17,11 @@ import software.bernie.geckolib.renderer.GeoEntityRenderer;
 final class HammerheadRenderer extends GeoEntityRenderer<HammerheadEntity> {
     HammerheadRenderer(EntityRendererProvider.Context context) {
         super(context, new Model());
+    }
+
+    @Override
+    public int getPackedOverlay(HammerheadEntity mob, float u) {
+        return mob.isDeadOrDying() ? OverlayTexture.NO_OVERLAY : super.getPackedOverlay(mob, u);
     }
 
     @Override
@@ -31,7 +37,7 @@ final class HammerheadRenderer extends GeoEntityRenderer<HammerheadEntity> {
         pose.mulPose(Axis.YP.rotationDegrees(-Mth.rotLerp(partialTick, mob.yRotO, mob.getYRot())));
         pose.mulPose(Axis.XP.rotationDegrees(Mth.lerp(partialTick, mob.xRotO, mob.getXRot())));
         if (mob.isDeadOrDying()) {
-            pose.mulPose(Axis.ZP.rotationDegrees(90 * Mth.clamp((mob.deathTime + partialTick) / 20, 0, 1)));
+            pose.mulPose(Axis.ZP.rotationDegrees(mob.corpseRoll(partialTick)));
         }
         pose.translate(0, -HammerheadEntity.MODEL_AXIS_Y, 0);
     }

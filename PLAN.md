@@ -1,5 +1,49 @@
 # 深海环境开发计划（M1）
 
+## 2026-11-30 首航死亡界面回归
+
+- 原作 1.15.33.2（Steam buildid 26920098）。同版 `SinglePlayerCampaign.UpdateGameModeSpecific` 在哨站和航行关共用最后一名船员死亡后的 5 秒等待和「离开 / 加载游戏」。`RoundSummary.CreateCharacterElement` 的船员条目每隔 0.25 秒入场，每行淡入 0.15 秒。
+- 结算框出现后按原作时序淡入船员条目，单人死因随第一行出现。联机把等待信息放在深度表下方，聊天打开时在界面渲染后画倒计时。驻站、航行和聊天的复测步骤写入 [首航回归](docs/FIRST_VOYAGE.md#死亡与复活验收)。
+- 实机反馈指出单人框体仍瞬间出现。哨站与航行关共用的单人结算现在对遮罩、框体、文字和按钮应用 1 秒淡入，保留 5 秒团灭计时及船员行的入场顺序。
+
+## 2026-11-30 首航死亡流程还原
+
+- 原作参考版本 1.15.33.2（Steam buildid 26920098）。使用同版客户端与专用服程序集反编译，并核对本机中英文本地化。经确认按死亡行为表实施，AI 控制权交接延期。
+- 单人团灭由服务端计时，约 5 秒进入结算。「离开」回标题，「加载游戏」才恢复快照。联机死亡提示保留 1 秒延迟和分段淡入。「立即重生」提交队列，「我会等待」等待转场。C 打开船员列表，定位队友镜头及按艇速跟随。F8 和回艇传送入口已移除。
+- 服务端应用轮次中、轮次间及永久死亡模式，达到 60 秒轮次年龄和队列比例后开始重生倒计时。多人无人能行动约 120 秒结束本轮，终止旧航次的推进。局域网房主有快照加载入口。校验、解锁检查和安装失败回滚保护世界文件，Forge 服务端设置与铁人死亡标记跨读档保留。
+- 未完成分支包括专用服从大厅重载战役、原作可变团灭时限、复活穿梭艇、岗位技能损失和人物重建。AI 延期影响单人控制幸存船员及多人永久死亡接管。多人死亡分层绘制当前使用模组现有背景。常规双客户端与 UI 验收按 [首航死亡验收](docs/FIRST_VOYAGE.md#死亡与复活验收) 由用户进行。
+
+- 自动验证通过 507 项 JUnit、31 项必需 Forge GameTest 和离线构建。Forge 测试覆盖请求排队、撤回和仍有存活玩家时的首航转场。联机真实客户端与单人界面留给正常玩法验收。
+
+## 2026-11-30 单人团灭读档和原作译文
+
+- 原作 [SinglePlayerCampaign](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/GameSession/GameModes/SinglePlayerCampaign.cs) 首次开始战役会保存，成功转场后保存，团灭结算取消继续并提供离开和加载游戏。现有模组在线自动存档会覆盖当前世界，因此增加单人战役快照，初始驻站保存、首次离港前兜底，完成转场结算后更新。加载将恢复整份世界，包括船、货、任务、钱包和玩家。退出时有快照也保留上次成功的战役进度。
+- 本机原作 `Content/Texts/SimplifiedChinese/SimplifiedChineseVanilla.xml` 核对到「冰洋吞没了[sub]及其全体船员。」「船员状态」「已死亡」「加载游戏」「离开」「拥抱深渊…」「我会等待」「立即重生」。单人保留 5 秒团灭等待并缩小弹框，叠层和面板逐渐淡入，退出或加载前淡出。旧存档若已阵亡或正在航行且没有快照，实际没有可恢复的历史点。
+
+- 中英文各 9 条译文逐项与本机原作校对。最终 `build --offline` 通过 501 项单测，包含整个存档恢复、旧世界保留和错误快照保护。独立 `runGameTestServer` 日志留有「WipeTest2 在当前潜艇复活」和「All 31 required tests passed」。常规客户端日志的「Dev被杀死了」来自上一轮；本轮单人读档按钮、画面和进游戏后恢复由用户验收。
+
+## 2026-11-30 死亡画面与单人团灭面板
+
+- [原作 Character](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/Characters/Character.cs#L540-L568) 在联网角色阵亡时解除镜头跟随并锁住平移 2 秒。[RespawnManager](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/Networking/RespawnManager.cs#L31-L37) 默认等待 1 秒；[DeathPrompt](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/GUI/DeathPrompt.cs) 的背景和头盔前景用 5 秒淡入，前景 25 秒脉动。中央框和标题用 1 秒淡入，死因晚 2 秒出现，横排决定按钮晚 4 秒出现。本机 Content/UI/style.xml 确认背景和前景分别取自两张贴图。
+- [原作 SinglePlayerCampaign](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/GameSession/GameModes/SinglePlayerCampaign.cs) 在全体船员死亡后等 5 秒，显示 [RoundSummary](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/GameSession/RoundSummary.cs) 的船员结算，提供载入前一存档和退出。模组以自身场景和独立绘制的叠层表现淡入，保留当前世界的旁观玩法。当前世界的自动存档没有离港前快照，单人面板使用继续观战和保存退出。
+
+- 498 项 JUnit 和 31 项必需 GameTest 通过。隔离专用服客户端逐帧观察到标题、死因、横排按钮依次淡入，点击观战后用 F8 打开面板复活，服务端记下「Dev 死亡后进入旁观」「Dev 在当前潜艇复活」。隔离单人档看到「全体船员阵亡」，验证了观战、F8、回艇，以及保存退出到标题界面。单人日志记录「[CHAT] Dev被杀死了」和「All dimensions are saved」。
+
+## 2026-11-30 战役死亡与观战
+
+- 本机原作 `Content/Texts/English/EnglishVanilla.xml` 的 `deathprompt.respawnnow`、`respawnquestionpromptnoloss` 和 `deathprompt.takeoverbot` 分别对应立即复活、选择等待和接管机器人。[原作更新记录](https://barotraumagame.com/wiki/Version_History/Alpha)说明多人可选择途中复活或等下一轮，[开发者公告](https://store.steampowered.com/news/posts/?appids=602960&enddate=1724836059&feed=steam_community_announcements)区分了接管机器人和旁观。
+- 本模组单人死亡进入旁观，多人可立即在当前潜艇复活或继续观战；观战面板也能返回潜艇查看。取消因死亡触发的拖船和合同回滚。
+- 独立 GameTest 的两名测试船员均进入旁观。测试核对船、合同、货物和余额在航段内保留，日志记录「WipeTest2 在当前潜艇复活」。`build --offline` 与 31 项必需 GameTest 通过。
+- 单机测试存档实际观察到死亡后进入旁观，F8 打开面板且按钮返回潜艇。本机专用服实际测试了阵亡弹窗、点击观战、F8 重新打开和立即复活。服务端日志记录「Dev 死亡后进入旁观」及「Dev 在当前潜艇复活」。
+
+## 2026-11-29 战役首航 0→1
+
+- [原作 Campaign](https://barotraumagame.com/wiki/Campaign) 记录前哨站 NPC 发任务和航段间的战役进度。[原作 Game Modes](https://barotraumagame.com/wiki/Game_Modes) 将货运目标定义为携货抵达关卡末端。[服务器设置](https://barotraumagame.com/wiki/Serversettings.xml?view=1) 支持在目的站靠泊结束航段。
+- 模组沿用站务员、海图和实体泊位。首航团灭采用原站拖回规则，保留船体损伤、一般货物和已扣款的共享钱包，取消本趟委托。正常重启沿用 VS2 认领记录继续航行。
+- 服务端回归使用新测试存档。购物散货经过连续转场、带货折返和 B 站靠泊仍随船，日志确认「离线持有者 … 的任务 #1 结算：true · 货物 8/8 箱」。团灭回归日志为「结束航程 1 → 0，进入节点 1（站区=true）」，测试同时核对钱包、合同释放和泊位船芯。
+- `build --offline` 通过 498 项单测。Forge GameTest 输出 `All 31 required tests passed :)`。服务端实体测试直接移动潜艇来覆盖各个泊位。客户端旧日志只有节点 0 的 `AT_NODE` 状态，本轮双客户端操舵尚未验收。
+- 独立测试服在首航离开入口约 64 格时正常停服。重启日志先记录「认领结果：船=true 耐久记录=2」，后记录目的站「货物 8/8 箱」及「PASS 首航存档恢复及到站结算」。
+
 ## 2026-11-28 普通锤头煞
 
 - 沿用仓库 20261125 成品的几何、贴图与两套游动动画。服务端在空气海域负责运动、碰撞、目标感知、攻击与尸体战利品。

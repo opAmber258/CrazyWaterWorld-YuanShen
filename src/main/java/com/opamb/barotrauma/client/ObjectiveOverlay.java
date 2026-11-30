@@ -37,7 +37,7 @@ public final class ObjectiveOverlay {
     @SubscribeEvent
     public static void onRenderGui(RenderGuiEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || minecraft.level == null
+        if (minecraft.player == null || minecraft.player.isSpectator() || minecraft.level == null
                 || minecraft.options.hideGui) {
             return;
         }

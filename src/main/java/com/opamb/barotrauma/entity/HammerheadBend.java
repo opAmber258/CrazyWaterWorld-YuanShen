@@ -25,6 +25,11 @@ public record HammerheadBend(Angles head, Angles tail, Angles tip, Stroke stroke
                 tip.lerp(tail.scaled(0.80F, 12, 8), 0.32F), stroke);
     }
 
+    static HammerheadBend dying(float pitch) {
+        return new HammerheadBend(new Angles(0, pitch), new Angles(0, -pitch),
+                new Angles(0, -0.65F * pitch), Stroke.REST);
+    }
+
     HammerheadBend lerp(HammerheadBend next, float partialTick) {
         return new HammerheadBend(head.lerp(next.head, partialTick), tail.lerp(next.tail, partialTick),
                 tip.lerp(next.tip, partialTick), stroke.lerp(next.stroke, partialTick));

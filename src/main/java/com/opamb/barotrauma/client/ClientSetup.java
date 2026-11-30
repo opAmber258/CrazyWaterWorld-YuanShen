@@ -29,11 +29,13 @@ public final class ClientSetup {
     @SubscribeEvent
     public static void onRegisterKeyMappings(net.minecraftforge.client.event.RegisterKeyMappingsEvent event) {
         event.register(CampaignClient.OPEN_MAP);
+        event.register(CrewSpectatorClient.CREW);
         event.register(UnderwaterMovement.TOGGLE_NATURAL_SINK);
         event.register(PowerClient.OPEN_POWER);
         event.register(TurretClient.TOGGLE_FIRE_MODE);
         event.register(VanillaLightingClient.TOGGLE);
         event.register(ShipyardClient.TOGGLE_EDITOR);
+        event.register(CorpseDragClient.GRAB);
     }
 
     /** 客户端初始化：干燥区回调、渲染层与菜单界面注册。 */
@@ -70,6 +72,8 @@ public final class ClientSetup {
                     com.opamb.barotrauma.registry.ModMenus.CABINET.get(), CabinetScreen::new);
             net.minecraft.client.gui.screens.MenuScreens.register(
                     com.opamb.barotrauma.registry.ModMenus.CRATE.get(), CrateScreen::new);
+            net.minecraft.client.gui.screens.MenuScreens.register(
+                    com.opamb.barotrauma.registry.ModMenus.HAMMERHEAD_CORPSE.get(), HammerheadCorpseScreen::new);
             net.minecraft.client.gui.screens.MenuScreens.register(
                     com.opamb.barotrauma.registry.ModMenus.REPAIR.get(), RepairScreen::new);
             net.minecraft.client.gui.screens.MenuScreens.register(com.opamb.barotrauma.registry.ModMenus.JUNCTION_BOX.get(), JunctionBoxScreen::new);

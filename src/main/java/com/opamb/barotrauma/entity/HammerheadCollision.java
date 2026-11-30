@@ -70,6 +70,17 @@ final class HammerheadCollision {
         return contacts;
     }
 
+    boolean corpseClear(Vec3 center, float yaw, float pitch, float roll, HammerheadBend bend,
+                        Set<Contact> allowed) {
+        return scan(center, yaw, pitch, roll, bend, allowed, null);
+    }
+
+    Set<Contact> corpseContacts(Vec3 center, float yaw, float pitch, float roll, HammerheadBend bend) {
+        Set<Contact> contacts = new HashSet<>();
+        scan(center, yaw, pitch, roll, bend, Set.of(), contacts);
+        return contacts;
+    }
+
     record RamSweep(double distance, BlockHitResult hit) { }
 
     RamSweep sweepRam(Vec3 center, Vec3 heading, double travel, float yaw, float pitch,
@@ -134,8 +145,13 @@ final class HammerheadCollision {
 
     private boolean scan(Vec3 center, float yaw, float pitch, HammerheadBend bend,
                          Set<Contact> allowed, Set<Contact> found) {
+        return scan(center, yaw, pitch, 0, bend, allowed, found);
+    }
+
+    private boolean scan(Vec3 center, float yaw, float pitch, float roll, HammerheadBend bend,
+                         Set<Contact> allowed, Set<Contact> found) {
         Matrix4d pose = new Matrix4d().translation(center.x, center.y, center.z)
-                .rotateY(Math.toRadians(-yaw)).rotateX(Math.toRadians(pitch));
+                .rotateY(Math.toRadians(-yaw)).rotateX(Math.toRadians(pitch)).rotateZ(Math.toRadians(roll));
         if (!scan(pose, bend, -1, allowed, found)) return false;
         for (int i = 0; i < worldToShip.size(); i++) {
             if (!scan(worldToShip.get(i).mul(pose, new Matrix4d()), bend, i, allowed, found)) return false;

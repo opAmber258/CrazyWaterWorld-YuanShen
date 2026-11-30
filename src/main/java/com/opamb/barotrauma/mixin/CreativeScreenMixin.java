@@ -3,6 +3,8 @@ package com.opamb.barotrauma.mixin;
 import com.opamb.barotrauma.client.equipment.BagOverlay;
 import com.opamb.barotrauma.client.equipment.EquipmentScreenOverlay;
 import com.opamb.barotrauma.client.equipment.ItemSubSlotOverlay;
+import com.opamb.barotrauma.client.equipment.PopupMouseGesture;
+import com.opamb.barotrauma.equipment.ItemSubSlot;
 import com.opamb.barotrauma.network.ItemSubSlotPacket;
 import com.opamb.barotrauma.network.ModNetwork;
 import net.minecraft.client.Minecraft;
@@ -89,14 +91,29 @@ public abstract class CreativeScreenMixin {
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
     private void barotrauma$subSlotClick(double mouseX, double mouseY, int button,
                                          CallbackInfoReturnable<Boolean> cir) {
-        if (!barotrauma$inventoryTab || button != 0) {
-            return;
-        }
+        if (!barotrauma$inventoryTab || button != 0 && button != 1) return;
         CreativeModeInventoryScreen screen = (CreativeModeInventoryScreen) (Object) this;
-        int index = ItemSubSlotOverlay.hitTest(screen.getMenu(),
-                screen.getGuiLeft(), screen.getGuiTop(), mouseX, mouseY);
-        if (index >= 0) {
-            ModNetwork.sendToServer(new ItemSubSlotPacket(index));
+        AbstractContainerMenu menu = screen.getMenu();
+        if (!ItemSubSlotOverlay.isOverPopup(menu, mouseX, mouseY)) return;
+        int index = ItemSubSlotOverlay.hitTest(menu, mouseX, mouseY);
+        if (button == 0 && index >= 0) {
+            var cursor = menu.getCarried().copy();
+            Slot slot = menu.slots.get(index);
+            var result = ItemSubSlot.transfer(slot.getItem(), cursor);
+            if (result != null) {
+                menu.setCarried(result);
+                slot.setChanged();
+                ModNetwork.sendToServer(new ItemSubSlotPacket(index, cursor));
+            }
+        }
+        PopupMouseGesture.capture(screen, button);
+        cir.setReturnValue(true);
+    }
+
+    @Inject(method = "mouseReleased", at = @At("HEAD"), cancellable = true)
+    private void barotrauma$releasePopupClick(double mouseX, double mouseY, int button,
+                                              CallbackInfoReturnable<Boolean> cir) {
+        if (PopupMouseGesture.release((CreativeModeInventoryScreen) (Object) this, button)) {
             cir.setReturnValue(true);
         }
     }

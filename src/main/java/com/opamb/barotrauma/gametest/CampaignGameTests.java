@@ -6,14 +6,24 @@ import com.opamb.barotrauma.blockentity.LightBlockEntity;
 import com.opamb.barotrauma.blockentity.PeriscopeBlockEntity;
 import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.blockentity.TurretBlockEntity;
+import com.opamb.barotrauma.campaign.CampaignEvents;
 import com.opamb.barotrauma.campaign.CampaignManager;
 import com.opamb.barotrauma.campaign.CampaignState;
+import com.opamb.barotrauma.campaign.CampaignSpectating;
 import com.opamb.barotrauma.campaign.RoundPhase;
 import com.opamb.barotrauma.data.MissionSavedData;
 import com.opamb.barotrauma.mission.MissionCargo;
 import com.opamb.barotrauma.mission.Mission;
 import com.opamb.barotrauma.mission.MissionType;
+import com.opamb.barotrauma.mission.MissionNpc;
+import com.opamb.barotrauma.entity.NpcEntity;
+import com.opamb.barotrauma.network.CrewSpectatorActionPacket;
+import com.opamb.barotrauma.network.StoreActionPacket;
+import com.opamb.barotrauma.registry.ModItems;
+import com.opamb.barotrauma.station.StoreService;
+import com.opamb.barotrauma.station.StoreDeliverySavedData;
 import com.opamb.barotrauma.registry.ModBlocks;
+import com.opamb.barotrauma.registry.ModEntities;
 import com.opamb.barotrauma.registry.ModShipBlocks;
 import com.opamb.barotrauma.ship.vs.VsPilot;
 import com.opamb.barotrauma.world.CampaignLevels;
@@ -34,10 +44,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -53,10 +64,9 @@ public final class CampaignGameTests {
         ServerLevel deep = helper.getLevel().getServer().getLevel(ModDimensions.THE_DEEP);
         try {
             checkTransfers(helper, deep);
-        } finally {
-            if (VsPilot.hasShip()) {
-                VsPilot.dock(deep, true);
-            }
+        } catch (RuntimeException | Error failure) {
+            if (VsPilot.hasShip()) VsPilot.dock(deep, true);
+            throw failure;
         }
     }
 
@@ -142,17 +152,73 @@ public final class CampaignGameTests {
                 new GameProfile(UUID.randomUUID(), "CampaignTest")) {
             @Override public void sendSystemMessage(Component message) {}
         };
+        new ServerGamePacketListenerImpl(deep.getServer(), new Connection(PacketFlow.SERVERBOUND), requester);
         requester.setPos(Vec3.atCenterOf(startingCore.getBlockPos()));
+        int initialCredits = state.credits();
         var origin = connection.endpoint(route, 0);
         helper.assertTrue(CampaignManager.startTravel(requester, 0, 1, List.of()), "首航没有成功进入航行关");
         helper.assertTrue(state.round().isDiving() && state.round().connection()
                 && VsPilot.shipPosition().distanceToSqr(Vec3.atBottomCenterOf(origin.at(0, -80, 0))) < 4,
                 "首航落点或战役状态错误");
-        // 先在本端对接，模拟取消本趟。不会推进海图或多记完成轮数。
+        // 空载折返，保持资金和航海记录。
+        helper.assertTrue(state.selectedMissions().isEmpty() && state.credits() == initialCredits,
+                "空载航程不应接单或变更钱包");
         moveToApproach(helper, deep, origin);
         helper.assertTrue(!VsPilot.hasShip() && state.currentNode() == 0
                 && state.round().stationNode() == 0 && state.roundsCompleted() == 0, "返港未回原站");
-        helper.assertTrue(CampaignManager.startTravel(requester, 0, 1, List.of()), "返港后无法再次出航");
+        NpcEntity clerk = spawnStaff(deep, NpcEntity.ROLE_MISSION);
+        requester.setPos(clerk.position());
+        MissionNpc.askForWork(requester);
+        var data = MissionSavedData.get(deep);
+        Mission cargo = data.offerIds(0).stream().map(data.missions()::get)
+                .filter(mission -> mission.type == MissionType.DELIVERY && data.offerDestination(0, mission.id) == 1)
+                .findFirst().orElseThrow();
+        var selection = List.of(Integer.toString(cargo.id));
+        NpcEntity merchant = spawnStaff(deep, NpcEntity.ROLE_MERCHANT);
+        ServerPlayer buyer = new ServerPlayer(deep.getServer(), deep,
+                new GameProfile(UUID.randomUUID(), "CampaignBuyer"));
+        new ServerGamePacketListenerImpl(deep.getServer(), new Connection(PacketFlow.SERVERBOUND), buyer);
+        buyer.setPos(merchant.position());
+        String suitId = ModItems.GLASS_DIVING_SUIT.getId().toString();
+        StoreService.handle(buyer, new StoreActionPacket(StoreActionPacket.BUY,
+                List.of(new StoreActionPacket.Line(suitId, 0, 1)), false));
+        int creditsAfterPurchase = state.credits();
+        helper.assertTrue(creditsAfterPurchase < initialCredits && StoreDeliverySavedData.get(deep)
+                .save(new net.minecraft.nbt.CompoundTag()).getList("Pending", net.minecraft.nbt.Tag.TAG_COMPOUND)
+                .size() == 1, "送至潜艇的订单没有扣款并进入待交付列表");
+        var mate = new ServerPlayer(deep.getServer(), deep, new GameProfile(UUID.randomUUID(), "CampaignMate"));
+        new ServerGamePacketListenerImpl(deep.getServer(), new Connection(PacketFlow.SERVERBOUND), mate);
+        mate.setPos(clerk.position());
+        deep.addNewPlayer(buyer);
+        deep.addNewPlayer(mate);
+        try {
+            helper.assertTrue(CampaignManager.startTravel(buyer, 0, 1, selection), "海图货运首单无法出航");
+            helper.assertTrue(CampaignManager.crewAboard(deep), "两名船员未一起进入航段");
+        } finally {
+            deep.removePlayerImmediately(buyer, Entity.RemovalReason.DISCARDED);
+            deep.removePlayerImmediately(mate, Entity.RemovalReason.DISCARDED);
+        }
+        helper.assertTrue(cargo.state() == Mission.State.ACTIVE && cargo.cargoTotal() > 0,
+                "从报价离港后没有实际装载合同货物");
+        var purchased = deep.getEntitiesOfClass(ItemEntity.class,
+                new AABB(VsPilot.shipPosition(), VsPilot.shipPosition()).inflate(32),
+                item -> item.getItem().is(ModItems.GLASS_DIVING_SUIT.get()));
+        helper.assertTrue(purchased.size() == 1, "购买的潜水服没有送到船上，或重复送货");
+        var expiredCrate = MissionCargo.createCrate(cargo, MissionCargo.manifestFor(cargo));
+        Vec3 atSea = VsPilot.shipPosition().add(64, 0, 0);
+        helper.assertTrue(VsPilot.teleportShipTo(deep, atSea) == null, "无法进入航段中途");
+        moveToApproach(helper, deep, origin);
+        helper.assertTrue(purchased.get(0).position().distanceToSqr(Vec3.atCenterOf(startingCore.getBlockPos()))
+                < 32 * 32, "采购散货没有被带回出发站：" + purchased.get(0).position());
+        helper.assertTrue(state.credits() == creditsAfterPurchase && state.currentNode() == 0
+                && cargo.assignedTo() == null && MissionCargo.countAtBerth(deep,
+                DockingBay.dockCore(CampaignLevels.station(0), StarterSub.layout(deep)), cargo, false) == 0,
+                "带合同返港不应发钱或保留合同");
+        helper.assertTrue(CampaignManager.startTravel(requester, 0, 1, selection), "返港后无法重接委托");
+        helper.assertTrue(!MissionCargo.isCargo(expiredCrate, cargo), "返港前的旧箱被算进新合同");
+        net.minecraft.nbt.CompoundTag savedCargo = cargo.save();
+        cargo.load(savedCargo);
+        helper.assertTrue(!MissionCargo.isCargo(expiredCrate, cargo), "合同读档后接收了旧箱");
         helper.assertTrue(state.round().levelSeed() == route.seed(), "重试改变了同一条航线的种子");
 
         deep.setBlockAndUpdate(stationCore, Blocks.GOLD_BLOCK.defaultBlockState());
@@ -161,18 +227,10 @@ public final class CampaignGameTests {
         helper.assertTrue(VsPilot.hasShip() && state.round().isDiving()
                 && deep.getBlockState(stationCore).is(Blocks.GOLD_BLOCK), "受阻靠泊不应拆船或推进战役：" + blocked);
         deep.removeBlock(stationCore, false);
-        var data = MissionSavedData.get(deep);
-        Mission cargo = data.missions().values().stream().filter(mission -> mission.type == MissionType.DELIVERY)
-                .findFirst().orElseThrow();
-        helper.assertTrue(data.accept(UUID.randomUUID(), cargo.id, 0, 1, deep.getGameTime()),
-                "无法准备离线货主的测试委托");
-        cargo.setCargo(1, 123);
         int creditsBefore = state.credits();
-        var position = com.opamb.barotrauma.ship.vs.VsState.boardingPositions(deep, 1).get(0);
-        var crate = new ItemStack(Items.CHEST);
-        crate.getOrCreateTag().putInt(MissionCargo.TAG_MISSION, cargo.id);
-        var loose = new ItemEntity(deep, position.x, position.y, position.z, crate);
-        deep.addFreshEntity(loose);
+        int payout = cargo.cargoPayout();
+        helper.assertTrue(MissionCargo.countDeliveredOffline(deep, cargo) == cargo.cargoTotal(),
+                "持单者离线后船上货物发生变化");
 
         moveShipNear(helper, deep, entrance);
         Vec3 boarding = com.opamb.barotrauma.ship.vs.VsState.boardingPositions(deep, 1).get(0);
@@ -196,8 +254,15 @@ public final class CampaignGameTests {
             deep.removePlayerImmediately(rider, Entity.RemovalReason.DISCARDED);
         }
         helper.assertTrue(cargo.state() == Mission.State.DONE
-                && state.credits() == creditsBefore + 123 && loose.isRemoved(),
-                "离线货主放在潜艇里的散货没有随船结算");
+                && state.credits() == creditsBefore + payout,
+                "离线持单者的货物没有按船上存量结算");
+        int creditsAtArrival = state.credits();
+        VsPilot.dock(deep);
+        CampaignManager.onDocked(deep, entrance, station);
+        helper.assertTrue(state.credits() == creditsAtArrival && state.roundsCompleted() == 1,
+                "重复对接发放了第二次报酬");
+        helper.assertTrue(purchased.get(0).position().distanceToSqr(Vec3.atCenterOf(stationCore)) < 32 * 32,
+                "已购买的补给没有随船到站");
         helper.assertTrue(deep.getBlockEntity(stationCore) instanceof ShipCoreBlockEntity
                 && state.currentNode() == 1 && state.round().phase() == RoundPhase.AT_NODE
                 && state.round().stationNode() == 1 && !state.round().hasInstance(), "船或战役未进入独立 B 站");
@@ -236,7 +301,78 @@ public final class CampaignGameTests {
         moveToApproach(helper, deep, relayEntrance);
         helper.assertTrue(state.currentNode() == 1 && state.round().stationNode() == 1,
                 "无人航路点返航未进入完整站区");
+        checkSpectating(helper, deep, state, requester);
+    }
+
+    private static void checkSpectating(GameTestHelper helper, ServerLevel deep, CampaignState state,
+                                        ServerPlayer requester) {
+        int credits = state.credits();
+        int rounds = state.roundsCompleted();
+        var data = MissionSavedData.get(deep);
+        data.grantBatch(1, List.of(0), 3);
+        Mission cargo = data.offerIds(1).stream().map(data.missions()::get)
+                .filter(mission -> mission.type == MissionType.DELIVERY && data.offerDestination(1, mission.id) == 0)
+                .findFirst().orElseThrow();
+        helper.assertTrue(CampaignManager.startTravel(requester, 1, 0, List.of(Integer.toString(cargo.id))),
+                "团灭测试未能离港");
+        helper.assertTrue(cargo.assignedTo() != null, "团灭测试没有加载合同货物");
+        var first = crewPlayer(deep, new GameProfile(UUID.randomUUID(), "WipeTest1"));
+        var second = crewPlayer(deep, new GameProfile(UUID.randomUUID(), "WipeTest2"));
+        CampaignManager.rejoinScene(first, deep, true);
+        CampaignManager.rejoinScene(second, deep, true);
+        helper.assertTrue(!CampaignSpectating.handle(first, CrewSpectatorActionPacket.Action.RESPAWN, -1),
+                "活着的船员可以跳过死亡直接重生");
+        var firstSpectator = spectateAfterDeath(deep, first);
+        var secondSpectator = spectateAfterDeath(deep, second);
+        helper.assertTrue(firstSpectator.isSpectator() && secondSpectator.isSpectator(),
+                "两名阵亡船员应进入原版旁观模式");
+        Vec3 ship = VsPilot.shipPosition();
+        CampaignManager.tick(deep.getServer());
+        helper.assertTrue(state.currentNode() == 1 && state.round().isDiving() && VsPilot.hasShip()
+                && ship.distanceToSqr(VsPilot.shipPosition()) < 1, "团灭导致航程结束或潜艇被移动");
+        int crates = MissionCargo.countDeliveredOffline(deep, cargo);
+        helper.assertTrue(state.credits() == credits && state.roundsCompleted() == rounds
+                && cargo.assignedTo() != null && crates > 0, "团灭改变了钱包、航次或货运");
+        firstSpectator.setPos(ship.add(48, 0, 0));
+        var before = firstSpectator.position();
+        helper.assertTrue(CampaignSpectating.handle(firstSpectator, CrewSpectatorActionPacket.Action.WAIT, -1)
+                && firstSpectator.isSpectator() && firstSpectator.position().equals(before),
+                "选择等待改变了镜头坐标或角色控制权");
+        helper.assertTrue(CampaignSpectating.handle(secondSpectator, CrewSpectatorActionPacket.Action.RESPAWN, -1)
+                && secondSpectator.isSpectator(), "立即重生应排队，不能同步取得身体控制权");
+        helper.assertTrue(CampaignSpectating.handle(secondSpectator, CrewSpectatorActionPacket.Action.WAIT, -1)
+                && secondSpectator.isSpectator(), "排队后无法改选等待");
+        helper.assertTrue(!CampaignSpectating.handle(firstSpectator, CrewSpectatorActionPacket.Action.LOOK_AT_CREW,
+                Integer.MAX_VALUE), "服务端接受了无效观战目标");
+        moveToApproach(helper, deep, CampaignLevels.origin(state.round()));
+        helper.assertTrue(state.round().phase() == RoundPhase.AT_NODE, "仍有玩家时靠泊失败");
         helper.succeed();
+    }
+
+    private static ServerPlayer crewPlayer(ServerLevel deep, GameProfile profile) {
+        var player = new ServerPlayer(deep.getServer(), deep, profile);
+        new ServerGamePacketListenerImpl(deep.getServer(), new Connection(PacketFlow.SERVERBOUND), player);
+        return player;
+    }
+
+    private static ServerPlayer spectateAfterDeath(ServerLevel deep, ServerPlayer player) {
+        CampaignEvents.death(new LivingDeathEvent(player, deep.damageSources().generic()));
+        var replacement = crewPlayer(deep, player.getGameProfile());
+        CampaignEvents.cloneOnDeath(new PlayerEvent.Clone(replacement, player, true));
+        CampaignEvents.respawn(new PlayerEvent.PlayerRespawnEvent(replacement, false));
+        return replacement;
+    }
+
+    private static NpcEntity spawnStaff(ServerLevel level, String role) {
+        var site = CampaignLevels.station(0);
+        BlockPos spot = com.opamb.barotrauma.world.StarterOutpost.staffSpot(level, site, role);
+        var npc = java.util.Objects.requireNonNull(ModEntities.NPC.get().create(level));
+        npc.setRole(role);
+        Vec3 position = Vec3.atBottomCenterOf(java.util.Objects.requireNonNull(spot));
+        level.getChunkAt(spot);
+        npc.moveTo(position.x, position.y, position.z);
+        level.addFreshEntity(npc);
+        return npc;
     }
 
     private static void moveToApproach(GameTestHelper helper, ServerLevel level, DockingBay.Site approach) {

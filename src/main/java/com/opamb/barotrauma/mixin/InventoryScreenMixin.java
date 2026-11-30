@@ -4,6 +4,7 @@ import com.opamb.barotrauma.client.equipment.BagOverlay;
 import com.opamb.barotrauma.client.equipment.CratePreviewOverlay;
 import com.opamb.barotrauma.client.equipment.EquipmentScreenOverlay;
 import com.opamb.barotrauma.client.equipment.ItemSubSlotOverlay;
+import com.opamb.barotrauma.client.equipment.PopupMouseGesture;
 import com.opamb.barotrauma.equipment.BagSlots;
 import com.opamb.barotrauma.network.ItemSubSlotPacket;
 import com.opamb.barotrauma.network.ModNetwork;
@@ -92,7 +93,7 @@ public abstract class InventoryScreenMixin {
         }
         // 手上的箱子弹窗也画在面板外：点完格子松手时不能被当成"面板外点击"，
         // 否则光标上那件从箱子里拿出来的东西会被丢掉。
-        if (CratePreviewOverlay.isOverPopup(mouseX, mouseY)) {
+        if (CratePreviewOverlay.isOverPopup(menu, mouseX, mouseY)) {
             cir.setReturnValue(false);
             return;
         }
@@ -106,19 +107,39 @@ public abstract class InventoryScreenMixin {
         }
     }
 
+    @Inject(method = "mouseReleased", at = @At("HEAD"), cancellable = true)
+    private void barotrauma$releasePopupClick(double mouseX, double mouseY, int button,
+                                              CallbackInfoReturnable<Boolean> cir) {
+        if (PopupMouseGesture.release((InventoryScreen) (Object) this, button)) {
+            cir.setReturnValue(true);
+        }
+    }
+
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
     private void barotrauma$subSlotClick(double mouseX, double mouseY, int button,
                                          CallbackInfoReturnable<Boolean> cir) {
         InventoryScreen screen = (InventoryScreen) (Object) this;
         AbstractContainerMenu menu = screen.getMenu();
-        // 拿在手上的箱子：悬停弹窗里的格子（左键整堆、右键 1 个）。
-        int[] cell = CratePreviewOverlay.hitTest(menu,
-                screen.getGuiLeft(), screen.getGuiTop(), mouseX, mouseY);
-        if (cell != null && (button == 0 || button == 1)) {
-            ModNetwork.sendToServer(new com.opamb.barotrauma.network.CrateSlotPacket(
-                    cell[0], cell[1], button));
-            cir.setReturnValue(true);
-            return;
+        if (button == 0 || button == 1) {
+            if (CratePreviewOverlay.isOverPopup(menu, mouseX, mouseY)) {
+                int[] cell = CratePreviewOverlay.hitTest(menu, mouseX, mouseY);
+                if (cell != null) {
+                    ModNetwork.sendToServer(new com.opamb.barotrauma.network.CrateSlotPacket(
+                            menu.containerId, cell[0], cell[1], button));
+                }
+                PopupMouseGesture.capture(screen, button);
+                cir.setReturnValue(true);
+                return;
+            }
+            if (ItemSubSlotOverlay.isOverPopup(menu, mouseX, mouseY)) {
+                int index = ItemSubSlotOverlay.hitTest(menu, mouseX, mouseY);
+                if (button == 0 && index >= 0) {
+                    ModNetwork.sendToServer(new ItemSubSlotPacket(index, null));
+                }
+                PopupMouseGesture.capture(screen, button);
+                cir.setReturnValue(true);
+                return;
+            }
         }
         // 背包界面里右键箱子物品 → 打开箱子容器界面。
         if (button == 1) {
@@ -134,15 +155,6 @@ public abstract class InventoryScreenMixin {
                     return;
                 }
             }
-        }
-        if (button != 0) {
-            return;
-        }
-        int index = ItemSubSlotOverlay.hitTest(menu,
-                screen.getGuiLeft(), screen.getGuiTop(), mouseX, mouseY);
-        if (index >= 0) {
-            ModNetwork.sendToServer(new ItemSubSlotPacket(index));
-            cir.setReturnValue(true);
         }
     }
 }

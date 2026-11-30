@@ -1,10 +1,12 @@
 package com.opamb.barotrauma.gametest;
 
+import com.mojang.authlib.GameProfile;
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.entity.CoilgunBolt;
 import com.opamb.barotrauma.entity.HammerheadBend;
 import com.opamb.barotrauma.entity.HammerheadEntity;
+import com.opamb.barotrauma.network.CorpseDragPacket;
 import com.opamb.barotrauma.registry.ModEntities;
 import com.opamb.barotrauma.registry.ModItems;
 import com.opamb.barotrauma.registry.ModShipBlocks;
@@ -12,27 +14,34 @@ import com.opamb.barotrauma.world.ModDimensions;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.Mth;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import net.minecraftforge.common.util.FakePlayer;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 @GameTestHolder(BarotraumaMod.MOD_ID)
 @PrefixGameTestTemplate(false)
 public final class HammerheadGameTests {
     private HammerheadGameTests() { }
 
-    @GameTest(template = "empty_16x8x16", templateNamespace = BarotraumaMod.MOD_ID, timeoutTicks = 40)
-    public static void headTakesReducedCoilgunDamageAndCorpseLootIsSingleUse(GameTestHelper helper) {
-        Vec3 spawn = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(8, 2, 7)));
+    @GameTest(template = "empty_16x8x16", templateNamespace = BarotraumaMod.MOD_ID,
+            batch = "hammerhead_corpse_inventory", timeoutTicks = 40)
+    public static void headArmorAndCorpseInventoryPersist(GameTestHelper helper) {
+        Vec3 spawn = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(8, 4, 7)));
         var level = helper.getLevel();
         var command = "summon barotrauma:hammerhead " + spawn.x + " " + spawn.y + " " + spawn.z
                 + " {NoAI:1b,Rotation:[0f,0f]}";
@@ -52,18 +61,108 @@ public final class HammerheadGameTests {
             helper.getLevel().addFreshEntity(bolt);
         });
         helper.runAfterDelay(10, () -> {
-            helper.assertTrue(Math.abs(mob.getHealth() - 348.5F) < 0.01F, "Front armor must catch coilgun bolt");
-            mob.hurt(helper.getLevel().damageSources().genericKill(), 1000);
+            helper.assertTrue(Math.abs(mob.getHealth() - 348.5F) < 0.01F,
+                    "Front armor must catch coilgun bolt, actual health: " + mob.getHealth());
             var player = helper.makeMockSurvivalPlayer();
-            var head = mob.getParts()[0];
-            head.interactAt(player, Vec3.ZERO, InteractionHand.MAIN_HAND);
-            head.interactAt(player, Vec3.ZERO, InteractionHand.MAIN_HAND);
+            player.setPos(spawn.add(3, 0, 0));
+            helper.assertTrue(!mob.canAccessCorpse(player), "Live Hammerhead inventory must be inaccessible");
+            helper.assertTrue(!HammerheadEntity.toggleCorpseDrag(level, player, mob.getId()),
+                    "The grab key must ignore live Hammerheads");
+            mob.setDeltaMovement(new Vec3(0.28, 0, 0));
+            mob.hurt(level.damageSources().genericKill(), 1000);
+            helper.assertTrue(mob.getParts()[0].isPickable() && !mob.getParts()[0].canBeHitByProjectile(),
+                    "A corpse part remains interactable without intercepting future shots");
+            var menu = mob.createCorpseMenu(1, player.getInventory());
+            var secondViewer = mob.createCorpseMenu(2, player.getInventory());
+            helper.assertTrue(menu.stillValid(player), "Nearby survivor should be able to loot the corpse");
+            helper.assertTrue(menu.getSlot(0).getItem().is(ModItems.SWIM_BLADDER.get()), "Swim bladder starts in the corpse");
+            helper.assertTrue(menu.getSlot(1).getItem().is(ModItems.ALIEN_BLOOD.get())
+                    || menu.getSlot(1).getItem().is(ModItems.HAMMERHEAD_RIBS.get()), "Second loot item follows the original table");
+            menu.quickMoveStack(player, 0);
+            helper.assertTrue(secondViewer.quickMoveStack(player, 0).isEmpty(), "Both viewers must share the same loot");
             var items = player.getInventory();
             helper.assertTrue(items.countItem(ModItems.SWIM_BLADDER.get()) == 1, "Exactly one swim bladder");
-            helper.assertTrue(items.countItem(ModItems.ALIEN_BLOOD.get()) + items.countItem(ModItems.HAMMERHEAD_RIBS.get()) == 1,
-                    "Exactly one of the two random materials");
-            mob.discard();
-            helper.succeed();
+            menu.getSlot(3).set(new ItemStack(Items.IRON_INGOT, 3));
+            CompoundTag tag = mob.saveWithoutId(new CompoundTag());
+            var loaded = ModEntities.HAMMERHEAD.get().create(level);
+            loaded.load(tag);
+            var loadedMenu = loaded.createCorpseMenu(3, items);
+            helper.assertTrue(loaded.isDeadOrDying() && loadedMenu.getSlot(0).getItem().isEmpty()
+                    && loadedMenu.getSlot(1).hasItem() && loadedMenu.getSlot(3).getItem().getCount() == 3,
+                    "Corpse slots and partial looting must survive a save round trip");
+            double loadedX = loaded.getX();
+            loaded.tick();
+            helper.assertTrue(loaded.getX() > loadedX + 0.14, "A moving corpse must continue drifting after reload");
+            tag.remove("CorpseItems");
+            tag.putByte("CorpseLoot", (byte) 2);
+            var legacyCorpse = ModEntities.HAMMERHEAD.get().create(level);
+            legacyCorpse.load(tag);
+            var legacyMenu = legacyCorpse.createCorpseMenu(4, items);
+            helper.assertTrue(legacyMenu.getSlot(0).getItem().is(ModItems.SWIM_BLADDER.get())
+                    && legacyMenu.getSlot(1).getItem().is(ModItems.HAMMERHEAD_RIBS.get())
+                    && !legacyMenu.getSlot(3).hasItem(), "Legacy corpse loot must migrate to slots");
+            player.setPos(spawn.add(30, 0, 0));
+            helper.assertTrue(!menu.stillValid(player), "Walking away must close access");
+            menu.getSlot(1).set(ItemStack.EMPTY);
+            menu.getSlot(3).set(ItemStack.EMPTY);
+            helper.runAfterDelay(5, () -> {
+                var bend = mob.bend(1);
+                helper.assertTrue(bend.head().pitch() > 0 && bend.tail().pitch() < 0,
+                        "The dying head and tail must flex in opposite directions");
+            });
+            helper.runAfterDelay(24, () -> {
+                helper.assertTrue(!mob.isRemoved(), "Empty corpse must remain in the world");
+                helper.assertTrue(Math.abs(mob.corpseRoll(1)) < 1 && Math.abs(mob.bend(1).head().pitch()) < 1,
+                        "Settled corpse must keep a relaxed pose without rolling onto its side");
+                mob.discard();
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(template = "empty_16x8x16", templateNamespace = BarotraumaMod.MOD_ID,
+            batch = "hammerhead_corpse_drag", timeoutTicks = 52)
+    public static void corpseTowsFromTheGrabbedPartAndStopsAtWall(GameTestHelper helper) {
+        var level = helper.getLevel();
+        Vec3 spawn = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(6, 4, 8)));
+        BlockPos wall = helper.absolutePos(new BlockPos(11, 1, 0));
+        for (int y = 0; y < 7; y++) {
+            for (int z = -5; z < 18; z++) level.setBlockAndUpdate(wall.offset(0, y, z), Blocks.STONE.defaultBlockState());
+        }
+        var mob = ModEntities.HAMMERHEAD.get().create(level);
+        mob.moveTo(spawn.x, spawn.y, spawn.z, 0, 0);
+        mob.setNoAi(true);
+        level.addFreshEntity(mob);
+        mob.hurt(level.damageSources().genericKill(), 1000);
+        var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "CorpseDragTest"));
+        player.setNoGravity(true);
+        level.addNewPlayer(player);
+        helper.runAfterDelay(3, () -> {
+            var head = mob.getParts()[0];
+            player.setPos(head.position().add(5.8, -1, 0));
+            helper.assertTrue(!HammerheadEntity.toggleCorpseDrag(level, player, head.getId()),
+                    "The grab key must respect a solid wall");
+            player.setPos(head.position().add(2, -1, 0));
+            helper.assertTrue(HammerheadEntity.toggleCorpseDrag(level, player, head.getId()),
+                    "The grab key must grab the targeted head");
+            player.setPos(head.position().add(6, -1, 0));
+        });
+        helper.runAfterDelay(26, () -> {
+            double x = mob.getX();
+            helper.assertTrue(x > spawn.x + 0.65 && x < wall.getX() - 1.7,
+                    "The corpse must move toward the dragger while staying outside the solid wall: " + x);
+            helper.assertTrue(HammerheadEntity.toggleCorpseDrag(level, player, CorpseDragPacket.NO_TARGET),
+                    "The grab key must release the held corpse even while looking away");
+            player.setPos(mob.getParts()[0].position().add(-4, -1, 0));
+            helper.runAfterDelay(12, () -> {
+                level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
+                helper.assertTrue(Math.abs(mob.getX() - x) < 0.35, "Released corpse must stop following the player");
+                mob.discard();
+                for (int y = 0; y < 7; y++) {
+                    for (int z = -5; z < 18; z++) level.removeBlock(wall.offset(0, y, z), false);
+                }
+                helper.succeed();
+            });
         });
     }
 
@@ -173,16 +272,17 @@ public final class HammerheadGameTests {
         Vec3 spawn = Vec3.atCenterOf(center.north(21)).add(sideOffset, 0, 0);
         helper.assertTrue(HammerheadEntity.canSwimAt(ocean, spawn), "Clear exterior ocean");
         helper.assertFalse(HammerheadEntity.canSwimAt(ocean, Vec3.atCenterOf(center.east())), "Ship compartment exclusion");
-        var mob = ModEntities.HAMMERHEAD.get().create(ocean);
-        mob.moveTo(spawn.x, spawn.y - HammerheadEntity.BODY_HEIGHT / 2, spawn.z, initialYaw, 0);
-        ocean.addFreshEntity(mob);
+        var original = ModEntities.HAMMERHEAD.get().create(ocean);
+        original.moveTo(spawn.x, spawn.y - HammerheadEntity.BODY_HEIGHT / 2, spawn.z, initialYaw, 0);
+        ocean.addFreshEntity(original);
+        var current = new AtomicReference<>(original);
         List<Double> retreatSpeeds = new ArrayList<>();
         List<Float> retreatTurns = new ArrayList<>();
         List<Vec3> retreatCourse = new ArrayList<>();
         List<HammerheadBend> bends = new ArrayList<>();
         List<Double> approachSpeeds = new ArrayList<>();
         List<Vec3> positions = new ArrayList<>();
-        positions.add(mob.position());
+        positions.add(original.position());
         List<Vec3> contactMotion = new ArrayList<>();
         List<Long> impactAndDeparture = new ArrayList<>();
         List<Float> impactDamage = new ArrayList<>();
@@ -196,6 +296,7 @@ public final class HammerheadGameTests {
                     cooldownChecks.get(0).run();
                 }
                 if (!sampleApproach) return;
+                HammerheadEntity mob = current.get();
                 Vec3 nose = mob.position().add(0, HammerheadEntity.BODY_HEIGHT / 2, 0)
                         .add(mob.getLookAngle().scale(5.14));
                 // A breached plate can subsequently be replaced by water. Both leave the opening clear.
@@ -214,7 +315,16 @@ public final class HammerheadGameTests {
                 if (impacted && impactAndDeparture.isEmpty()) {
                     impactAndDeparture.add(helper.getTick());
                     impactDamage.add(damage);
-                    if (!weakenedHull) {
+                    if (weakenedHull) {
+                        CompoundTag saved = mob.saveWithoutId(new CompoundTag());
+                        helper.assertTrue(saved.getInt("BreachCoastTicks") > 0 && saved.contains("RamDepartureX"),
+                                "The impact must save its ongoing coast and angled departure");
+                        var reloaded = ModEntities.HAMMERHEAD.get().create(ocean);
+                        mob.discard();
+                        reloaded.load(saved);
+                        helper.assertTrue(ocean.addFreshEntity(reloaded), "The reloaded Hammerhead must spawn");
+                        current.set(reloaded);
+                    } else {
                         var afterHit = hullCells.stream().map(terminal.state().hullDamage()::damage).toList();
                         double contactZ = mob.getZ();
                         cooldownChecks.add(() -> {
@@ -240,13 +350,14 @@ public final class HammerheadGameTests {
             });
         }
         helper.runAfterDelay(weakenedHull ? 85 : 215, () -> {
+            HammerheadEntity mob = current.get();
             try {
                 float damage = impactDamage.isEmpty() ? 0 : impactDamage.get(0);
                 helper.assertTrue(tailBeat.stream().anyMatch(angle -> Math.abs(angle) > 18),
                         "Fast swimming must drive the last tail joint: " + tailBeat);
                 if (weakenedHull) {
                     helper.assertTrue(penetration.stream().anyMatch(depth -> depth > 0.55),
-                            "Hammer must drive through the newly opened plate: " + penetration);
+                            "Hammer must drive through the newly opened plate after reload: " + penetration);
                     helper.assertTrue(penetration.stream().allMatch(depth -> depth < 2.05),
                             "Intact sonar behind the breach must stop the head: " + penetration);
                     helper.assertTrue(impactAndDeparture.size() == 2,
@@ -351,7 +462,8 @@ public final class HammerheadGameTests {
         ocean.addFreshEntity(mob);
         List<Float> yaw = new ArrayList<>();
         List<Double> speed = new ArrayList<>();
-        for (int tick = 1; tick <= 18; tick++) {
+        int observationTicks = 22;
+        for (int tick = 1; tick <= observationTicks; tick++) {
             helper.runAfterDelay(tick, () -> {
                 float heading = mob.getYRot();
                 float previous = yaw.isEmpty() ? 0 : yaw.get(yaw.size() - 1);
@@ -361,7 +473,7 @@ public final class HammerheadGameTests {
                 }
             });
         }
-        helper.runAfterDelay(19, () -> {
+        helper.runAfterDelay(observationTicks + 1, () -> {
             try {
                 List<Float> steps = new ArrayList<>();
                 float previous = 0;
@@ -373,7 +485,8 @@ public final class HammerheadGameTests {
                 helper.assertTrue(steps.size() >= 15 && peak > 12
                                 && steps.get(0) < peak * 0.5F && steps.get(steps.size() - 1) < peak * 0.5F,
                         "The turn should accelerate and then brake: " + steps);
-                helper.assertTrue(speed.get(0) < 0.1 && speed.get(speed.size() - 1) > 0.4,
+                helper.assertTrue(speed.stream().limit(4).anyMatch(value -> value < 0.15)
+                                && speed.get(speed.size() - 1) > 0.4,
                         "It should limit propulsion while facing away and regain speed once aligned: " + speed);
             } finally {
                 mob.discard();

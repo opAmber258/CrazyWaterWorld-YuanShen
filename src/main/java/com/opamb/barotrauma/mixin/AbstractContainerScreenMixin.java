@@ -27,6 +27,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(AbstractContainerScreen.class)
 public abstract class AbstractContainerScreenMixin {
 
+    @Inject(method = "mouseReleased", at = @At("HEAD"), cancellable = true)
+    private void barotrauma$releasePopupClick(double mouseX, double mouseY, int button,
+                                              CallbackInfoReturnable<Boolean> cir) {
+        if (com.opamb.barotrauma.client.equipment.PopupMouseGesture.release(
+                (AbstractContainerScreen<?>) (Object) this, button)) {
+            cir.setReturnValue(true);
+        }
+    }
+
     @Inject(method = "hasClickedOutside", at = @At("HEAD"), cancellable = true)
     private void barotrauma$handsSlotCountsAsInside(double mouseX, double mouseY,
                                                     int guiLeft, int guiTop, int mouseButton,
@@ -45,7 +54,7 @@ public abstract class AbstractContainerScreenMixin {
         // 否则点歪 1px 就会把手上拿着的东西丢到地上。
         if ((Object) this instanceof com.opamb.barotrauma.client.gui.ScaledContainerScreen<?> scaled) {
             // 双手格箱子的内容弹窗也一样：点格子松手时不能算"面板外点击"。
-            if (com.opamb.barotrauma.client.equipment.CratePreviewOverlay.isOverPopup(mouseX, mouseY)) {
+            if (com.opamb.barotrauma.client.equipment.CratePreviewOverlay.isOverPopup(menu, mouseX, mouseY)) {
                 cir.setReturnValue(false);
                 return;
             }

@@ -76,8 +76,6 @@ public class HatchBlockEntity extends BlockEntity implements GeoBlockEntity, Rep
             if (near) return;
             be.manuallyClosed = false;
         }
-        // The manual command takes precedence over the automatic mode for the hold interval.
-        if (open && level.getGameTime() - be.lastManualUseTick < AutomationUtil.MOTION_HOLD_TICKS) return;
         boolean want = open;
         if (be.automation == AutomationMode.MOTION) {
             // 原作自动关舱口：运动探测器 + OrComponent TimeFrame=4
@@ -128,6 +126,8 @@ public class HatchBlockEntity extends BlockEntity implements GeoBlockEntity, Rep
                 }
             }
         }
+        // Keep a manual opening in effect while the sensor timer continues to count down.
+        if (open && level.getGameTime() - be.lastManualUseTick < AutomationUtil.MOTION_HOLD_TICKS) return;
         if (want != open) {
             HatchBlock.setOpen(level, pos, state, want);
         }

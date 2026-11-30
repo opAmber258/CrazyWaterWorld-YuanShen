@@ -14,6 +14,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -88,9 +89,10 @@ public class PlasmaCutterItem extends Item {
     /** 未结算次数写进玩家持久数据，退出/重登不丢。 */
     private static final String TAG_OXYGEN_CREDIT = "BarotraumaCutterOxygenCredit";
 
-    /** 正在切的格子、已切次数、是否被拒绝、最后一次应用的玩家 tick。 */
-    private record CutTarget(BlockPos pos, int applications, boolean allowed, int tick) {
-    }
+    private record CutLocation(ResourceKey<Level> dimension, BlockPos pos, BlockState state) {}
+
+    /** 正在切的方块、已切次数、是否被拒绝、最后一次应用的玩家 tick。 */
+    private record CutTarget(CutLocation location, int applications, boolean allowed, int tick) {}
 
     /** 一次切割应用的结果：切到了 / 没命中 / 目标被权限拒绝。 */
     private enum CutResult { CUT, MISS, DENIED }
@@ -209,23 +211,27 @@ public class PlasmaCutterItem extends Item {
         if (hit instanceof BlockHitResult blockHit && hit.getType() == HitResult.Type.BLOCK) {
             BlockPos pos = blockHit.getBlockPos();
             BlockState state = level.getBlockState(pos);
+            CutLocation target = new CutLocation(level.dimension(), pos, state);
+            CutTarget previous = CUTS.get(player.getUUID());
+            if (previous != null && !previous.location().equals(target)) {
+                clearProgress(player, level);
+            }
             if (state.getBlock() instanceof MineralVeinBlock vein) {
-                if (denied(player, pos)) {
+                if (denied(player, target)) {
                     return CutResult.DENIED;
                 }
-                if (startingCut(player, pos) && !canBreak(level, player, pos)) {
-                    deny(level, player, pos);
+                if (startingCut(player, target) && !canBreak(level, player, pos)) {
+                    deny(level, player, target);
                     return CutResult.DENIED;
                 }
-                return progress(level, player, pos, VEIN_CUT_APPLICATIONS, () -> {
+                return progress(level, player, target, VEIN_CUT_APPLICATIONS, () -> {
                     // 完成时再查一次权限：切到一半被划进保护区就不能继续破坏。
                     if (!canBreak(level, player, pos)) {
+                        deny(level, player, target);
                         return;
                     }
-                    level.destroyBlock(pos, false);
-                    int count = vein.cutYield(level.random);
-                    Block.popResource(level, pos,
-                            MineralVeinBlock.mined(vein.mineral(), count));
+                    if (level.getBlockState(pos) != state || !level.destroyBlock(pos, false)) return;
+                    Block.popResource(level, pos, vein.harvest(level, pos, state, vein.cutYield(level.random)));
                     level.playSound(null, pos, SoundEvents.NETHERITE_BLOCK_BREAK,
                             SoundSource.PLAYERS, 0.9F, 0.8F);
                     level.sendParticles(ParticleTypes.CRIT,
@@ -240,14 +246,14 @@ public class PlasmaCutterItem extends Item {
                         ? CutResult.CUT : CutResult.MISS;
             }
             if (isFixture(state)) {
-                if (denied(player, pos)) {
+                if (denied(player, target)) {
                     return CutResult.DENIED;
                 }
-                if (startingCut(player, pos) && !canBreak(level, player, pos)) {
-                    deny(level, player, pos);
+                if (startingCut(player, target) && !canBreak(level, player, pos)) {
+                    deny(level, player, target);
                     return CutResult.DENIED;
                 }
-                return progress(level, player, pos, FIXTURE_CUT_APPLICATIONS, () -> {
+                return progress(level, player, target, FIXTURE_CUT_APPLICATIONS, () -> {
                     if (breakFixture(level, player, pos, state)) {
                         level.playSound(null, pos, SoundEvents.NETHERITE_BLOCK_BREAK,
                                 SoundSource.PLAYERS, 0.8F, 0.8F);
@@ -258,16 +264,16 @@ public class PlasmaCutterItem extends Item {
                 // 船壳耐久是逐次扣的：开始切时查一次，之后每 4 tick 由 startingCut 复查。
                 // 被拒绝的窗口内必须直接返回，否则 startingCut 为 false，会跳过权限检查
                 // 直接走 damageBlock，受保护船壳被持续扣耐久。
-                if (denied(player, pos)) {
+                if (denied(player, target)) {
                     return CutResult.DENIED;
                 }
-                if (startingCut(player, pos)) {
+                if (startingCut(player, target)) {
                     if (!canBreak(level, player, pos)) {
-                        deny(level, player, pos);
+                        deny(level, player, target);
                         return CutResult.DENIED;
                     }
                     CUTS.put(player.getUUID(),
-                            new CutTarget(pos.immutable(), 0, true, player.tickCount));
+                            new CutTarget(target, 0, true, player.tickCount));
                 }
                 // 两艘船靠近时最近的核心可能属于另一艘船；要选几何真正包含
                 // 这段船壳的核心，否则 damageBlock 会因归属不符直接拒绝。
@@ -294,31 +300,31 @@ public class PlasmaCutterItem extends Item {
     }
 
     /** 是否刚开始切这一格：换目标或中断超过 4 tick 才重新发破坏事件。 */
-    private static boolean startingCut(ServerPlayer player, BlockPos pos) {
+    private static boolean startingCut(ServerPlayer player, CutLocation target) {
         CutTarget current = CUTS.get(player.getUUID());
-        return current == null || !current.pos().equals(pos)
+        return current == null || !current.location().equals(target)
                 || player.tickCount - current.tick() > 4;
     }
 
     /** 这一段瞄准已经被拒绝过；按住不放时刷新窗口，不要重复发破坏事件。 */
-    private static boolean denied(ServerPlayer player, BlockPos pos) {
+    private static boolean denied(ServerPlayer player, CutLocation target) {
         CutTarget current = CUTS.get(player.getUUID());
-        if (current == null || !current.pos().equals(pos) || current.allowed()) {
+        if (current == null || !current.location().equals(target) || current.allowed()) {
             return false;
         }
         if (player.tickCount - current.tick() > 4) {
             return false;
         }
         // 刷新 tick：持续按住时拒绝状态一直有效，松手/换目标后才重新判定。
-        CUTS.put(player.getUUID(), new CutTarget(current.pos(), current.applications(),
+        CUTS.put(player.getUUID(), new CutTarget(current.location(), current.applications(),
                 false, player.tickCount));
         return true;
     }
 
     /** 记下被拒绝的目标并清掉裂纹；换目标或中断 4 tick 后才会重新检查权限。 */
-    private static void deny(ServerLevel level, ServerPlayer player, BlockPos pos) {
-        CUTS.put(player.getUUID(), new CutTarget(pos.immutable(), 0, false, player.tickCount));
-        level.destroyBlockProgress(player.getId(), pos, -1);
+    private static void deny(ServerLevel level, ServerPlayer player, CutLocation target) {
+        CUTS.put(player.getUUID(), new CutTarget(target, 0, false, player.tickCount));
+        level.destroyBlockProgress(player.getId(), target.pos(), -1);
     }
 
     /**
@@ -340,21 +346,21 @@ public class PlasmaCutterItem extends Item {
     }
 
     /** 累计切割进度；达到 {@code applications} 次就执行 {@code finish}。 */
-    private static boolean progress(ServerLevel level, ServerPlayer player, BlockPos pos,
+    private static boolean progress(ServerLevel level, ServerPlayer player, CutLocation target,
                                     int applications, Runnable finish) {
         UUID id = player.getUUID();
         CutTarget current = CUTS.get(id);
         // 中断超过 4 tick 视为重新开始，不继承之前的裂纹进度。
-        boolean same = current != null && current.pos().equals(pos)
+        boolean same = current != null && current.location().equals(target)
                 && player.tickCount - current.tick() <= 4;
         int done = same ? current.applications() + 1 : 1;
-        CUTS.put(id, new CutTarget(pos.immutable(), done, true, player.tickCount));
+        CUTS.put(id, new CutTarget(target, done, true, player.tickCount));
         // 原版裂纹动画：stage 0..9，切完要显式清掉。
         int stage = Math.min(9, done * 10 / applications);
-        level.destroyBlockProgress(player.getId(), pos, stage);
+        level.destroyBlockProgress(player.getId(), target.pos(), stage);
         if (done >= applications) {
             CUTS.remove(id);
-            level.destroyBlockProgress(player.getId(), pos, -1);
+            level.destroyBlockProgress(player.getId(), target.pos(), -1);
             finish.run();
         }
         return true;
@@ -363,7 +369,10 @@ public class PlasmaCutterItem extends Item {
     private static void clearProgress(ServerPlayer player, ServerLevel level) {
         CutTarget current = CUTS.remove(player.getUUID());
         if (current != null) {
-            level.destroyBlockProgress(player.getId(), current.pos(), -1);
+            ServerLevel targetLevel = level.getServer().getLevel(current.location().dimension());
+            if (targetLevel != null) {
+                targetLevel.destroyBlockProgress(player.getId(), current.location().pos(), -1);
+            }
         }
     }
 

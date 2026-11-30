@@ -24,6 +24,7 @@ public final class CampaignState extends SavedData {
     private int currentNode = CampaignMap.START_NODE;
     private int credits = INITIAL_CREDITS;
     private int roundsCompleted;
+    private long roundSerial;
     private java.util.List<String> selectedMissions = java.util.List.of();
     private final Set<Integer> visited = new LinkedHashSet<>();
     private final RoundState round = new RoundState();
@@ -75,6 +76,8 @@ public final class CampaignState extends SavedData {
     public int roundsCompleted() {
         return roundsCompleted;
     }
+
+    long roundSerial() { return roundSerial; }
 
     public Set<Integer> visited() {
         return Set.copyOf(visited);
@@ -154,6 +157,7 @@ public final class CampaignState extends SavedData {
     public void beginTravel(int destination, long gameTime,
                             boolean startHasOutpost, boolean endHasOutpost) {
         round.beginTravel(currentNode, destination, gameTime, startHasOutpost, endHasOutpost);
+        roundSerial++;
         setDirty();
     }
 
@@ -179,6 +183,7 @@ public final class CampaignState extends SavedData {
         }
         selectedMissions = java.util.List.of();
         round.arrive(currentNode);
+        roundSerial++;
         // 抵达已经提交，出发前快照失效——不清掉的话 rollback() 还能撤销一次已完成的抵达。
         snapshot = null;
         setDirty();
@@ -214,6 +219,7 @@ public final class CampaignState extends SavedData {
         tag.putInt("currentNode", currentNode);
         tag.putInt("credits", credits);
         tag.putInt("roundsCompleted", roundsCompleted);
+        tag.putLong("roundSerial", roundSerial);
         tag.putIntArray("visited", visited.stream().mapToInt(Integer::intValue).toArray());
         tag.put("round", round.save());
         return tag;
@@ -224,6 +230,7 @@ public final class CampaignState extends SavedData {
                 ? tag.getInt("currentNode") : CampaignMap.START_NODE;
         credits = Math.max(0, tag.getInt("credits"));
         roundsCompleted = Math.max(0, tag.getInt("roundsCompleted"));
+        roundSerial = tag.getLong("roundSerial");
         visited.clear();
         for (int id : tag.getIntArray("visited")) {
             if (CampaignMap.isValid(id)) {

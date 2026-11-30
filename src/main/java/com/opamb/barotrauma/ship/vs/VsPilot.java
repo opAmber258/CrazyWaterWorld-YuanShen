@@ -415,11 +415,10 @@ public final class VsPilot {
                         coreBefore.x - 48.0D, coreBefore.y - 48.0D, coreBefore.z - 48.0D,
                         coreBefore.x + 48.0D, coreBefore.y + 48.0D, coreBefore.z + 48.0D);
                 for (net.minecraft.world.entity.item.ItemEntity item
-                        : level.getEntitiesOfClass(
-                                net.minecraft.world.entity.item.ItemEntity.class, area)) {
-                    if (!isInsideInterior(level, item.position())) {
-                        continue;
-                    }
+                        : com.opamb.barotrauma.event.CargoFollowEvents.looseItemsNear(level, area, live.getId())) {
+                    if (!com.opamb.barotrauma.event.CargoFollowEvents.isBoundTo(item, live.getId())
+                            && !isInsideInterior(level, item.position())) continue;
+                    com.opamb.barotrauma.event.CargoFollowEvents.bind(level, item, live.getId());
                     carried.add(item);
                     carriedOffsets.add(item.position().subtract(coreBefore));
                 }
@@ -434,8 +433,9 @@ public final class VsPilot {
                         continue;
                     }
                     Vec3 offset = carriedOffsets.get(i);
-                    item.setPos(coreAfter.x + offset.x, coreAfter.y + offset.y,
-                            coreAfter.z + offset.z);
+                    Vec3 destination = coreAfter.add(offset);
+                    level.getChunkAt(BlockPos.containing(destination));
+                    item.setPos(destination.x, destination.y, destination.z);
                     item.setDeltaMovement(Vec3.ZERO);
                     moved++;
                 }
@@ -2313,6 +2313,10 @@ public final class VsPilot {
         return toWorld(Vec3.atCenterOf(original));
     }
 
+    public static Vec3 assemblyPointToWorld(Vec3 point) {
+        return toWorld(point);
+    }
+
     private static Vec3 toWorld(Vec3 original) {
         if (ship == null) {
             return original;
@@ -3203,8 +3207,9 @@ public final class VsPilot {
                     oldCoreWorld.x - 48.0D, oldCoreWorld.y - 48.0D, oldCoreWorld.z - 48.0D,
                     oldCoreWorld.x + 48.0D, oldCoreWorld.y + 48.0D, oldCoreWorld.z + 48.0D);
             for (net.minecraft.world.entity.item.ItemEntity item
-                    : level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area)) {
-                if (isInsideInterior(level, item.position())) {
+                    : com.opamb.barotrauma.event.CargoFollowEvents.looseItemsNear(level, area, live.getId())) {
+                if (com.opamb.barotrauma.event.CargoFollowEvents.isBoundTo(item, live.getId())
+                        || isInsideInterior(level, item.position())) {
                     pinnedCargo.add(item);
                 }
             }
@@ -3213,15 +3218,15 @@ public final class VsPilot {
         com.opamb.barotrauma.world.DockingBay.Site dockSite = null;
         com.opamb.barotrauma.world.DockingBay.Site berth = null;
         if (!force) {
-            BlockPos currentCore = oldCore == null ? null : oldCore.offset(dx, dy, dz);
-            if (currentCore == null || oldCoreWorld == null) {
+            if (oldCore == null) return "找不到船核心，无法恢复泊位";
+            if (oldCoreWorld == null) {
                 return "不知道船核心在哪，无法判断靠泊位置";
             }
             // 站点查找/距离检查必须用旋转后的真实核心位置：偏航 180° 时
             // “未旋转核心 + 平移”与真实位置能差 2·cu，实际已经贴到对接口也会被判太远。
             BlockPos checkCore = BlockPos.containing(oldCoreWorld);
             dockSite = com.opamb.barotrauma.world.DockingBay.siteAt(checkCore.getX(), checkCore.getZ());
-            if (dockSite == null || !com.opamb.barotrauma.world.DockingBay.hasBerth(level, dockSite)) {
+            if (dockSite == null) {
                 return "离哨站太远：把船开到哨站对接口附近再靠泊";
             }
             BlockPos dockCore = com.opamb.barotrauma.world.DockingBay.dockCore(
@@ -3232,6 +3237,10 @@ public final class VsPilot {
                 return String.format(Locale.ROOT,
                         "离对接口太远（水平 %.1f 格 / 高度差 %d 格），开到对接口 16 格内再靠泊",
                         horizontal, Math.abs(checkCore.getY() - dockCore.getY()));
+            }
+            level.getChunkAt(dockSite.at(level, 0, -68, 0));
+            if (!com.opamb.barotrauma.world.DockingBay.hasBerth(level, dockSite)) {
+                return "当前入口的对接设施未就绪";
             }
             berth = com.opamb.barotrauma.campaign.CampaignManager.transferDock(level, dockSite);
             if (!berth.equals(dockSite)) {
