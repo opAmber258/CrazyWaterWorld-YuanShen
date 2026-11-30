@@ -48,6 +48,7 @@ public final class MissionCargo {
 
     /** 箱子物品 NBT：这条货物属于哪个任务（{@link Mission#id}）。 */
     public static final String TAG_MISSION = "BarotraumaCargoMission";
+    private static final String TAG_ASSIGNMENT = "BarotraumaCargoAssignment";
     /** 散箱 ItemEntity 持久数据：相对船核心的偏移（出航后跟船用）。 */
     public static final String TAG_OFFSET = "BarotraumaCargoOffset";
     /** 散箱 ItemEntity 持久数据：只有接任务时生成的那一个散箱会跟船（玩家事后丢下海的不会）。 */
@@ -78,9 +79,11 @@ public final class MissionCargo {
         Item crateItem = BuiltInRegistries.ITEM.get(
                 new ResourceLocation(BarotraumaMod.MOD_ID, manifest.crateItemId()));
         ItemStack stack = new ItemStack(crateItem);
+        var tag = stack.getOrCreateTag();
+        tag.putInt(TAG_MISSION, mission.id);
+        if (mission.cargoAssignment() != null) tag.putUUID(TAG_ASSIGNMENT, mission.cargoAssignment());
         if (!(crateItem instanceof CrateItem crate)) {
             // 箱型物品没注册上（不该发生）：至少别把任务卡死。
-            stack.getOrCreateTag().putInt(TAG_MISSION, mission.id);
             return stack;
         }
         int capacity = crate.capacity();
@@ -103,14 +106,15 @@ public final class MissionCargo {
                 slot++;
             }
         }
-        stack.getOrCreateTag().putInt(TAG_MISSION, mission.id);
         return com.opamb.barotrauma.item.Illegitimate.mark(stack);
     }
 
-    public static boolean isCargo(ItemStack stack, int missionId) {
-        return !stack.isEmpty() && stack.getTag() != null
-                && stack.getTag().contains(TAG_MISSION)
-                && stack.getTag().getInt(TAG_MISSION) == missionId;
+    public static boolean isCargo(ItemStack stack, Mission mission) {
+        if (!isMissionCrate(stack) || stack.getTag().getInt(TAG_MISSION) != mission.id) return false;
+        var tag = stack.getTag();
+        var assignment = mission.cargoAssignment();
+        return assignment == null ? !tag.hasUUID(TAG_ASSIGNMENT)
+                : tag.hasUUID(TAG_ASSIGNMENT) && assignment.equals(tag.getUUID(TAG_ASSIGNMENT));
     }
 
     /** 是不是任意一条任务的货物箱。 */
@@ -153,15 +157,8 @@ public final class MissionCargo {
             entity.setPickUpDelay(10);
             // 只有这一只"接任务时生成的散箱"打跟船标记；玩家事后自己丢下海的箱子不钉。
             entity.getPersistentData().putBoolean(TAG_PINNED, true);
-            Vec3 core = coreWorld(level, player);
-            if (core != null) {
-                Vec3 offset = at.subtract(core);
-                entity.getPersistentData().putDouble(TAG_OFFSET + "X", offset.x);
-                entity.getPersistentData().putDouble(TAG_OFFSET + "Y", offset.y);
-                entity.getPersistentData().putDouble(TAG_OFFSET + "Z", offset.z);
-            }
-            level.addFreshEntity(entity);
-            placed = 1;
+            entity.setUnlimitedLifetime();
+            if (level.addFreshEntity(entity)) placed = 1;
         }
         mission.setCargo(placed, manifest.rewardPerCrate());
         BarotraumaMod.LOGGER.info("[missions] 货运 {} 装了 {} 箱（每箱 {} credits）",
@@ -192,19 +189,19 @@ public final class MissionCargo {
         int total = 0;
         for (CabinetBlockEntity shelf : shelves) {
             for (int slot = 0; slot < shelf.getContainerSize(); slot++) {
-                if (isCargo(shelf.getItem(slot), mission.id)) total++;
+                if (isCargo(shelf.getItem(slot), mission)) total++;
             }
         }
         if (center != null) {
             if (includePlayers) {
                 for (ServerPlayer player : level.players()) {
                     if (player.position().distanceToSqr(center) <= LOOSE_RADIUS * LOOSE_RADIUS) {
-                        total += countInventory(player, mission.id);
+                        total += countInventory(player, mission);
                     }
                 }
             }
             for (ItemEntity entity : looseCrates(level, center)) {
-                if (isCargo(entity.getItem(), mission.id)) total++;
+                if (isCargo(entity.getItem(), mission)) total++;
             }
         }
         return Math.min(total, Math.max(1, mission.cargoTotal()));
@@ -217,44 +214,53 @@ public final class MissionCargo {
 
     /** 清掉这条任务的所有货物：货架、玩家背包/双手、装备背包、地上散箱。 */
     public static void clear(ServerLevel level, ServerPlayer player, Mission mission) {
-        clearShelves(shelves(level, player), mission.id);
-        clearInventories(level, mission.id);
+        clearShelves(shelves(level, player), mission);
+        clearInventories(level, mission);
         clearShipCrates(level, mission);
     }
 
     /** 只清船上的任务货（货架 + 地上的散箱），离线结算用。 */
     public static void clearShip(ServerLevel level, Mission mission) {
-        clearShelves(shelves(level), mission.id);
+        clearShelves(shelves(level), mission);
         clearShipCrates(level, mission);
     }
 
-    public static void clearAtBerth(ServerLevel level, BlockPos berth, Mission mission, boolean includePlayers) {
-        clearShelves(shelvesNear(level, berth), mission.id);
-        for (ItemEntity entity : looseCrates(level, Vec3.atCenterOf(berth))) {
-            if (isCargo(entity.getItem(), mission.id)) entity.discard();
-        }
-        if (includePlayers) clearInventories(level, mission.id);
+    public static void clearAtBerth(ServerLevel level, BlockPos berth, Mission mission) {
+        clearShelves(shelvesNear(level, berth), mission);
+        clearShipCrates(level, mission);
+        clearInventories(level, mission);
     }
 
-    private static void clearShelves(List<CabinetBlockEntity> shelves, int missionId) {
+    private static void clearShelves(List<CabinetBlockEntity> shelves, Mission mission) {
         for (CabinetBlockEntity shelf : shelves) {
             for (int slot = 0; slot < shelf.getContainerSize(); slot++) {
-                if (isCargo(shelf.getItem(slot), missionId)) {
+                if (isCargo(shelf.getItem(slot), mission)) {
                     shelf.setItem(slot, ItemStack.EMPTY);
                 }
             }
         }
     }
 
-    private static void clearInventories(ServerLevel level, int missionId) {
+    private static void clearInventories(ServerLevel level, Mission mission) {
         for (ServerPlayer online : level.getServer().getPlayerList().getPlayers()) {
-            clearInventory(online, missionId);
+            clearInventory(online, stack -> isCargo(stack, mission));
         }
+    }
+
+    /** Offline inventories are cleaned when their holders next log in. */
+    public static void clearExpiredInventory(ServerLevel level, ServerPlayer player) {
+        var missions = com.opamb.barotrauma.data.MissionSavedData.get(level).missions();
+        clearInventory(player, stack -> {
+            if (!isMissionCrate(stack)) return false;
+            Mission mission = missions.get(stack.getTag().getInt(TAG_MISSION));
+            return mission == null || (mission.state() != Mission.State.ACTIVE
+                    && mission.state() != Mission.State.READY) || !isCargo(stack, mission);
+        });
     }
 
     private static void clearShipCrates(ServerLevel level, Mission mission) {
         for (ItemEntity entity : allLooseCrates(level)) {
-            if (isCargo(entity.getItem(), mission.id)) {
+            if (isCargo(entity.getItem(), mission)) {
                 entity.discard();
             }
         }
@@ -418,33 +424,33 @@ public final class MissionCargo {
         return player.position().add(0.0D, 0.2D, 0.0D);
     }
 
-    private static int countInventory(ServerPlayer player, int missionId) {
+    private static int countInventory(ServerPlayer player, Mission mission) {
         int count = 0;
         Inventory inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
-            if (isCargo(inventory.getItem(i), missionId)) {
+            if (isCargo(inventory.getItem(i), mission)) {
                 count++;
             }
         }
         BagContainer bag = BagManager.container(player);
         for (int i = 0; i < bag.capacity(); i++) {
-            if (isCargo(bag.getItem(i), missionId)) {
+            if (isCargo(bag.getItem(i), mission)) {
                 count++;
             }
         }
         return count;
     }
 
-    private static void clearInventory(ServerPlayer player, int missionId) {
+    private static void clearInventory(ServerPlayer player, java.util.function.Predicate<ItemStack> remove) {
         Inventory inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
-            if (isCargo(inventory.getItem(i), missionId)) {
+            if (remove.test(inventory.getItem(i))) {
                 inventory.setItem(i, ItemStack.EMPTY);
             }
         }
         BagContainer bag = BagManager.container(player);
         for (int i = 0; i < bag.capacity(); i++) {
-            if (isCargo(bag.getItem(i), missionId)) {
+            if (remove.test(bag.getItem(i))) {
                 bag.setItem(i, ItemStack.EMPTY);
             }
         }

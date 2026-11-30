@@ -13,6 +13,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RoundStateTest {
 
     @Test
+    void voyageIdentitySurvivesSaveAndChangesOnNextDeparture() {
+        RoundState round = new RoundState();
+        round.beginTravel(0, 1, 100);
+        RoundState restored = new RoundState();
+        restored.load(round.save());
+        var voyage = restored.voyageId();
+        assertEquals(round.voyageId(), voyage);
+        restored.arrive(0);
+        restored.beginTravel(0, 1, 101);
+        org.junit.jupiter.api.Assertions.assertNotEquals(voyage, restored.voyageId());
+    }
+
+    @Test
     @DisplayName("默认停在起点")
     void defaultAtNode() {
         RoundState round = new RoundState();

@@ -1,0 +1,73 @@
+{
+  "variants": {
+    "mineral=aragonite": {
+      "model": "barotrauma:block/mineral_deposit/aragonite"
+    },
+    "mineral=bornite": {
+      "model": "barotrauma:block/mineral_deposit/bornite"
+    },
+    "mineral=cassiterite": {
+      "model": "barotrauma:block/mineral_deposit/cassiterite"
+    },
+    "mineral=chalcopyrite": {
+      "model": "barotrauma:block/mineral_deposit/chalcopyrite"
+    },
+    "mineral=chamosite": {
+      "model": "barotrauma:block/mineral_deposit/chamosite"
+    },
+    "mineral=chrysoprase": {
+      "model": "barotrauma:block/mineral_deposit/chrysoprase"
+    },
+    "mineral=cryolite": {
+      "model": "barotrauma:block/mineral_deposit/cryolite"
+    },
+    "mineral=diamond": {
+      "model": "barotrauma:block/mineral_deposit/diamond"
+    },
+    "mineral=esperite": {
+      "model": "barotrauma:block/mineral_deposit/esperite"
+    },
+    "mineral=galena": {
+      "model": "barotrauma:block/mineral_deposit/galena"
+    },
+    "mineral=graphite": {
+      "model": "barotrauma:block/mineral_deposit/graphite"
+    },
+    "mineral=hydroxyapatite": {
+      "model": "barotrauma:block/mineral_deposit/hydroxyapatite"
+    },
+    "mineral=ironore": {
+      "model": "barotrauma:block/mineral_deposit/ironore"
+    },
+    "mineral=langbeinite": {
+      "model": "barotrauma:block/mineral_deposit/langbeinite"
+    },
+    "mineral=lazulite": {
+      "model": "barotrauma:block/mineral_deposit/lazulite"
+    },
+    "mineral=polyhalite": {
+      "model": "barotrauma:block/mineral_deposit/polyhalite"
+    },
+    "mineral=pyromorphite": {
+      "model": "barotrauma:block/mineral_deposit/pyromorphite"
+    },
+    "mineral=quartz": {
+      "model": "barotrauma:block/mineral_deposit/quartz"
+    },
+    "mineral=sphalerite": {
+      "model": "barotrauma:block/mineral_deposit/sphalerite"
+    },
+    "mineral=stannite": {
+      "model": "barotrauma:block/mineral_deposit/stannite"
+    },
+    "mineral=sylvite": {
+      "model": "barotrauma:block/mineral_deposit/sylvite"
+    },
+    "mineral=triphylite": {
+      "model": "barotrauma:block/mineral_deposit/triphylite"
+    },
+    "mineral=uraniumore": {
+      "model": "barotrauma:block/mineral_deposit/uraniumore"
+    }
+  }
+}

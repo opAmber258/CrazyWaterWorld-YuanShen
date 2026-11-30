@@ -42,6 +42,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
@@ -181,7 +182,7 @@ public final class DeepSeaEvents {
         return true;
     }
 
-    /** P4 持久化场景状态：phase1=装配+损伤+停服；phase2=断言认领。 */
+    /** 持久化回归：首航载货离港、船壳受损后停服，重启后继续靠泊并结算。 */
     private static boolean persistPhase1;
     private static int persistTicks;
 
@@ -201,12 +202,29 @@ public final class DeepSeaEvents {
                 server.halt(false);
                 return;
             }
-            ShipState state = core.state() != null ? core.state() : core.rescan(deep);
-            var blocks = state.collectBlocks(deep);
-            BarotraumaMod.LOGGER.info("[smoketest-persist] 装配：{}",
-                    VsPilot.launch(deep, blocks, state, core.getBlockPos()));
-            if (VsPilot.state() == null) {
-                BarotraumaMod.LOGGER.error("[smoketest-persist] 装配后没有物理船");
+            var requester = new ServerPlayer(server, deep,
+                    new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "FirstVoyageSmoke"));
+            new net.minecraft.server.network.ServerGamePacketListenerImpl(server,
+                    new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND), requester);
+            requester.moveTo(core.getBlockPos().getX() + 0.5, core.getBlockPos().getY(),
+                    core.getBlockPos().getZ() + 0.5);
+            var missions = com.opamb.barotrauma.data.MissionSavedData.get(deep);
+            var cargo = missions.grantBatch(0, java.util.List.of(1), 3).stream()
+                    .map(missions.missions()::get)
+                    .filter(m -> m.type == com.opamb.barotrauma.mission.MissionType.DELIVERY)
+                    .findFirst().orElseThrow();
+            var selection = java.util.List.of(Integer.toString(cargo.id));
+            if (!com.opamb.barotrauma.campaign.CampaignManager.startTravel(requester, 0, 1, selection)
+                    || VsPilot.state() == null || cargo.cargoTotal() <= 0) {
+                BarotraumaMod.LOGGER.error("[smoketest-persist] FAIL 首航未能载货离港");
+                server.halt(false);
+                return;
+            }
+            var round = com.opamb.barotrauma.campaign.CampaignState.get(deep).round();
+            var heading = Vec3.atCenterOf(CampaignLevels.destinationExit(round)).subtract(VsPilot.shipPosition());
+            String transferError = VsPilot.teleportShipTo(deep, VsPilot.shipPosition().add(heading.normalize().scale(64)));
+            if (transferError != null) {
+                BarotraumaMod.LOGGER.error("[smoketest-persist] FAIL 船未能驶离起点：{}", transferError);
                 server.halt(false);
                 return;
             }
@@ -225,8 +243,36 @@ public final class DeepSeaEvents {
             boolean ok = VsPilot.hasShip() && VsPilot.state() != null;
             int damageCount = ok ? VsPilot.state().hullDamage().entries().size() : -1;
             BarotraumaMod.LOGGER.info("[smoketest-persist] 认领结果：船={} 耐久记录={}", ok, damageCount);
-            BarotraumaMod.LOGGER.info("[smoketest-persist] {}",
-                    ok && damageCount > 0 ? "PASS" : "FAIL");
+            var state = com.opamb.barotrauma.campaign.CampaignState.get(deep);
+            var round = state.round();
+            var missions = com.opamb.barotrauma.data.MissionSavedData.get(deep);
+            var cargo = missions.playersWithActiveMissions().stream().flatMap(id -> missions.activeMissions(id).stream())
+                    .filter(com.opamb.barotrauma.mission.MissionCargo::isCargoMission).findFirst().orElse(null);
+            boolean restored = ok && damageCount > 0 && round.isDiving() && round.origin() == 0
+                    && round.destination() == 1 && cargo != null && cargo.cargoTotal() > 0;
+            if (restored) {
+                var start = CampaignLevels.origin(round);
+                restored = VsPilot.shipPosition().distanceTo(Vec3.atBottomCenterOf(start.at(0,
+                        MissionInstance.ANCHOR_Y, 0))) > 32
+                        && com.opamb.barotrauma.mission.MissionCargo.countDeliveredOffline(deep, cargo)
+                        == cargo.cargoTotal();
+            }
+            if (restored) {
+                int expected = state.credits() + cargo.cargoPayout();
+                var end = CampaignLevels.destination(round);
+                BlockPos berth = DockingBay.dockCore(end, StarterSub.layout(deep));
+                Vec3 ship = VsPilot.shipPosition();
+                Vec3 core = VsPilot.assemblyPointToWorld(Vec3.atCenterOf(VsPilot.corePos()));
+                Vec3 target = ship.add(Vec3.atCenterOf(berth).subtract(core));
+                MissionInstance.preloadNear(deep, berth, 2);
+                String docking = VsPilot.teleportShipTo(deep, target);
+                if (docking == null) docking = VsPilot.dock(deep);
+                BarotraumaMod.LOGGER.info("[smoketest-persist] 重启后靠泊：{}", docking);
+                restored = !VsPilot.hasShip() && state.currentNode() == 1 && state.credits() == expected
+                        && cargo.state() == com.opamb.barotrauma.mission.Mission.State.DONE;
+            }
+            BarotraumaMod.LOGGER.info("[smoketest-persist] {} 首航存档恢复及到站结算",
+                    restored ? "PASS" : "FAIL");
             server.halt(false);
         }
     }
@@ -1346,6 +1392,10 @@ public final class DeepSeaEvents {
         }
         if (persistTicks > 0) {
             persistTicks--;
+            if (!persistPhase1 && VsSupport.available()) {
+                ServerLevel deep = event.getServer().getLevel(ModDimensions.THE_DEEP);
+                if (deep != null) VsPilot.tryAdoptTick(deep);
+            }
             tickPersistScenario(event.getServer());
             return;
         }

@@ -47,7 +47,7 @@ public final class CampaignClient {
     public static boolean available() {
         var mc = Minecraft.getInstance();
         return state != null && state.phase() == RoundPhase.AT_NODE && mc.player != null
-                && mc.level != null && mc.level.dimension().equals(ModDimensions.THE_DEEP);
+                && !mc.player.isSpectator() && mc.level != null && mc.level.dimension().equals(ModDimensions.THE_DEEP);
     }
     @SubscribeEvent public static void hud(RenderGuiEvent.Post event) {
         var mc = Minecraft.getInstance();

@@ -1,7 +1,7 @@
 ---
 name: agents
 description: Always-loaded project anchor. Read this first. Contains project identity, non-negotiables, commands, and pointer to ROUTER.md for full context.
-last_updated: 2026-11-24
+last_updated: 2026-11-30
 ---
 
 # Barotrauma Minecraft Mod
@@ -13,6 +13,7 @@ A Minecraft 1.20.1 Forge mod that simulates Barotrauma-style deep-sea submarines
 - Server is authoritative: ship geometry, water, propulsion, and dry/wet checks run on the server; the client only sends input packets and renders state.
 - Never add real water blocks to the deep-sea dimension; it is an air ocean by design (see `context/decisions.md`).
 - Keep all Valkyrien Skies 2 types inside `ship/vs/`; never bundle VS2 in the mod jar.
+- Original fidelity is the default rule: the target is the **latest stable release** of Barotrauma. Every restoration task starts by pinning the reference version (installed `Barotrauma.exe` ProductVersion + Steam buildid) and writing that exact version into the task record; one task uses one version throughout. Existing code, tests, fixed constants, simplified implementations, and placeholders in this repo are current progress only — they are **not** approval of a deviation. Only two adaptations are approved, each limited to what it explicitly covers: (1) signals merged into machines instead of a separate signal-wire system, (2) device power bound through junction boxes instead of physical wires. Machine power draw, start/stop conditions, failure behavior, and everything else are checked item by item against the latest original. Workflow, evidence order (game data → decompiled source → wiki as cross-check), difference logging, three-tier acceptance, and the escalation rule live in [patterns/original-fidelity.md](patterns/original-fidelity.md).
 - After changing world generation, delete `run/world` before testing — existing chunks are never regenerated.
 - Never commit, push, or pull without explicit human authorization. A request to publish specified art-only assets authorizes delivery checks → ordinary direct push to upstream main → Discussion #39 registration, without a PR or another direct-push confirmation; see `docs/ASSET_DELIVERY_CONVENTION.md` §7 for scope. Modeling or preview requests do not authorize publication. Code, runtime resources, shared tools, and policy changes still default to branch → commit → push → PR → review → merge → delete branch unless explicitly directed otherwise. Never force-push; actual pulls need separate authorization. An isolated worktree based on fetched origin/main may be used for art publication without changing another worktree's local main. Follow the [CodeRabbit review policy](patterns/publish.md#coderabbit-审查). Resolve test-confirmed findings and merge conflicts before merging. Honor narrower authorizations.
 

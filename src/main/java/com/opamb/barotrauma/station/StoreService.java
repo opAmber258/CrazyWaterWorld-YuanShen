@@ -533,6 +533,7 @@ public final class StoreService {
      */
     private static void pinToShip(ItemEntity entity) {
         entity.getPersistentData().putBoolean(MissionCargo.TAG_PINNED, true);
+        entity.setUnlimitedLifetime();
     }
 
     /**

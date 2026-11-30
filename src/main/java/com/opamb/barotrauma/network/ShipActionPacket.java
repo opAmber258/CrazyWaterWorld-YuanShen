@@ -101,10 +101,7 @@ public record ShipActionPacket(BlockPos corePos, int action, int a, int b, int c
             if (terminal.condition() <= 0.0D) {
                 return;
             }
-            BlockPos terminalCell = physical
-                    ? com.opamb.barotrauma.ship.vs.VsPilot.toAssembly(terminal.getBlockPos())
-                    : terminal.getBlockPos();
-            double terminalVoltage = ship.simulation().consumerVoltage(terminalCell);
+            double terminalVoltage = terminal.operatingVoltage(level, ship, physical);
             if (terminalVoltage < ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE) {
                 if (action == SET_HEADING) {
                     BarotraumaMod.LOGGER.info("[helm] 拒绝 SET_HEADING：终端电压 {} < {}",

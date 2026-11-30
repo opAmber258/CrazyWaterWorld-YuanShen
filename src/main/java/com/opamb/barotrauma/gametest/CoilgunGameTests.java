@@ -250,7 +250,15 @@ public final class CoilgunGameTests {
         Vec3 travel = bolts.get(0).getDeltaMovement().normalize();
         helper.assertTrue(fromSight.dot(travel) > 0 && fromSight.cross(travel).lengthSqr() < 1.0e-8,
                 "Bolt was fired off the periscope sight axis at level aim");
+        var deck = turret.getBlockState().setValue(TurretBlock.MOUNT, Direction.UP);
         var ceiling = turret.getBlockState().setValue(TurretBlock.MOUNT, Direction.DOWN);
+        float deckLimit = TurretBlockEntity.maxPitch(deck);
+        float ceilingLimit = TurretBlockEntity.minPitch(ceiling);
+        helper.assertTrue(deckLimit == 20 && ceilingLimit == -20,
+                "Deck and ceiling mounts must aim 20 degrees toward the mounting plane");
+        helper.assertTrue(CoilgunBlock.muzzle(deck, gunPos, 37, deckLimit).y > gunPos.getY()
+                        && CoilgunBlock.muzzle(ceiling, gunPos, 37, ceilingLimit).y < gunPos.getY() + 1,
+                "Muzzle must stay outside the mounting plane at the new aim limits");
         Vec3 angledMuzzle = CoilgunBlock.muzzle(ceiling, gunPos, 37, 55);
         Vec3 angledSight = CoilgunBlock.sight(ceiling, gunPos, 37, 55);
         Vec3 angledTravel = TurretBlockEntity.localLookVector(37, 55);

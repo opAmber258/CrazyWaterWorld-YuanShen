@@ -3,10 +3,14 @@ package com.opamb.barotrauma.gametest;
 import com.mojang.authlib.GameProfile;
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.block.BulkheadDoorBlock;
+import com.opamb.barotrauma.block.HatchBlock;
 import com.opamb.barotrauma.blockentity.BulkheadDoorBlockEntity;
+import com.opamb.barotrauma.blockentity.HatchBlockEntity;
 import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.blockentity.TurretBlockEntity;
+import com.opamb.barotrauma.equipment.ItemSubSlot;
 import com.opamb.barotrauma.menu.SonarMenu;
+import com.opamb.barotrauma.network.ItemSubSlotPacket;
 import com.opamb.barotrauma.registry.ModBlocks;
 import com.opamb.barotrauma.registry.ModItems;
 import com.opamb.barotrauma.registry.ModShipBlocks;
@@ -37,6 +41,47 @@ import java.util.UUID;
 public final class ShipInteractionGameTests {
 
     private ShipInteractionGameTests() {
+    }
+
+    @GameTest(template = "empty_16x8x16", templateNamespace = BarotraumaMod.MOD_ID)
+    public static void itemPopupTransfersWithoutChangingOtherStacks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var survival = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "subslot-survival"));
+        var creative = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "subslot-creative")) {
+            @Override public boolean isCreative() { return true; }
+        };
+        int hotbar = 36;
+        var cell = new ItemStack(ModItems.BATTERY_CELL.get(), 2);
+        cell.setDamageValue(17);
+        var tool = new ItemStack(ModItems.FLASHLIGHT.get());
+        var menu = survival.inventoryMenu;
+        menu.getSlot(hotbar).set(tool);
+        var request = new ItemSubSlotPacket(hotbar, null);
+        helper.assertTrue(!ItemSubSlotPacket.apply(survival, new ItemSubSlotPacket(hotbar, cell)),
+                "Creative cursor data must be ignored for survival players");
+        menu.setCarried(new ItemStack(Blocks.STONE));
+        helper.assertTrue(!ItemSubSlotPacket.apply(survival, request) && ItemSubSlot.get(tool).isEmpty(),
+                "An invalid item must remain on the cursor");
+        menu.setCarried(cell);
+        helper.assertTrue(ItemSubSlotPacket.apply(survival, request)
+                        && menu.getCarried().getCount() == 1 && ItemSubSlot.get(tool).getDamageValue() == 17,
+                "Left click must insert exactly one cell and preserve its charge");
+        helper.assertTrue(!ItemSubSlotPacket.apply(survival, request),
+                "An occupied sub-slot must not overwrite its battery");
+        menu.setCarried(ItemStack.EMPTY);
+        helper.assertTrue(ItemSubSlotPacket.apply(survival, request) && ItemSubSlot.get(tool).isEmpty()
+                        && menu.getCarried().getDamageValue() == 17,
+                "An empty cursor must retrieve the battery exactly once");
+
+        var creativeTool = new ItemStack(ModItems.FLASHLIGHT.get());
+        creative.inventoryMenu.getSlot(hotbar).set(creativeTool);
+        helper.assertTrue(ItemSubSlotPacket.apply(creative, new ItemSubSlotPacket(hotbar, cell.copyWithCount(1)))
+                        && !ItemSubSlot.get(creativeTool).isEmpty() && creative.inventoryMenu.getCarried().isEmpty(),
+                "The creative item picker must send its own cursor without changing the server cursor");
+        helper.assertTrue(ItemSubSlotPacket.apply(creative, new ItemSubSlotPacket(hotbar, ItemStack.EMPTY))
+                        && ItemSubSlot.get(creativeTool).isEmpty(),
+                "The creative picker must also be able to empty the server-side tool");
+        helper.succeed();
     }
 
     @GameTest(template = "empty_16x8x16", templateNamespace = BarotraumaMod.MOD_ID)
@@ -88,6 +133,40 @@ public final class ShipInteractionGameTests {
         helper.runAfterDelay(10, () -> helper.assertBlockProperty(door, BulkheadDoorBlock.OPEN, true));
         helper.runAfterDelay(AutomationUtil.MOTION_HOLD_TICKS + 2, () -> {
             helper.assertBlockProperty(door, BulkheadDoorBlock.OPEN, false);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "empty_16x8x16", templateNamespace = BarotraumaMod.MOD_ID)
+    public static void sensorHatchClosesAfterManualOpen(GameTestHelper helper) {
+        BlockPos hatch = new BlockPos(6, 2, 5);
+        BlockPos core = hatch.below().west();
+        helper.setBlock(core, ModShipBlocks.SONAR.get());
+        helper.setBlock(hatch.below(), ModShipBlocks.TEST_HULL.get());
+
+        Player player = helper.makeMockPlayer();
+        Vec3 playerPos = Vec3.atCenterOf(helper.absolutePos(hatch.south(4)));
+        player.setPos(playerPos.x, playerPos.y, playerPos.z);
+        ItemStack hatchItem = new ItemStack(ModItems.HATCH.get());
+        BlockPos floor = helper.absolutePos(hatch.below());
+        var hit = new BlockHitResult(Vec3.atCenterOf(floor), Direction.UP, floor, false);
+        ((BlockItem) hatchItem.getItem()).place(new BlockPlaceContext(
+                player, InteractionHand.MAIN_HAND, hatchItem, hit));
+
+        var level = helper.getLevel();
+        BlockPos hatchPos = helper.absolutePos(hatch);
+        if (!(level.getBlockEntity(hatchPos) instanceof HatchBlockEntity sensor)
+                || !(level.getBlockEntity(helper.absolutePos(core)) instanceof ShipCoreBlockEntity sonar)) {
+            helper.fail("舱口和船核心应当已放置");
+            return;
+        }
+        helper.assertTrue(sonar.rescan(level).tracksHullBlock(hatchPos), "舱口应当属于测试船");
+        sensor.cycleAutomation();
+        helper.useBlock(hatch, player);
+        helper.runAfterDelay(AutomationUtil.MOTION_HOLD_TICKS - 1,
+                () -> helper.assertBlockProperty(hatch, HatchBlock.OPEN, true));
+        helper.runAfterDelay(AutomationUtil.MOTION_HOLD_TICKS + 2, () -> {
+            helper.assertBlockProperty(hatch, HatchBlock.OPEN, false);
             helper.succeed();
         });
     }

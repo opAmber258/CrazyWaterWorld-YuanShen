@@ -4,6 +4,7 @@ import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.registry.ModShipBlocks;
 import com.opamb.barotrauma.ship.ShipState;
+import com.opamb.barotrauma.ship.vs.VsBridge;
 import com.opamb.barotrauma.ship.vs.VsPilot;
 import com.opamb.barotrauma.ship.vs.VsSupport;
 import net.minecraft.core.BlockPos;
@@ -11,8 +12,11 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import org.joml.Vector3d;
 
 import java.util.Set;
 
@@ -159,8 +163,26 @@ public final class PhysicsShipGameTests {
         helper.assertTrue(Math.abs(pos.x - (expectCenter.getX() + 0.5D)) <= 1.5D,
                 "刚体 X 应该落在船的位置附近，实际 " + pos.x + "，期望约 " + (expectCenter.getX() + 0.5D));
 
-        resetShip(helper);
-        helper.succeed();
+        helper.runAfterDelay(10, () -> {
+            try {
+                ServerLevel level = helper.getLevel();
+                BlockPos plate = abs(helper, BASE_X, BASE_Y + 2, BASE_Z + 2);
+                Vec3 worldPlate = VsPilot.assemblyToWorld(plate);
+                helper.assertTrue(worldPlate != null, "Expected the live position of the outer plate");
+                boolean found = false;
+                for (var inverse : VsBridge.collisionSpaces(level, new AABB(worldPlate, worldPlate).inflate(15))) {
+                    var yard = inverse.transformPosition(new Vector3d(worldPlate.x, worldPlate.y, worldPlate.z));
+                    if (level.getBlockState(BlockPos.containing(yard.x, yard.y, yard.z)).is(ModShipBlocks.TEST_HULL.get())) {
+                        found = true;
+                        break;
+                    }
+                }
+                helper.assertTrue(found, "A world-space collision probe must see the live VS2 hull");
+            } finally {
+                resetShip(helper);
+            }
+            helper.succeed();
+        });
     }
 
     /**

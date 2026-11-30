@@ -389,6 +389,11 @@ public final class MedicalEvents {
         player.removeEffect(MobEffects.DARKNESS);
     }
 
+    public static boolean isIncapacitated(Player player) {
+        var container = MedicalCapabilities.container(player);
+        return container != null && container.rawVitality(MAX_VITALITY) <= 0;
+    }
+
     /** 病症行 / raw 活力 / 倒地状态 任一变化时才发包（登录/重生/换维度由 lastSync 置空强制触发）。 */
     private static void syncIfChanged(ServerPlayer player, AfflictionContainer container) {
         double raw = container.rawVitality(MAX_VITALITY);

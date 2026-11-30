@@ -48,7 +48,9 @@ public final class ModNetwork {
     // 48-49：ShipyardStatusPacket 增加舱室着色/潜艇压载与供电预算/连线拓扑，新增 ShipyardWirePacket。
     // 50：TurretFirePacket 同步电磁炮的扳机按下与松开（本分支在 43 基础上引入，合并造船厂后顺延到 50）。
     // 51：ShipyardLibraryActionPacket 扩展重命名/复制/校验与所有权操作码（action 6–9）。
-    private static final String PROTOCOL = "51";
+    // 52：新增 CorpseDragPacket，玩家按键请求抓住或松开尸体。
+    // 53–55：新增旁观状态/动作包（CrewSpectatorState/Action），状态包带本地化死亡原因。
+    private static final String PROTOCOL = "55";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
@@ -220,6 +222,15 @@ CHANNEL.messageBuilder(LightColorPacket.class, nextId++, net.minecraftforge.netw
         CHANNEL.messageBuilder(ShipyardWirePacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(ShipyardWirePacket::encode).decoder(ShipyardWirePacket::decode)
                 .consumerNetworkThread(ShipyardWirePacket::handle).add();
+        CHANNEL.messageBuilder(CorpseDragPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
+                .encoder(CorpseDragPacket::encode).decoder(CorpseDragPacket::decode)
+                .consumerNetworkThread(CorpseDragPacket::handle).add();
+        CHANNEL.messageBuilder(CrewSpectatorStatePacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(CrewSpectatorStatePacket::encode).decoder(CrewSpectatorStatePacket::decode)
+                .consumerNetworkThread(CrewSpectatorStatePacket::handle).add();
+        CHANNEL.messageBuilder(CrewSpectatorActionPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
+                .encoder(CrewSpectatorActionPacket::encode).decoder(CrewSpectatorActionPacket::decode)
+                .consumerNetworkThread(CrewSpectatorActionPacket::handle).add();
     }
 
     public static <MSG> void sendToAll(MSG message) {

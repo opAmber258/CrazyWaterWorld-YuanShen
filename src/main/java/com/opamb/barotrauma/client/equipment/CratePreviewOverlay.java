@@ -108,8 +108,6 @@ public final class CratePreviewOverlay {
         // 命中区域每帧变化，鼠标在边角会来回闪。
         boolean keep = hovered >= 0
                 || inside(sx - KEEP_MARGIN, sy - KEEP_MARGIN, mouseX, mouseY, 16 + KEEP_MARGIN * 2)
-                || inside(open[0] - KEEP_MARGIN, open[1] - KEEP_MARGIN, mouseX, mouseY,
-                width + KEEP_MARGIN * 2)
                 || insideCorridor(sx, sy, open[0], open[1], width, height, mouseX, mouseY);
         if (progress <= 0.0F && keep) {
             // 从宿主格长出来。
@@ -162,10 +160,8 @@ public final class CratePreviewOverlay {
      * 只在基本展开后接受点击。
      */
     @Nullable
-    public static int[] hitTest(AbstractContainerMenu menu, int left, int top,
-                                double mouseX, double mouseY) {
-        if (menu != pinnedMenu || pinnedSlot < 0 || pinnedSlot >= menu.slots.size()
-                || drawnColumns <= 0 || progress < 0.55F) {
+    public static int[] hitTest(AbstractContainerMenu menu, double mouseX, double mouseY) {
+        if (!isOverPopup(menu, mouseX, mouseY)) {
             return null;
         }
         int gridX = drawnX + PAD;
@@ -198,8 +194,9 @@ public final class CratePreviewOverlay {
      * -999，而光标上正好是刚从箱子里点出来的物品 → 服务端直接把它丢到地上。
      * 面板外的弹窗区域必须算"界内"，这样松手只是什么都不做。</p>
      */
-    public static boolean isOverPopup(double mouseX, double mouseY) {
-        if (progress < 0.2F || drawnColumns <= 0 || drawnRows <= 0) {
+    public static boolean isOverPopup(AbstractContainerMenu menu, double mouseX, double mouseY) {
+        if (menu != pinnedMenu || pinnedScreen != Minecraft.getInstance().screen
+                || progress < 0.55F || drawnColumns <= 0 || drawnRows <= 0) {
             return false;
         }
         int width = drawnColumns * CELL + PAD * 2;

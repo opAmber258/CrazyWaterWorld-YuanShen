@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cross",
+  "textures": {
+    "cross": "barotrauma:item/minerals/galena"
+  },
+  "render_type": "minecraft:cutout"
+}

@@ -1259,7 +1259,7 @@ public final class ShipState {
         double engineSupply = Math.max(0.0D, simulation().engineSupplyFactor());
         boolean terminalPowered = level.getBlockEntity(corePos) instanceof ShipCoreBlockEntity terminal
                 && terminal.condition() > 0.0D
-                && simulation().consumerVoltage(corePos) >= ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
+                && terminal.operatingVoltage(level, this, false) >= ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
         if (!terminalPowered || navigationMode == NavigationMode.BLOCKED) {
             pauseNavigation();
             physics.tickVector(dt, 0.0D, 0.0D, 0.0D, 0,

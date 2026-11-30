@@ -1,5 +1,6 @@
 package com.opamb.barotrauma.gametest;
 
+import com.mojang.serialization.Lifecycle;
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.block.BulkheadDoorBlock;
 import com.opamb.barotrauma.block.EquipmentLayout;
@@ -8,6 +9,7 @@ import com.opamb.barotrauma.blockentity.FabricatorBlockEntity;
 import com.opamb.barotrauma.blockentity.JunctionBoxBlockEntity;
 import com.opamb.barotrauma.blockentity.OxygenGeneratorBlockEntity;
 import com.opamb.barotrauma.blockentity.ReactorBlockEntity;
+import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.entity.NpcEntity;
 import com.opamb.barotrauma.registry.ModBlocks;
 import com.opamb.barotrauma.registry.ModItems;
@@ -16,16 +18,23 @@ import com.opamb.barotrauma.world.DockingBay;
 import com.opamb.barotrauma.world.ModDimensions;
 import com.opamb.barotrauma.world.OceanEnvironment;
 import com.opamb.barotrauma.world.StarterOutpost;
+import com.opamb.barotrauma.world.StarterSub;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -42,6 +51,21 @@ public final class StarterOutpostGameTests {
     private static final BlockPos QUARTERS_WALL = new BlockPos(-1, -54, 2);
     private static final BlockPos OLD_EXIT = new BlockPos(-3, -62, 10);
     private static final BlockPos OLD_STEP = new BlockPos(-3, -63, 13);
+
+    @GameTest(batch = "starter_outpost", template = "empty_16x8x16")
+    public static void bundledDimensionsAreStable(GameTestHelper helper) {
+        var live = helper.getLevel().registryAccess().registryOrThrow(Registries.LEVEL_STEM);
+        var world = new WorldDimensions(live);
+        var empty = new MappedRegistry<LevelStem>(Registries.LEVEL_STEM, Lifecycle.stable());
+        helper.assertTrue(world.bake(empty.freeze()).lifecycle() == Lifecycle.stable(),
+                "Bundled dimensions must not mark the world as experimental");
+        var additional = new MappedRegistry<LevelStem>(Registries.LEVEL_STEM, Lifecycle.stable());
+        var extra = ResourceKey.create(Registries.LEVEL_STEM, new ResourceLocation("fixture", "unrecognized_dimension"));
+        additional.register(extra, live.getOrThrow(LevelStem.OVERWORLD), Lifecycle.stable());
+        helper.assertTrue(world.bake(additional.freeze()).lifecycle() == Lifecycle.experimental(),
+                "An unrelated custom dimension must still be marked experimental");
+        helper.succeed();
+    }
 
     @GameTest(batch = "starter_outpost", template = "empty_16x8x16")
     public static void starterOutpostBuildsAndPowersFacilities(GameTestHelper helper) {
@@ -111,8 +135,43 @@ public final class StarterOutpostGameTests {
         FabricatorBlockEntity.serverTick(deep, fabricatorPos, fabricator.getBlockState(), fabricator);
         helper.assertTrue(!fabricator.powerAvailable(), "A broken junction box still supplied power");
         junction.applyRepair(200);
+        checkDockPower(helper, deep, reactor, junction);
         checkExistingLayoutRepair(helper, deep);
         helper.succeed();
+    }
+
+    private static void checkDockPower(GameTestHelper helper, ServerLevel deep, ReactorBlockEntity reactor,
+                                       JunctionBoxBlockEntity stationBox) {
+        BlockPos berth = DockingBay.dockCore(DockingBay.Site.MAIN, StarterSub.layout(deep));
+        var oldCore = deep.getBlockState(berth);
+        BlockPos hatch = new BlockPos(0, DockingBay.SUB_HATCH_Y, 0);
+        var oldHatch = deep.getBlockState(hatch);
+        deep.getChunkAt(berth);
+        deep.setBlockAndUpdate(berth, ModShipBlocks.NAVIGATION_TERMINAL.get().defaultBlockState());
+        deep.setBlockAndUpdate(hatch, ModShipBlocks.HATCH.get().defaultBlockState());
+        try {
+            var terminal = (ShipCoreBlockEntity) deep.getBlockEntity(berth);
+            var ship = terminal.rescan(deep);
+            helper.assertTrue(ship.simulation().voltage() == 0.0D, "Starting fixture should be without onboard power");
+            double min = ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
+            helper.assertTrue(terminal.operatingVoltage(deep, ship, false) >= min,
+                    "Docked terminal should run on the station reactor");
+            reactor.setPowerOn(false);
+            helper.assertTrue(terminal.operatingVoltage(deep, ship, false) == 0.0D,
+                    "Shore voltage should disappear when the station reactor is switched off");
+            reactor.setPowerOn(true);
+            stationBox.damage(200);
+            helper.assertTrue(terminal.operatingVoltage(deep, ship, false) == 0.0D,
+                    "A broken station junction must cut shore power");
+            stationBox.applyRepair(200);
+
+            deep.setBlockAndUpdate(hatch, Blocks.STONE.defaultBlockState());
+            helper.assertTrue(terminal.operatingVoltage(deep, ship, false) == 0.0D,
+                    "A missing ship-side hatch must disconnect the shore supply");
+        } finally {
+            deep.setBlockAndUpdate(hatch, oldHatch);
+            deep.setBlockAndUpdate(berth, oldCore);
+        }
     }
 
     private static void checkPassages(GameTestHelper helper, ServerLevel deep) {

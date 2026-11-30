@@ -42,6 +42,7 @@ public final class Mission {
     private boolean clientTaken;
     /** 货运任务实际装到船上的箱数（接取时确定，0 = 还没装/不是货运）。 */
     private int cargoTotal;
+    private UUID cargoAssignment;
     /** 货运任务每箱报酬（接取时从货物清单抄一份，方便存档/结算）。 */
     private int cargoPerCrate;
     /** 站务员在哪个站发放的（-1 = 还没发放）。 */
@@ -126,6 +127,10 @@ public final class Mission {
         this.cargoPerCrate = Math.max(0, perCrate);
     }
 
+    public UUID cargoAssignment() {
+        return cargoAssignment;
+    }
+
     public int cargoTotal() {
         return cargoTotal;
     }
@@ -204,6 +209,9 @@ public final class Mission {
         }
         state = State.ACTIVE;
         assignedTo = player;
+        if (type == MissionType.DELIVERY || type == MissionType.URGENT_DELIVERY) {
+            cargoAssignment = UUID.randomUUID();
+        }
         assignedAtGameTime = gameTime;
         deadlineAtGameTime = deadlineTicks > 0L ? gameTime + deadlineTicks : 0L;
         return true;
@@ -215,6 +223,7 @@ public final class Mission {
         assignedTo = null;
         assignedAtGameTime = 0;
         deadlineAtGameTime = 0;
+        cargoAssignment = null;
         cargoTotal = 0;
         cargoPerCrate = 0;
     }
@@ -225,6 +234,7 @@ public final class Mission {
         assignedTo = null;
         assignedAtGameTime = 0;
         deadlineAtGameTime = 0;
+        cargoAssignment = null;
         cargoTotal = 0;
         cargoPerCrate = 0;
         originNode = -1;
@@ -237,6 +247,7 @@ public final class Mission {
         assignedTo = null;
         assignedAtGameTime = 0;
         deadlineAtGameTime = 0;
+        cargoAssignment = null;
         cargoTotal = 0;
         cargoPerCrate = 0;
         originNode = -1;
@@ -257,6 +268,9 @@ public final class Mission {
         assignedTo = null;
         assignedAtGameTime = 0;
         deadlineAtGameTime = 0;
+        cargoAssignment = null;
+        cargoTotal = 0;
+        cargoPerCrate = 0;
         return true;
     }
 
@@ -300,6 +314,7 @@ public final class Mission {
         if (deadlineAtGameTime > 0L) {
             tag.putLong("deadlineAt", deadlineAtGameTime);
         }
+        if (cargoAssignment != null) tag.putUUID("cargoAssignment", cargoAssignment);
         if (cargoTotal > 0) {
             tag.putInt("cargoTotal", cargoTotal);
             tag.putInt("cargoPerCrate", cargoPerCrate);
@@ -319,6 +334,7 @@ public final class Mission {
         assignedTo = tag.hasUUID("assignedTo") ? tag.getUUID("assignedTo") : null;
         assignedAtGameTime = tag.getLong("assignedAt");
         deadlineAtGameTime = tag.getLong("deadlineAt");
+        cargoAssignment = tag.hasUUID("cargoAssignment") ? tag.getUUID("cargoAssignment") : null;
         cargoTotal = tag.getInt("cargoTotal");
         cargoPerCrate = tag.getInt("cargoPerCrate");
         originNode = tag.contains("originNode") ? tag.getInt("originNode") : -1;

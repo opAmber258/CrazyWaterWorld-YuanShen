@@ -8,6 +8,7 @@ import com.opamb.barotrauma.registry.ModItems;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 物品内部的单个"悬停子格"（原作潜水服的氧气瓶格、焊接工具的燃料格）。
@@ -86,11 +87,23 @@ public final class ItemSubSlot {
         return false;
     }
 
+    /** Returns the new cursor stack, or null when the click cannot transfer anything. */
+    @Nullable
+    public static ItemStack transfer(ItemStack host, ItemStack carried) {
+        if (!hasSubSlot(host)) return null;
+        ItemStack contained = get(host);
+        if (carried.isEmpty()) {
+            if (contained.isEmpty()) return null;
+            set(host, ItemStack.EMPTY);
+            return contained;
+        }
+        if (!contained.isEmpty() || !accepts(host, carried)) return null;
+        set(host, carried);
+        return carried.getCount() == 1 ? ItemStack.EMPTY : carried.copyWithCount(carried.getCount() - 1);
+    }
+
     /** 空子格上画的两字符提示。 */
     public static String hint(ItemStack host) {
-        if (host.getItem() instanceof DivingSuitItem) {
-            return "O2";
-        }
         if (host.getItem() instanceof DivingSuitItem
                 || host.getItem() instanceof com.opamb.barotrauma.item.PlasmaCutterItem) {
             return "O2";

@@ -177,6 +177,16 @@ public abstract class ScaledContainerScreen<T extends AbstractContainerMenu>
         double dx = designX(mouseX);
         double dy = designY(mouseY);
         dragOwner = null;
+        if ((button == 0 || button == 1)
+                && com.opamb.barotrauma.client.equipment.CratePreviewOverlay.isOverPopup(menu, dx, dy)) {
+            int[] cell = com.opamb.barotrauma.client.equipment.CratePreviewOverlay.hitTest(menu, dx, dy);
+            if (cell != null) {
+                com.opamb.barotrauma.network.ModNetwork.sendToServer(
+                        new com.opamb.barotrauma.network.CrateSlotPacket(menu.containerId, cell[0], cell[1], button));
+            }
+            com.opamb.barotrauma.client.equipment.PopupMouseGesture.capture(this, button);
+            return true;
+        }
         if (repairPanel != null && repairPanel.mouseClicked(imageWidth, repairY(), dx, dy, button,
                 menu instanceof RepairMenu)) return true;
         for (GuiEventListener child : children()) {
@@ -184,16 +194,6 @@ public abstract class ScaledContainerScreen<T extends AbstractContainerMenu>
                 dragOwner = child;
                 break;
             }
-        }
-        // 双手格里的箱子：悬停弹窗里的格子（左键整堆、右键 1 个）。弹窗画在缩放空间里，
-        // 命中也要用设计坐标。
-        int[] crateCell = com.opamb.barotrauma.client.equipment.CratePreviewOverlay.hitTest(
-                this.menu, 0, 0, dx, dy);
-        if (crateCell != null && (button == 0 || button == 1)) {
-            com.opamb.barotrauma.network.ModNetwork.sendToServer(
-                    new com.opamb.barotrauma.network.CrateSlotPacket(
-                            crateCell[0], crateCell[1], button));
-            return true;
         }
         return super.mouseClicked(dx, dy, button);
     }

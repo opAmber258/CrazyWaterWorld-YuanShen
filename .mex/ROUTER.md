@@ -36,11 +36,13 @@ edges:
     condition: when working on the training dummy / balloon inflation stations, their respawn lifecycle, advanced HP variants, or the right-click settings panel
   - target: patterns/turret-aim-modes.md
     condition: when changing turret aiming modes, turret camera/input mixins, muzzle-based ballistics, tracer particles, the aiming station / turret binder remote takeover, turret model/spec modularity, or the impact reticle HUD
+  - target: patterns/original-fidelity.md
+    condition: when restoring a gameplay rule from the original Barotrauma — pinning the reference version, reading original data/source, listing differences from the mod's player entry point, three-tier acceptance, or deciding whether a deviation needs approval
   - target: patterns/publish.md
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-11-29
+last_updated: 2026-11-30
 ---
 
 # Session Bootstrap
@@ -71,6 +73,10 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 
 ## Current Project State
 
+- **普通锤头煞撞船**。用船芯定位船，只要正前方有可达外板即可起冲。起冲前用整身扫掠确认至船板的路线，再在最多 12 格的助跑距离内逐刻加速；近板找角度时按慢游处理。撞上完整板时卸去朝板的速度，保留沿板余速，躯干领转时游速方向每刻最多转 6°，沿弧线向外退开，击穿残板后可继续顶入破口，受阻当刻即可接入撤退。结构撞击由同一冷却门控制，脱困后接续新的撤退方向，读档恢复冷却中的撤退方向。冷却期间撤退和脱困路线受离船方向约束，VS2 船用当前船位更新。普通追船的前行和转向同时被船板挡住时直接脱困。起冲与命中共用同一个头部接触扫掠。撞前受阻时保持朝向，横移或倒游找空间。三节尾骨随实移距离摆动。四根爪臂各有两节受限关节，服务端按加速度、转身和撞击更新并同步给渲染器。船边有障碍时使用扫掠和脱困。见[原作与实测](../PLAN.md#2026-11-28-普通锤头煞撞船行为复核)。
+- **锤头煞尸体**。死亡后保留实体和四格物品栏，右键打开，默认 G 键抓放（可改键，松手时无需对准尸体，协议 52）。拖拽从点到的身体部位拉动尸体，死亡时保留余速，头尾短暂反向屈动后松弛，四根爪臂继续按惯性衰减；尸体保留贴图原色。沉降和拖拽使用整身地形与船壳碰撞。尸体物品随存档保存，旧尸体的 `CorpseLoot` 自动迁移。任务锤头煞随远征结束清理。
+- **自带维度的实验提示**。深海、造船厂和试航维度按稳定条目注册，创建和打开常规模组世界时不会因这三个维度弹出实验设置提示。其他维度与实验功能继续走 Minecraft 自身的生命周期判断。
+
 - **造船厂增量迭代与全面审计修复（2026-11-29，任务分支 `feat/shipyard-20261129`；协议升至 **51**）**：在上一条基线之上完成实机试玩反馈迭代、第一人称建筑工具套件与全量 P0/P1/P2/P3 审查修复：
   - **编辑器 UI**：`ShipyardEditorScreen` 改为贴边悬浮 HUD（`PANEL 740×416`），四个工作页签（建造/组件/校验/设置），主题（墨绿/雾幕/深铁）、透明度、网格强度/半径、标尺/接线/诊断/舱室着色等偏好落盘 `config/barotrauma-shipyard-settings.properties`（`ShipyardSettings`）。组件页支持滚动与删除自定义预设；底栏「舱室预设 / 剪贴板」独立切换；Alt 连绘在切工具或悬停 UI 时自动停止。
   - **视角（2026-11-29 互换）**：**左键拖动 = 1:1 平移，中键拖动 = 轨道旋转**（Shift+中键仍可平移；左键/中键短按仍分别是拆除/吸取），右下角 XYZ 轴球旋转不变；拉近下限 1.5 格。`ShipyardClient.orbit` 从任意正交视图自动切回透视再旋转；镜像中心改 `Math.floorDiv` 对齐负坐标，剖面区块刷新覆盖实际船体包围盒（限 `±10` 区块），粘贴预览越界标红。
@@ -86,6 +92,7 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 - **电磁枪实体碰撞与直连储能（2026-11-26）**：复用炮管分段形状阻挡角色移动；实体碰撞根据炮管与船体姿态生成。电池和电容可混接到原作的五个输入位置，检查瞬时输出再分摊单发耗电。旧单电容连接迁移。见 [炮塔实现](patterns/turret-aim-modes.md#电磁枪炮管选取)。
 - **电磁枪炮管选取与亮度工具清雾（2026-11-26）**：炮座维护随炮身运动的交互实体，船体遮挡与距离由服务端复核。炮台绑定器可直接点炮管。亮度调节器普通右键开面板，Shift/Ctrl + 右键直接切海雾。见 [炮塔实现](patterns/turret-aim-modes.md#电磁枪炮管选取) 与 [开发者工具](patterns/developer-tools.md)。
 - **电磁枪实装（2026-11-26）**：用户确认保留 R9 原尺寸。装弹器、电容、潜望镜通过炮台绑定器分别连至炮身，VS2 装配迁移用相对坐标。独立弹体、确认后坐/枪口特效，潜望镜 HUD 显示实际电量和弹箱，协议 43。入口见 [炮塔实现](patterns/turret-aim-modes.md#实装电磁枪-barotraumacoilgun)。
+- **电磁炮俯仰射界**。R9 电磁炮加大朝安装面的俯仰角，甲板装可向下瞄 20°，吊装可向上瞄 20°。服务端炮角与客户端潜望镜共用同一规格。
 - **深海亮度面板 + 无限夜视 + 训练设施图标（2026-11-26，任务分支 `feat/vanilla-lighting-toggle-20261126`）**：
   F7 与原亮度调试器合并为右键面板：模组/原版光照模式、模组环境底光 0..100%、原版环境底光 0.00..0.20、
   原版模式是否还原雾与水体、单独关闭海雾、一键无限夜视（`NightVisionPacket`，协议 40，服务端只认创造/权限 ≥ 2）。
@@ -237,6 +244,8 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 - **寒冷深穴和对接干区（2026-11-22）**。人物外海水雾从约 7.4 格过渡至 18.7 格，取原作寒冷深穴调色。对接封盖只认站侧 3×1 开口，整船外接包围盒里的船外格仍是海。见 [水面排查](patterns/debug-ship-water.md)。
 - **寒冷深穴站距和声纳标记（2026-11-25）**。新生成的首航强制教程，水平站距 420 格。次航因目的地难度和种子选型为 601 或 1422 格。驾驶台直接在目的地标记旁绘制站名。见 [驾驶台架构](context/architecture.md#key-components) 和 [站距核对](../PLAN.md#哨站站距声纳标记与灯光复查)。
 - **起始哨站（2026-11-27）**。主站与首航出发端由码头通廊、工程、潜水设备、行政、补给和生活舱段组成。站内干区贴合舱段。柜组缺 GeckoLib 模型时仍显示备用外形。见 [舱体与柜组排查](../PLAN.md#起始站舱体重做与柜组缺模型)。
+- **阵亡与观战（2026-11-30）**。多人可立即复活或继续观战，默认 F8 打开观战面板并返回潜艇，协议 53。
+- **战役首航 0→1**。固化货运、随船补给、离线结算及重启继续。死亡与复活由服务端根据轮次模式、队列及存活玩家判定。单人团灭约 5 秒后显示船员结算，可加载上一战役存档。联机团灭后的快照恢复入口当前仅接局域网房主。见[首航回归](../docs/FIRST_VOYAGE.md)。
 - **航行关对接入口贴岩（2026-11-27）**。两端入口上方岩壁降到顶盖，旧航段读档或离港时补齐。见 [入口地形与迁移](../PLAN.md#2026-11-27-航行关的对接入口贴合岩壁)。
 - **寒冷深穴关卡转场（2026-11-27）**。站区与航行关分开，同一海图连线双向复用地形。到站前检查船体落位，再迁移设备、乘员及散货并结算。返港与无人出口按各自端点结束航程。见 [战役关卡核对](../PLAN.md#2026-11-27-战役关卡转场实装)。
 - **靠泊后人在远海（2026-11-27）**。测试存档已在 B 站恢复船体，玩家却被旧船的移动状态带离泊位。靠泊时先清理两端随船状态，再传送乘员。见 [排查和验证](../PLAN.md#2026-11-27-对接乘员定位与驾驶台重绘)。
@@ -248,6 +257,11 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 - **儒艮供电与维修界面（2026-11-26）**。原厂引擎 600 kW / 270，反应堆 3000 kW，电池 500 kW·min。自然损耗按运行状态生效。设备下方显示服务端驱动的维修组件，电气与机械临时固定 40。舱室的极暗亮度改由中性光图提供。见 [本轮依据和复查](../PLAN.md#儒艮号供电极低亮度与维修界面2026-11-26)。
 - **制氧机和接线盒损耗（2026-11-27）**。每个航段重新抽取自然磨损宽限。制氧机取消模组额外的泡水损耗，接线盒发生过压伤害时记录电压、供电、负载和耐久。见 [损耗复查](../PLAN.md#2026-11-27-制氧机和接线盒损耗复查)。
 - **手电筒和固定舱灯（2026-11-24）**。手电筒按客户端帧照明，从场景深度重建可见表面和遮挡。服务端消耗电池，只同步亮灯位置和低电标志。固定灯按电网和 RGBA 设置发光，彩色传播只处理有变化的颜色。单人深海可用开发者页签的亮度调试器临时补光。见 [灯光排查](patterns/debug-lighting.md) 和 [开发者工具](patterns/developer-tools.md)。
+- **悬停物品子槽（2026-11-29）**。装备子槽和双手箱子弹窗消费完整按键手势，阻止松手点到底下的背包格；创造物品栏按其客户端光标操作，服务端按模式和槽位校验。箱子弹窗同时校验容器 id。协议 52。
+- **锤头煞运动存档（2026-11-29）**。冲撞进行中记录朝向、剩余冲锋时间和冲刺状态；撞击后记录斜向退场方向与破壳穿行时间。尸体记录漂移速度。GameTest 在破壳接触时重建实体，并检查尸体读档后继续漂移。
+- **采矿航次结算和切割目标（2026-11-29）**。新航次持久化独立标记，仅当轮航线生成的标本可计入当轮委托；升级时已在航程中的旧任务沿用采矿标记。切割进度比较维度、方块坐标及状态，确认方块成功拆除后才发矿物。锤头煞转向回归采样延长至 22 tick，容纳首帧跳过后仍在刹车的最后几帧。
+- **战役关卡矿物（2026-11-29）**。寒冷洞穴按原作主航道与洞穴的间隔、概率和矿种权重生成附岩标本，当前三条采矿任务在主航道的一段岩面另放所需数量。每条双向航线出航时用固定的关卡种子重建当轮矿簇，存档记录生成坐标以清理旧轮矿簇且保留改建方块。深渊权重用在目前地形的最低海床。见 `MineralVeins` 和 `MineralVeinGameTests`。
+- **感应门与舱口手动开门（2026-11-29）**。手动开门的 80 tick 优先期和感应保持同时计时，感应范围无人时约 4 秒自动关闭。自动关闭仍受手动优先期约束，水密模式保留原有水位判定。回归用例位于 `ShipInteractionGameTests`。
 - **舱门、支路闪灯和外海炮灯（2026-11-27）**。重扫保留仍在船上的设备电网状态。关门分侧取光，自动门按门洞范围和实体遮挡感应，手动关闭保持到玩家离开感应区。炮灯复用手电筒的白光和场景深度遮挡，原作光锥沿轴的绘制上限换算为 50 格。见 [灯光排查](patterns/debug-lighting.md#炮灯复用手电筒)。
 - **电磁枪灯光、准星与外海滤镜（2026-11-26）**。炮灯随管转且独立于发射储能，炮膛视点消除中央指向的固定高度差。外海用原作水色和双层波纹折射。见 [灯光排查](patterns/debug-lighting.md) 和 [水体排查](patterns/debug-ship-water.md)。
 - **外海滤镜与潜水头盔视窗（2026-11-26）**。外海增添距离相关的蓝绿散射，滤镜切换写日志。普通与透明潜水服依据同步装备状态绘制各自的第一人称八边形视窗，遥控或第三人称不画。见 [水体排查](patterns/debug-ship-water.md) 和 [设计及验收](../PLAN.md#2026-11-26-外海滤镜可见性与潜水头盔视窗)。
@@ -306,6 +320,8 @@ Load the relevant file based on the current task. Always load `context/architect
 For every task, follow this loop:
 
 纯美术资产发布的 VERIFY 使用对应格式的交付检查，GROW 以资产 README、validation 与 Discussion 登记完成，不为每个资产重复更新全局 ROUTER。共享约定、工具或项目能力变化仍执行下方完整流程。
+
+还原类任务（按原作核对玩法、数值、触发条件）先按 `patterns/original-fidelity.md`：锚定参考版本并写进任务记录，同一次任务全程用同一版本；证据顺序是游戏数据 `Content/**/*.xml` → 反编译 `Barotrauma.dll` → Wiki 交叉验证；差异从模组玩家入口往下读到执行点；验收分「代码核对 / 自动测试 / 实机玩家入口走通」三档，占位要标出来。原作规则明确就直接做，只有证据冲突会改变玩法、或必须新增第三项改编时才把具体分歧拿出来问。
 
 1. **CONTEXT** — Load the relevant context file(s) from the routing table above. Check `patterns/INDEX.md` for a matching pattern. If one exists, follow it.
 2. **BUILD** — Do the work. If a pattern exists, follow its Steps. If you are about to deviate from an established pattern, say so before writing any code — state the deviation and why.

@@ -3,6 +3,8 @@ package com.opamb.barotrauma.campaign;
 import com.opamb.barotrauma.world.level.TerrainTemplate;
 import net.minecraft.nbt.CompoundTag;
 
+import java.util.UUID;
+
 /** 一轮出勤的运行时状态：从出发到抵达/失败。 */
 public final class RoundState {
 
@@ -10,6 +12,7 @@ public final class RoundState {
     private int origin = CampaignMap.START_NODE;
     private int destination = -1;
     private long startedAtGameTime;
+    private UUID mineralHarvestRound;
     /** 本轮任务海域实例的锚点；没出发过就是 MIN_VALUE。 */
     private int instanceX = Integer.MIN_VALUE;
     private int instanceY = Integer.MIN_VALUE;
@@ -34,6 +37,21 @@ public final class RoundState {
     private TerrainTemplate terrain = TerrainTemplate.LEGACY;
     private boolean connection;
     private int stationNode = -1;
+    private int resolvedHammerheadEvents;
+    private long nextHammerheadEvent;
+
+    public boolean hammerheadEventResolved(int slot) {
+        return (resolvedHammerheadEvents & (1 << slot)) != 0;
+    }
+
+    public long nextHammerheadEvent() {
+        return nextHammerheadEvent;
+    }
+
+    public void resolveHammerheadEvent(int slot, long cooldownUntil) {
+        resolvedHammerheadEvents |= 1 << slot;
+        nextHammerheadEvent = Math.max(nextHammerheadEvent, cooldownUntil);
+    }
 
     /** 独立航行关的坐标和预设按海图连线的固定顺序保存。 */
     public boolean connection() {
@@ -69,6 +87,14 @@ public final class RoundState {
 
     public long startedAtGameTime() {
         return startedAtGameTime;
+    }
+
+    public UUID mineralHarvestRound() {
+        return mineralHarvestRound;
+    }
+
+    UUID voyageId() {
+        return mineralHarvestRound;
     }
 
     public boolean isDiving() {
@@ -165,6 +191,9 @@ public final class RoundState {
         origin = from;
         destination = to;
         startedAtGameTime = gameTime;
+        mineralHarvestRound = UUID.randomUUID();
+        resolvedHammerheadEvents = 0;
+        nextHammerheadEvent = 0;
         startHasOutpost = startOutpost;
         endHasOutpost = endOutpost;
     }
@@ -175,10 +204,12 @@ public final class RoundState {
         origin = node;
         destination = -1;
         startedAtGameTime = 0L;
+        mineralHarvestRound = null;
     }
 
     public void fail() {
         phase = RoundPhase.FAILED;
+        mineralHarvestRound = null;
     }
 
     public void resetAt(int node, long gameTime) {
@@ -186,6 +217,7 @@ public final class RoundState {
         origin = node;
         destination = -1;
         startedAtGameTime = gameTime;
+        mineralHarvestRound = null;
     }
 
     public CompoundTag save() {
@@ -194,6 +226,7 @@ public final class RoundState {
         tag.putInt("origin", origin);
         tag.putInt("destination", destination);
         tag.putLong("startedAt", startedAtGameTime);
+        if (mineralHarvestRound != null) tag.putUUID("mineralHarvestRound", mineralHarvestRound);
         tag.putInt("instanceX", instanceX);
         tag.putInt("instanceY", instanceY);
         tag.putInt("instanceZ", instanceZ);
@@ -207,6 +240,8 @@ public final class RoundState {
         tag.putString("terrain", terrain.id());
         tag.putBoolean("connection", connection);
         tag.putInt("stationNode", stationNode);
+        tag.putInt("resolvedHammerheadEvents", resolvedHammerheadEvents);
+        tag.putLong("nextHammerheadEvent", nextHammerheadEvent);
         return tag;
     }
 
@@ -220,6 +255,9 @@ public final class RoundState {
         origin = tag.getInt("origin");
         destination = tag.getInt("destination");
         startedAtGameTime = tag.getLong("startedAt");
+        mineralHarvestRound = tag.hasUUID("mineralHarvestRound") ? tag.getUUID("mineralHarvestRound") : null;
+        resolvedHammerheadEvents = tag.getInt("resolvedHammerheadEvents");
+        nextHammerheadEvent = tag.getLong("nextHammerheadEvent");
         instanceX = tag.contains("instanceX") ? tag.getInt("instanceX") : Integer.MIN_VALUE;
         instanceY = tag.contains("instanceY") ? tag.getInt("instanceY") : Integer.MIN_VALUE;
         instanceZ = tag.contains("instanceZ") ? tag.getInt("instanceZ") : Integer.MIN_VALUE;

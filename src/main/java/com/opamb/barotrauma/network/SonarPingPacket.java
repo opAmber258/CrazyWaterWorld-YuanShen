@@ -2,7 +2,6 @@ package com.opamb.barotrauma.network;
 
 import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.menu.SonarMenu;
-import com.opamb.barotrauma.ship.ShipSimulation;
 import com.opamb.barotrauma.ship.ShipState;
 import com.opamb.barotrauma.ship.vs.VsPilot;
 import com.opamb.barotrauma.ship.vs.VsState;
@@ -78,19 +77,7 @@ public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode
 
             // 导航/声纳核心耐久归零：终端离线，扫描结果为空。
             boolean terminalBroken = core != null && core.condition() <= 0.0D;
-            // 用终端自己的电压：绑定的接线盒坏了以后 consumerVoltage(终端)=0，
-            // 但全船可能还有电，声纳不能继续扫描。
-            double terminalVoltage = ship == null ? 1.0D : ship.simulation().voltage();
-            if (ship != null) {
-                BlockPos terminalCell = null;
-                if (core != null) {
-                    terminalCell = physical ? VsPilot.toAssembly(core.getBlockPos())
-                            : core.getBlockPos();
-                }
-                if (terminalCell != null) {
-                    terminalVoltage = ship.simulation().consumerVoltage(terminalCell);
-                }
-            }
+            double terminalVoltage = core == null || ship == null ? 0.0D : core.operatingVoltage(level, ship, physical);
             // 物理船没有声纳核心：终端视为离线，不能继续扫描。
             String offlineReason = null;
             if (core == null || ship == null) {
@@ -111,7 +98,7 @@ public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode
             ShipState scanShip = ship;
             Vec3 direction = cycle.direction();
             SonarPulse current = cycle.update(online, now, center, () -> cycle.mode() == SonarScan.Mode.PASSIVE
-                    ? SonarScan.listen(level, center, cycle.range(), passiveSoundRange(scanShip))
+                    ? SonarScan.listen(level, center, cycle.range(), SonarCycle.passiveNoiseRange(scanShip))
                     : SonarScan.scan(level, center, cycle.range(), null, null, cycle.mode(),
                             (float) direction.x, (float) direction.y, (float) direction.z));
             SonarPulse pulse = current != null && current.tick() != lastPulse ? current : null;
@@ -259,16 +246,6 @@ public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode
             state = distance <= 6 && dy <= 4 ? 2 : 0;
         }
         return new Dock(state, Math.max(0, distance), label);
-    }
-
-    private static int passiveSoundRange(ShipState ship) {
-        ShipSimulation.Report report = ship.simulation().report();
-        double reactor = Math.min(1.0D, report.powerOutput() / 5000.0D);
-        // 只有真正转螺旋桨才吵：纯转向/纯压载不算引擎噪音。
-        boolean thrusting = ship.helmForward() != 0
-                || ship.throttleX() != 0 || ship.throttleZ() != 0;
-        double engine = thrusting ? ship.simulation().engineSupplyFactor() * ship.power() / 100.0D : 0.0D;
-        return (int) Math.round(Math.max(reactor * 40.0D, engine * 60.0D));
     }
 
 }

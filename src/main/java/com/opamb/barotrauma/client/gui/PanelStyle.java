@@ -82,11 +82,21 @@ public final class PanelStyle {
 
     public static void control(GuiGraphics g, int x, int y, int width, int height,
                                boolean enabled, boolean highlighted) {
-        g.fill(x, y, x + width, y + height, enabled ? EDGE : 0xFF29383B);
+        control(g, x, y, width, height, enabled, highlighted, 1.0F);
+    }
+
+    private static void control(GuiGraphics g, int x, int y, int width, int height,
+                                boolean enabled, boolean highlighted, float alpha) {
+        g.fill(x, y, x + width, y + height, controlColor(enabled ? EDGE : 0xFF29383B, alpha));
         g.fillGradient(x + 1, y + 1, x + width - 1, y + height - 1,
-                highlighted ? 0xFF3E5050 : enabled ? 0xFF2A3C41 : 0xFF1A252B,
-                highlighted ? 0xFF263538 : enabled ? 0xFF17262B : 0xFF12191E);
-        if (highlighted) g.fill(x + 1, y + height - 2, x + width - 1, y + height - 1, AMBER);
+                controlColor(highlighted ? 0xFF3E5050 : enabled ? 0xFF2A3C41 : 0xFF1A252B, alpha),
+                controlColor(highlighted ? 0xFF263538 : enabled ? 0xFF17262B : 0xFF12191E, alpha));
+        if (highlighted) g.fill(x + 1, y + height - 2, x + width - 1, y + height - 1,
+                controlColor(AMBER, alpha));
+    }
+
+    private static int controlColor(int color, float alpha) {
+        return (color & 0xFFFFFF) | (Mth.ceil(alpha * 255.0F) << 24);
     }
 
     public static ButtonBuilder button(Component label, Button.OnPress action) {
@@ -108,9 +118,8 @@ public final class PanelStyle {
 
         @Override
         protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-            control(g, getX(), getY(), getWidth(), getHeight(), active, active && isHoveredOrFocused());
-            renderString(g, Minecraft.getInstance().font,
-                    ((active ? TEXT : DIM) & 0xFFFFFF) | (Mth.ceil(alpha * 255.0F) << 24));
+            control(g, getX(), getY(), getWidth(), getHeight(), active, active && isHoveredOrFocused(), alpha);
+            renderString(g, Minecraft.getInstance().font, controlColor(active ? TEXT : DIM, alpha));
         }
     }
 }

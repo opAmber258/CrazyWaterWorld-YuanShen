@@ -2,8 +2,10 @@ package com.opamb.barotrauma.world;
 
 import com.opamb.barotrauma.block.BulkheadDoorBlock;
 import com.opamb.barotrauma.block.EquipmentLayout;
+import com.opamb.barotrauma.block.HatchBlock;
 import com.opamb.barotrauma.blockentity.JunctionBoxBlockEntity;
 import com.opamb.barotrauma.blockentity.ReactorBlockEntity;
+import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.entity.NpcEntity;
 import com.opamb.barotrauma.registry.ModBlocks;
 import com.opamb.barotrauma.registry.ModItems;
@@ -32,6 +34,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.HashSet;
 
 /** Facilities in the starting station and the first route's copy of that station. */
 public final class StarterOutpost {
@@ -359,7 +362,7 @@ public final class StarterOutpost {
     }
 
     public static @Nullable DockingBay.Site reactorSite(ServerLevel level, BlockPos pos) {
-        if (!level.dimension().equals(ModDimensions.THE_DEEP) || pos.getY() != LOWER) return null;
+        if (!level.dimension().equals(ModDimensions.THE_DEEP)) return null;
         var site = DockingBay.siteAt(pos.getX(), pos.getZ());
         return site != null && pos.equals(at(site, REACTOR)) && installed(level, site) ? site : null;
     }
@@ -376,25 +379,69 @@ public final class StarterOutpost {
                 demand += consumer.powerDemandKw();
             }
         }
+        if (dockConnected(level, site)) {
+            BlockPos berth = DockingBay.dockCore(site, StarterSub.layout(level));
+            for (BlockPos cell : List.of(berth, berth.below())) {
+                if (level.hasChunkAt(cell) && level.getBlockEntity(cell) instanceof ShipCoreBlockEntity terminal
+                        && terminalCircuitConnected(level, terminal)) {
+                    demand += terminal.powerDemandKw();
+                }
+            }
+        }
         return demand;
     }
 
     public static double voltage(ServerLevel level, BlockPos pos, @Nullable BlockPos box) {
-        if (box == null || !level.dimension().equals(ModDimensions.THE_DEEP) || pos.getY() != LOWER) return 0.0D;
+        if (box == null || !level.dimension().equals(ModDimensions.THE_DEEP)) return 0.0D;
         var site = DockingBay.siteAt(pos.getX(), pos.getZ());
         if (site == null || !box.equals(at(site, POWER_BOX))
-                || !POWER_PORTS.contains(pos.offset(-site.x(), 0, -site.z()))
+                || !POWER_PORTS.contains(pos.offset(-site.x(), -site.y(0), -site.z()))
                 || !level.hasChunkAt(box) || !(level.getBlockEntity(box) instanceof JunctionBoxBlockEntity junction)
                 || junction.broken()) return 0.0D;
         return junctionVoltage(level, box);
     }
 
     public static double junctionVoltage(ServerLevel level, BlockPos pos) {
-        if (!level.dimension().equals(ModDimensions.THE_DEEP) || pos.getY() != LOWER) return 0.0D;
+        if (!level.dimension().equals(ModDimensions.THE_DEEP)) return 0.0D;
         var site = DockingBay.siteAt(pos.getX(), pos.getZ());
         if (site == null || !pos.equals(at(site, POWER_BOX)) || !installed(level, site)) return 0.0D;
         BlockPos reactor = at(site, REACTOR);
         return level.hasChunkAt(reactor) && level.getBlockEntity(reactor) instanceof ReactorBlockEntity source
                 && source.powerOn() && source.availableFuel() > 0.0D ? source.lastRatio() : 0.0D;
+    }
+
+    /** The dock supplies the console circuit while the boat is at a friendly station. */
+    public static double terminalShoreVoltage(ServerLevel level, ShipCoreBlockEntity terminal) {
+        BlockPos cell = terminal.getBlockPos();
+        if (!level.dimension().equals(ModDimensions.THE_DEEP) || !DockingBay.isDockedCore(cell)) return 0.0D;
+        DockingBay.Site site = DockingBay.siteAt(cell.getX(), cell.getZ());
+        if (site == null || !dockConnected(level, site) || !terminalCircuitConnected(level, terminal)) return 0.0D;
+        // Smaller campaign stations model their electric supply implicitly.
+        if (!installed(level, site)) return 1.0D;
+        BlockPos box = at(site, POWER_BOX);
+        if (!level.hasChunkAt(box) || !(level.getBlockEntity(box) instanceof JunctionBoxBlockEntity junction)
+                || junction.broken()) return 0.0D;
+        return junctionVoltage(level, box);
+    }
+
+    private static boolean dockConnected(ServerLevel level, DockingBay.Site site) {
+        BlockPos shipHatch = at(site, new BlockPos(0, DockingBay.SUB_HATCH_Y, 0));
+        return DockingBay.hasBerth(level, site) && level.hasChunkAt(shipHatch)
+                && level.getBlockState(shipHatch).getBlock() instanceof HatchBlock;
+    }
+
+    private static boolean terminalCircuitConnected(ServerLevel level, ShipCoreBlockEntity terminal) {
+        BlockPos box = terminal.powerBox();
+        if (box == null) return true;
+        // Use the saved wiring directly: the ship's simulation may not have
+        // received any junction reports yet, immediately after restoring at a dock.
+        var seen = new HashSet<BlockPos>();
+        while (box != null) {
+            if (!seen.add(box) || !level.hasChunkAt(box)
+                    || !(level.getBlockEntity(box) instanceof JunctionBoxBlockEntity junction)
+                    || junction.broken()) return false;
+            box = junction.powerBox();
+        }
+        return true;
     }
 }

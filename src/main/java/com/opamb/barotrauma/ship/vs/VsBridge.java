@@ -5,6 +5,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
+import org.joml.Matrix4d;
 import org.jetbrains.annotations.Nullable;
 import org.valkyrienskies.core.api.ships.LoadedServerShip;
 import org.valkyrienskies.core.api.ships.ServerShip;
@@ -18,9 +19,12 @@ import org.valkyrienskies.mod.common.assembly.ShipAssembler;
 
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 
 /**
  * VS2 的薄封装：只管"装船 / 拆船 / 读变换"，不掺业务。
@@ -94,6 +98,40 @@ public final class VsBridge {
             var result = matrix.transformPosition(new Vector3d(point.x, point.y, point.z));
             return new Vec3(result.x, result.y, result.z);
         };
+    }
+
+    /** Maps a world-space collision probe to each intersecting ship's block coordinates. */
+    public static List<Matrix4d> collisionSpaces(ServerLevel level, AABB bounds) {
+        var world = VSGameUtilsKt.getShipObjectWorld(level);
+        if (world == null) return List.of();
+        List<Matrix4d> transforms = new ArrayList<>();
+        Vec3 center = bounds.getCenter();
+        String dimension = VSGameUtilsKt.getDimensionId(level);
+        for (ServerShip ship : world.getLoadedShips()) {
+            if (!dimension.equals(ship.getChunkClaimDimension())) continue;
+            var inverse = ship.getTransform().getWorldToShip();
+            var local = inverse.transformPosition(new Vector3d(center.x, center.y, center.z));
+            double rx = (bounds.getXsize() * Math.abs(inverse.m00()) + bounds.getYsize() * Math.abs(inverse.m10())
+                    + bounds.getZsize() * Math.abs(inverse.m20())) / 2;
+            double rz = (bounds.getXsize() * Math.abs(inverse.m02()) + bounds.getYsize() * Math.abs(inverse.m12())
+                    + bounds.getZsize() * Math.abs(inverse.m22())) / 2;
+            if (intersectsShipChunks(ship, local, rx, rz)) transforms.add(new Matrix4d(inverse));
+        }
+        return transforms;
+    }
+
+    private static boolean intersectsShipChunks(ServerShip ship, Vector3d center, double rx, double rz) {
+        var active = ship.getActiveChunksSet();
+        int minX = BlockPos.containing(center.x - rx, 0, center.z - rz).getX() >> 4;
+        int maxX = BlockPos.containing(center.x + rx, 0, center.z + rz).getX() >> 4;
+        int minZ = BlockPos.containing(center.x - rx, 0, center.z - rz).getZ() >> 4;
+        int maxZ = BlockPos.containing(center.x + rx, 0, center.z + rz).getZ() >> 4;
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (active.contains(x, z)) return true;
+            }
+        }
+        return false;
     }
 
     public static Vec3 position(ServerShip ship) {

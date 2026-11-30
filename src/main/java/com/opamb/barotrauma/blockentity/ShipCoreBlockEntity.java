@@ -182,7 +182,23 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
         if (state == null) {
             return;
         }
-        state.simulation().reportTerminal(cell, powerDemandKw(), TERMINAL_MIN_VOLTAGE, boundBox);
+        boolean shorePowered = level instanceof ServerLevel server
+                && shoreVoltage(server, cell) >= TERMINAL_MIN_VOLTAGE;
+        state.simulation().reportTerminal(cell, shorePowered ? 0.0D : powerDemandKw(), TERMINAL_MIN_VOLTAGE, boundBox);
+    }
+
+    public double operatingVoltage(ServerLevel level, ShipState ship, boolean physical) {
+        BlockPos cell = physical ? com.opamb.barotrauma.ship.vs.VsPilot.toAssembly(worldPosition) : worldPosition;
+        if (!physical) {
+            double shore = shoreVoltage(level, worldPosition);
+            if (shore >= TERMINAL_MIN_VOLTAGE) return shore;
+        }
+        return cell == null ? 0.0D : ship.simulation().consumerVoltage(cell);
+    }
+
+    private double shoreVoltage(ServerLevel level, BlockPos cell) {
+        return worldPosition.equals(cell) && !com.opamb.barotrauma.ship.vs.VsState.isPhysical(level, worldPosition)
+                ? com.opamb.barotrauma.world.StarterOutpost.terminalShoreVoltage(level, this) : 0.0D;
     }
 
     /** 服务端 tick：每 2 tick 推进一次模拟（0.1 s，即 10 Hz）。 */
@@ -200,10 +216,9 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
         // 定时状态包不能替代存档标脏：自然劣化也要 setChanged。
         boolean physical = level instanceof ServerLevel server
                 && com.opamb.barotrauma.ship.vs.VsState.isPhysical(server, pos);
-        BlockPos conditionCell = physical ? com.opamb.barotrauma.ship.vs.VsPilot.toAssembly(pos) : pos;
         ShipState runningShip = physical ? com.opamb.barotrauma.ship.vs.VsState.activeState() : be.state;
-        boolean powered = runningShip != null && com.opamb.barotrauma.ship.PowerGrid.canRun(
-                runningShip.simulation().consumerVoltage(conditionCell), TERMINAL_MIN_VOLTAGE);
+        boolean powered = level instanceof ServerLevel server && runningShip != null
+                && be.operatingVoltage(server, runningShip, physical) >= TERMINAL_MIN_VOLTAGE;
         if (be.condition.tick(level, powered && !com.opamb.barotrauma.world.StarterSub.atFriendlyOutpost(level),
                 0.1D)) {
             be.setChanged();
