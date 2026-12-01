@@ -22,7 +22,14 @@ package com.opamb.barotrauma.mission;
 public record MissionSpec(String id, MissionKind kind, String text, String nameZh, String nameEn,
                           int reward, int difficulty, int minLevelDifficulty, int maxLevelDifficulty,
                           String spawnType, String fromType, String toType,
-                          String mineralItem, int mineralCount, double handover) {
+                          String mineralItem, int mineralCount, double handover, ReputationReward reputation) {
+
+    public record ReputationReward(String faction, int amount, int opposing) {
+        public com.opamb.barotrauma.campaign.CampaignFaction resolve(String originFaction) {
+            return com.opamb.barotrauma.campaign.CampaignFaction.fromId(
+                    faction.equals("location") ? originFaction : faction);
+        }
+    }
 
     /** 任务依赖的底层功能是否已经实装。 */
     public boolean implemented() {

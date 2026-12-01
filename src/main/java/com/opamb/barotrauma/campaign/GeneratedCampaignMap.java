@@ -23,7 +23,8 @@ public final class GeneratedCampaignMap {
     public static final int VIEW_WIDTH = 1700;
     private static final int[] GATE_COUNT = {0, 2, 2, 2, 2, 2, 1};
 
-    public record Edge(int first, int second, float difficulty, String seed, LevelType type, boolean locked, int width) {
+    public record Edge(int first, int second, float difficulty, String seed, LevelType type, boolean locked, int width,
+                       CampaignRouteSurvey survey, boolean beaconActive) {
         public long key() { return CampaignMap.edgeKey(first, second); }
         public boolean navigable() { return !locked && type.isConnection(); }
     }
@@ -78,12 +79,13 @@ public final class GeneratedCampaignMap {
 
         Map<Integer, String> types = new LinkedHashMap<>();
         Map<Integer, String> nameIds = new LinkedHashMap<>();
+        Map<Integer, Integer> nameFormats = new HashMap<>();
         Set<String> usedNames = new HashSet<>();
         for (int id = 0; id < points.size(); id++) {
             random.nextDouble(); // Map.Generate chooses an endpoint using Rand.Int(1).
             String type = locationType(random.nextDouble(), points.get(id).zone());
             types.put(id, type);
-            nameIds.put(id, assignName(type, random, usedNames));
+            nameIds.put(id, assignName(type, random, usedNames, nameFormats, id));
         }
 
         int[] shortLinks = identity(points.size());
@@ -117,6 +119,13 @@ public final class GeneratedCampaignMap {
             if (gates.contains(link)) gateNodes.add(leftEndpoint(points, link));
         }
 
+        Map<Integer, String> gateFactions = new HashMap<>();
+        Map<Integer, Integer> gatesInZone = new HashMap<>();
+        for (Link gate : gates) {
+            int left = leftEndpoint(points, gate);
+            int order = gatesInZone.merge(points.get(left).zone(), 1, Integer::sum);
+            gateFactions.put(left, order % 2 == 1 ? "coalition" : "separatists");
+        }
         List<MapNode> nodes = new ArrayList<>();
         Map<Integer, String> levelSeeds = new HashMap<>();
         // AssignBiomes draws for every remaining location, even when its zone has just one biome.
@@ -136,7 +145,7 @@ public final class GeneratedCampaignMap {
         types.put(start, "outpost");
         Set<String> remainingNames = new HashSet<>();
         for (int id : originalLocations) remainingNames.add(nameIds.get(id));
-        nameIds.put(start, assignName("outpost", random, remainingNames));
+        nameIds.put(start, assignName("outpost", random, remainingNames, nameFormats, start));
         int fixedCity = assignNamedLocation(points, locations, start, gateNodes, types, nameIds,
                 1, 0.7F, "uusi-turcu", "locationname.uusi-turcu");
         assignNamedLocation(points, locations, start, gateNodes, types, nameIds,
@@ -162,7 +171,7 @@ public final class GeneratedCampaignMap {
                     types.put(city, "city");
                     Set<String> names = new HashSet<>();
                     for (int id : originalLocations) names.add(nameIds.get(id));
-                    nameIds.put(city, assignName("city", countRandom, names));
+                    nameIds.put(city, assignName("city", countRandom, names, nameFormats, city));
                 });
         for (int id : startNeighbors) {
             if (types.get(id).equals("none")) types.put(id, "outpost");
@@ -180,9 +189,14 @@ public final class GeneratedCampaignMap {
             String nameId = nameIds.get(id);
             nodes.add(new MapNode(savedId, type.equals("none") ? NodeType.WAYPOINT : NodeType.OUTPOST,
                     nameId, new BlockPos((int) point.x(), -62, (int) point.y()),
-                    neighbors.getOrDefault(id, List.of()), type, point.zone()));
+                    neighbors.getOrDefault(id, List.of()), type, point.zone(),
+                    nameId.toLowerCase(java.util.Locale.ROOT).matches("locationname\\.(generic|city|alien)\\.\\d+")
+                            ? nameFormats.getOrDefault(id, -1) : -1,
+                    gateFactions.getOrDefault(id, initialFaction(seed, savedId, type))));
         }
 
+        Map<Integer, MapNode> byId = new HashMap<>();
+        for (MapNode node : nodes) byId.put(node.id(), node);
         List<Edge> edges = new ArrayList<>();
         for (Link link : links) {
             var segment = new CampaignMapGeometry.Segment(points.get(link.first), points.get(link.second));
@@ -195,9 +209,18 @@ public final class GeneratedCampaignMap {
             var profile = CampaignPassage.profile(levelSeed, zone,
                     segment.first().zone() != segment.second().zone(), difficulty, link.length);
             edges.add(new Edge(savedIds.get(link.first), savedIds.get(link.second),
-                    difficulty, levelSeed, profile.type(), gates.contains(link), profile.width()));
+                    difficulty, levelSeed, profile.type(), gates.contains(link), profile.width(),
+                    CampaignRouteSurvey.generate(levelSeed, profile.type(), difficulty,
+                            byId.get(savedIds.get(link.first)), byId.get(savedIds.get(link.second))), false));
         }
         return new GeneratedCampaignMap(seed, nodes, edges);
+    }
+
+    private static String initialFaction(String seed, int id, String type) {
+        if (id == 0 || type.equals("uusi-turcu") || type.equals("newiapetus")) return "coalition";
+        if (type.equals("none") || type.equals("abandoned") || type.equals("endlocation")) return "none";
+        // Keep affiliation rolls separate from the existing saved map's layout and names.
+        return new CampaignRandom(seed + ":outpost:" + id).nextDouble() < 0.6 ? "coalition" : "separatists";
     }
 
     private static int assignNamedLocation(List<CampaignMapGeometry.Point> points, List<Integer> locations,
@@ -311,7 +334,8 @@ public final class GeneratedCampaignMap {
         throw new IllegalStateException("地点类型抽取超出权重区间");
     }
 
-    private static String assignName(String locationType, CampaignRandom random, Set<String> used) {
+    private static String assignName(String locationType, CampaignRandom random, Set<String> used,
+                                     Map<Integer, Integer> formats, int id) {
         if (locationType.equals("endlocation")) return "eyeofeuropa";
         List<String> pool = new ArrayList<>();
         if (!locationType.equals("city") && !locationType.equals("military") && !locationType.equals("abandoned")) {
@@ -322,7 +346,7 @@ public final class GeneratedCampaignMap {
         var free = pool.stream().filter(name -> !used.contains(name)).toList();
         List<String> candidates = free.isEmpty() ? pool : free;
         String name = candidates.get(random.nextInt() % candidates.size());
-        random.nextInt(); // 各普通地点类型至少有一个 NameFormat。
+        formats.put(id, random.nextInt()); // 取模使用显示语言的格式数量。
         used.add(name);
         return name;
     }
@@ -406,7 +430,7 @@ public final class GeneratedCampaignMap {
                 existing.add(link);
             }
         }
-        Set<Link> result = new HashSet<>();
+        Set<Link> result = new java.util.LinkedHashSet<>();
         for (var group : selected.values()) result.addAll(group);
         return result;
     }
@@ -438,6 +462,8 @@ public final class GeneratedCampaignMap {
             value.putInt("y", node.mapY());
             value.putInt("zone", node.zone());
             value.putString("name", node.name());
+            value.putInt("nameFormat", node.nameFormat());
+            value.putString("faction", node.faction());
             value.putString("type", node.locationType());
             value.putIntArray("neighbors", node.neighbors().stream().mapToInt(Integer::intValue).toArray());
             locations.add(value);
@@ -453,6 +479,11 @@ public final class GeneratedCampaignMap {
             value.putString("type", edge.type.id());
             value.putBoolean("locked", edge.locked);
             value.putInt("width", edge.width);
+            value.putInt("entryDepth", edge.survey.entryDepth());
+            value.putInt("deepest", edge.survey.deepest());
+            value.putBoolean("beacon", edge.survey.beacon());
+            value.putBoolean("hunting", edge.survey.hunting());
+            value.putBoolean("beaconActive", edge.beaconActive);
             connections.add(value);
         }
         tag.put("connections", connections);
@@ -466,13 +497,26 @@ public final class GeneratedCampaignMap {
             String type = value.getString("type");
             nodes.add(new MapNode(value.getInt("id"), type.equals("none") ? NodeType.WAYPOINT : NodeType.OUTPOST,
                     value.getString("name"), new BlockPos(value.getInt("x"), -62, value.getInt("y")),
-                    java.util.Arrays.stream(value.getIntArray("neighbors")).boxed().toList(), type, value.getInt("zone")));
+                    java.util.Arrays.stream(value.getIntArray("neighbors")).boxed().toList(), type, value.getInt("zone"),
+                    value.contains("nameFormat") ? value.getInt("nameFormat") : -1,
+                    value.contains("faction") ? value.getString("faction")
+                            : value.getInt("id") == CampaignMap.START_NODE ? CampaignFaction.COALITION.id() : "none"));
         }
+        Map<Integer, MapNode> byId = new HashMap<>();
+        for (MapNode node : nodes) byId.put(node.id(), node);
         List<Edge> edges = new ArrayList<>();
         for (Tag element : tag.getList("connections", Tag.TAG_COMPOUND)) {
             CompoundTag value = (CompoundTag) element;
-            edges.add(new Edge(value.getInt("first"), value.getInt("second"), value.getFloat("difficulty"),
-                    value.getString("seed"), LevelType.fromId(value.getString("type")), value.getBoolean("locked"), value.getInt("width")));
+            int first = value.getInt("first"), second = value.getInt("second");
+            LevelType type = LevelType.fromId(value.getString("type"));
+            String edgeSeed = value.getString("seed");
+            float difficulty = value.getFloat("difficulty");
+            CampaignRouteSurvey survey = value.contains("entryDepth")
+                    ? new CampaignRouteSurvey(value.getInt("entryDepth"), value.getInt("deepest"),
+                            value.getBoolean("beacon"), value.getBoolean("hunting"))
+                    : CampaignRouteSurvey.generate(edgeSeed, type, difficulty, byId.get(first), byId.get(second));
+            edges.add(new Edge(first, second, difficulty, edgeSeed, type, value.getBoolean("locked"),
+                    value.getInt("width"), survey, value.getBoolean("beaconActive")));
         }
         return new GeneratedCampaignMap(tag.getString("seed"), nodes, edges);
     }

@@ -546,7 +546,9 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
         line(graphics, x + 3, y, x, y + 3, WAYPOINT_COLOR);
         line(graphics, x, y + 3, x - 3, y, WAYPOINT_COLOR);
 
-        String station = ClientSonarCache.waypointLabel();
+        var campaign = CampaignClient.state();
+        String station = campaign != null && campaign.destination() >= 0
+                ? CampaignClient.locationName(campaign.destination()) : ClientSonarCache.waypointLabel();
         String label = font.plainSubstrByWidth(station.isBlank() ? "航点" : station, FIELD_R);
         int meters = (int) offset.length();
         if (marker.onRim()) {
@@ -801,6 +803,12 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
         graphics.drawCenteredString(font, label, cx, cy - 4, labelColor);
         int dockTextX = cx + DOCK_R + 8;
         String station = ClientSonarCache.dockLabel();
+        if (station.startsWith("#")) {
+            var campaign = CampaignClient.state();
+            if (campaign != null && campaign.destination() >= 0) {
+                station = CampaignClient.locationName(campaign.destination());
+            }
+        }
         boolean namedDock = (mode == DOCK_READY || mode == DOCK_FAR || mode == DOCK_EXIT) && !station.isBlank();
         graphics.drawString(font, sub, dockTextX, cy - (namedDock ? 9 : 4), enabled ? TEXT : DIM, false);
         if (namedDock) {

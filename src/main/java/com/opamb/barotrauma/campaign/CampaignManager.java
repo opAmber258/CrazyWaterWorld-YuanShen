@@ -713,6 +713,7 @@ public final class CampaignManager {
                 if (cargo) clearCargo(deep, player, mission, berth);
                 if (ok) {
                     wallet.addCredits(payout);
+                    wallet.rewardMissionReputation(mission);
                     data.finish(player.getUUID(), mission);
                     player.sendSystemMessage(Component.literal(
                             "任务 #" + mission.id + " 完成！" + detail + " · +" + payout + " 马克")
@@ -762,6 +763,7 @@ public final class CampaignManager {
         }
         if (ok) {
             wallet.addCredits(payout);
+            wallet.rewardMissionReputation(mission);
             data.finish(owner, mission);
         } else {
             data.failMission(mission);
@@ -811,7 +813,18 @@ public final class CampaignManager {
             return;
         }
         CampaignState state = CampaignState.wallet(deep);
-        ModNetwork.sendToPlayer(player, CampaignStatePacket.build(state));
+        ShipState ship = VsPilot.activeLevel() == deep ? VsPilot.state() : null;
+        if (ship == null) {
+            DockingBay.Site station = currentSite(state);
+            if (station != null) {
+                BlockPos core = DockingBay.dockCore(station, StarterSub.layout(deep));
+                if (deep.hasChunkAt(core) && deep.getBlockEntity(core) instanceof ShipCoreBlockEntity terminal) {
+                    ship = terminal.state();
+                }
+            }
+        }
+        int rating = ship == null ? 0 : com.opamb.barotrauma.ship.ShipPressure.ratingMeters(ship);
+        ModNetwork.sendToPlayer(player, CampaignStatePacket.build(state, rating));
     }
 
     /** 把战役状态推给所有在线玩家。 */

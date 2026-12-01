@@ -1,5 +1,6 @@
 package com.opamb.barotrauma.network;
 
+import com.opamb.barotrauma.campaign.CampaignFaction;
 import com.opamb.barotrauma.campaign.CampaignMap;
 import com.opamb.barotrauma.campaign.CampaignMission;
 import com.opamb.barotrauma.campaign.CampaignState;
@@ -9,17 +10,34 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
+import java.util.EnumMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
 
 public record CampaignStatePacket(int current, RoundPhase phase, int destination, int credits, List<String> missions,
-                                  Set<Long> passed, Set<Integer> visited, GeneratedCampaignMap map) {
+                                  Set<Long> passed, Set<Integer> visited, GeneratedCampaignMap map, int crushDepth,
+                                  Map<CampaignFaction, Integer> factionReputations) {
+    public CampaignStatePacket(int current, RoundPhase phase, int destination, int credits, List<String> missions,
+                               Set<Long> passed, Set<Integer> visited, GeneratedCampaignMap map) {
+        this(current, phase, destination, credits, missions, passed, visited, map, 0, Map.of());
+    }
     public CampaignStatePacket {
         missions = List.copyOf(missions);
         passed = Set.copyOf(passed);
         visited = Set.copyOf(visited);
+        var values = new EnumMap<CampaignFaction, Integer>(CampaignFaction.class);
+        for (CampaignFaction faction : CampaignFaction.values()) {
+            values.put(faction, CampaignFaction.clampReputation(
+                    factionReputations.getOrDefault(faction, faction.initialReputation())));
+        }
+        factionReputations = Map.copyOf(values);
+    }
+
+    public int reputation(CampaignFaction faction) {
+        return factionReputations.getOrDefault(faction, faction.initialReputation());
     }
 
     public List<com.opamb.barotrauma.campaign.MapNode> nodes() {
@@ -43,9 +61,9 @@ public record CampaignStatePacket(int current, RoundPhase phase, int destination
     public boolean hasPassed(int from, int to) {
         return passed.contains(CampaignMap.edgeKey(from, to));
     }
-    public static CampaignStatePacket build(CampaignState state) {
+    public static CampaignStatePacket build(CampaignState state, int crushDepth) {
         return new CampaignStatePacket(state.currentNode(), state.round().phase(), state.round().destination(),
-                state.credits(), state.selectedMissions(), state.passed(), state.visited(), state.map());
+                state.credits(), state.selectedMissions(), state.passed(), state.visited(), state.map(), crushDepth, state.factionReputations());
     }
     public void encode(FriendlyByteBuf buf) {
         buf.writeVarInt(current); buf.writeEnum(phase); buf.writeVarInt(destination); buf.writeVarInt(credits);
@@ -55,6 +73,8 @@ public record CampaignStatePacket(int current, RoundPhase phase, int destination
         buf.writeVarInt(passed.size());
         for (long edge : passed) buf.writeLong(edge);
         buf.writeVarIntArray(visited.stream().mapToInt(Integer::intValue).toArray());
+        buf.writeVarInt(crushDepth);
+        for (CampaignFaction faction : CampaignFaction.values()) buf.writeByte(reputation(faction));
     }
     public static CampaignStatePacket decode(FriendlyByteBuf buf) {
         int current = buf.readVarInt(); RoundPhase phase = buf.readEnum(RoundPhase.class);
@@ -81,7 +101,12 @@ public record CampaignStatePacket(int current, RoundPhase phase, int destination
                 throw new IllegalArgumentException("campaign visited node");
             }
         }
-        return new CampaignStatePacket(current, phase, destination, credits, ids, passed, visited, map);
+        int crushDepth = buf.readVarInt();
+        var reputations = new EnumMap<CampaignFaction, Integer>(CampaignFaction.class);
+        for (CampaignFaction faction : CampaignFaction.values()) {
+            reputations.put(faction, CampaignFaction.clampReputation(buf.readByte()));
+        }
+        return new CampaignStatePacket(current, phase, destination, credits, ids, passed, visited, map, crushDepth, reputations);
     }
     public void handle(Supplier<NetworkEvent.Context> supplier) {
         var ctx = supplier.get();

@@ -113,13 +113,18 @@ public final class MissionCatalog {
                         integer(obj, "minLevelDifficulty"), integer(obj, "maxLevelDifficulty"),
                         string(obj, "spawnType"), string(obj, "fromType"), string(obj, "toType"),
                         string(obj, "mineralItem"), integer(obj, "mineralCount"),
-                        decimal(obj, "handover")));
+                        decimal(obj, "handover"), reputation(obj.getAsJsonObject("reputation"))));
             }
             return List.copyOf(list);
         } catch (Exception e) {
             BarotraumaMod.LOGGER.error("[missions] 读取任务目录失败", e);
             return List.of();
         }
+    }
+
+    private static MissionSpec.ReputationReward reputation(JsonObject obj) {
+        return obj == null ? null : new MissionSpec.ReputationReward(
+                string(obj, "faction"), integer(obj, "amount"), integer(obj, "opposing"));
     }
 
     private static String string(JsonObject obj, String key) {

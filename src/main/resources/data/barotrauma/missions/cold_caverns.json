@@ -3,6 +3,7 @@
   "specs": [
     {
       "id": "cargochemicals",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "CARGO",
       "text": "cargochemicals",
       "nameZh": "化学品运输",
@@ -59,6 +60,7 @@
     },
     {
       "id": "cargoconstructionminerals",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "CARGO",
       "text": "cargoconstructionminerals",
       "nameZh": "矿业中心建材运输",
@@ -101,6 +103,7 @@
     },
     {
       "id": "cargomeditems",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "CARGO",
       "text": "cargomeditems",
       "nameZh": "医疗物资运输",
@@ -157,6 +160,7 @@
     },
     {
       "id": "cargovolatilecompoundn",
+      "reputation": {"faction": "separatists", "amount": 5, "opposing": -5},
       "kind": "CARGO",
       "text": "cargovolatilecompoundn",
       "nameZh": "易爆货物",
@@ -409,6 +413,7 @@
     },
     {
       "id": "pyromorphitecollection",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "MINERAL",
       "text": "pyromorphitecollection",
       "nameZh": "开采磷氯铅矿",
@@ -426,6 +431,7 @@
     },
     {
       "id": "quartzcollection",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "MINERAL",
       "text": "quartzcollection",
       "nameZh": "开采石英",
@@ -499,6 +505,7 @@
     },
     {
       "id": "uraniumcollection_small",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "MINERAL",
       "text": "uraniumcollection_small",
       "nameZh": "开采铀矿",
@@ -558,6 +565,7 @@
     },
     {
       "id": "salvageartifactcave",
+      "reputation": {"faction": "location", "amount": 2, "opposing": -2},
       "kind": "SALVAGE",
       "text": "salvagethermalartifactcave",
       "nameZh": "打捞一件异星遗物",

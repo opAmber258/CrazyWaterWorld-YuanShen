@@ -9,6 +9,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderGuiEvent;
+import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -39,7 +40,7 @@ public final class CampaignClient {
 
     static String locationName(int id) {
         MapNode node = state == null ? CampaignMap.node(id) : state.node(id);
-        return node == null ? "#" + id : node.displayName().getString();
+        return node == null ? "#" + id : CampaignLocalText.name(node).getString();
     }
 
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
@@ -53,6 +54,16 @@ public final class CampaignClient {
             else if (mc.screen == null && available()) mc.setScreen(new CampaignMapScreen());
         }
     }
+    @SubscribeEvent public static void openCampaignInfo(InputEvent.Key event) {
+        var mc = Minecraft.getInstance();
+        if (event.getAction() == GLFW.GLFW_PRESS && event.getKey() == GLFW.GLFW_KEY_TAB
+                && mc.screen == null && state != null && mc.player != null && mc.player.isAlive()
+                && !mc.player.isSpectator() && mc.level != null
+                && mc.level.dimension().equals(ModDimensions.THE_DEEP)) {
+            mc.setScreen(new CampaignReputationScreen(null));
+        }
+    }
+
     public static boolean available() {
         var mc = Minecraft.getInstance();
         return state != null && state.phase() == RoundPhase.AT_NODE
@@ -65,7 +76,7 @@ public final class CampaignClient {
         var node = state.node(state.current());
         if (node == null) return;
         Component hint = Component.translatable("campaign.barotrauma.prompt", OPEN_MAP.getTranslatedKeyMessage(),
-                node.displayName());
+                CampaignLocalText.name(node));
         var g = event.getGuiGraphics();
         int w = mc.getWindow().getGuiScaledWidth();
         int y = 7;
