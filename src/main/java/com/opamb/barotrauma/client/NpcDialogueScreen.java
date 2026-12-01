@@ -112,7 +112,7 @@ public final class NpcDialogueScreen extends ScaledScreen {
         if (packet.phase() != NpcDialoguePacket.GREETING) {
             for (Mission mission : missions()) {
                 String dest = missionDestination(mission);
-                String row = "#" + mission.id + " " + CampaignMapScreen.missionName(mission)
+                String row = CampaignMapScreen.missionName(mission)
                         + (dest.isBlank() ? "" : " → " + dest)
                         + " · " + CampaignMapScreen.missionReward(mission);
                 for (var wrapped : font.split(Component.literal(row), maxWidth)) {

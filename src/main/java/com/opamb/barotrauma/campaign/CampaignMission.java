@@ -10,8 +10,11 @@ package com.opamb.barotrauma.campaign;
  */
 public final class CampaignMission {
 
-    /** 一趟最多几条任务。 */
+    /** 已有包和存档可以携带的任务数量上限。 */
     public static final int LIMIT = 3;
+
+    /** 1.15.33.2 新战役默认的普通任务勾选上限。 */
+    public static final int DEFAULT_SELECTION_LIMIT = 2;
 
     private CampaignMission() {
     }

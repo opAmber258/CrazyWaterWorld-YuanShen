@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.campaign;
 
 import com.opamb.barotrauma.data.MissionSavedData;
+import com.opamb.barotrauma.world.DockingBay;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -18,12 +19,13 @@ import java.util.Set;
 public final class CampaignState extends SavedData {
 
     public static final String NAME = "barotrauma_campaign";
-    /** 原版战役初始资金 2,500 马克；先作为设计默认值。 */
-    private static final int INITIAL_CREDITS = 2500;
+    /** 1.15.33.2 中等启动资金减去现有起始艇儒艮号的船价。 */
+    private static final int INITIAL_CREDITS = 8500 - 5000;
 
     private int currentNode = CampaignMap.START_NODE;
     private int credits = INITIAL_CREDITS;
     private int roundsCompleted;
+    private int worldSteps;
     private long roundSerial;
     private java.util.List<String> selectedMissions = java.util.List.of();
     private final Set<Integer> visited = new LinkedHashSet<>();
@@ -101,6 +103,19 @@ public final class CampaignState extends SavedData {
         return reputation.getOrDefault(faction, faction.initialReputation());
     }
 
+    /** 地点声望读取当前统治派系，和 1.15.33.2 的 Location.Reputation 一致。 */
+    public int locationReputation(MapNode location) {
+        CampaignFaction faction = CampaignFaction.fromId(location.faction());
+        return faction == null ? 0 : reputation(faction);
+    }
+
+    @Nullable
+    public MapNode currentStation(DockingBay.Site site) {
+        MapNode location = node(currentNode);
+        return location != null && location.type() == NodeType.OUTPOST
+                && site != null && site.equals(CampaignManager.currentSite(this)) ? location : null;
+    }
+
     public java.util.Map<CampaignFaction, Integer> factionReputations() {
         var values = new java.util.EnumMap<CampaignFaction, Integer>(CampaignFaction.class);
         for (CampaignFaction faction : CampaignFaction.values()) values.put(faction, reputation(faction));
@@ -125,6 +140,18 @@ public final class CampaignState extends SavedData {
 
     public int roundsCompleted() {
         return roundsCompleted;
+    }
+
+    public int worldSteps() { return worldSteps; }
+
+    void progressWorld(int steps) {
+        if (steps <= 0) return;
+        worldSteps = saturatedAdd(worldSteps, steps);
+        for (CampaignFaction faction : CampaignFaction.values()) {
+            int value = reputation(faction);
+            if (value < -50) changeReputation(faction, Math.min(steps, -50 - value));
+        }
+        setDirty();
     }
 
     long roundSerial() { return roundSerial; }
@@ -277,6 +304,7 @@ public final class CampaignState extends SavedData {
         tag.putInt("currentNode", currentNode);
         tag.putInt("credits", credits);
         tag.putInt("roundsCompleted", roundsCompleted);
+        tag.putInt("worldSteps", worldSteps);
         tag.putLong("roundSerial", roundSerial);
         tag.putIntArray("visited", visited.stream().mapToInt(Integer::intValue).toArray());
         tag.putLongArray("passed", passed.stream().mapToLong(Long::longValue).toArray());
@@ -292,6 +320,7 @@ public final class CampaignState extends SavedData {
                 ? tag.getInt("currentNode") : CampaignMap.START_NODE;
         credits = Math.max(0, tag.getInt("credits"));
         roundsCompleted = Math.max(0, tag.getInt("roundsCompleted"));
+        worldSteps = tag.contains("worldSteps") ? Math.max(0, tag.getInt("worldSteps")) : roundsCompleted;
         roundSerial = tag.getLong("roundSerial");
         visited.clear();
         for (int id : tag.getIntArray("visited")) {

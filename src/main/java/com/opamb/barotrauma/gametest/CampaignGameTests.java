@@ -179,8 +179,8 @@ public final class CampaignGameTests {
                 new GameProfile(UUID.randomUUID(), "CampaignBuyer"));
         new ServerGamePacketListenerImpl(deep.getServer(), new Connection(PacketFlow.SERVERBOUND), buyer);
         buyer.setPos(merchant.position());
-        String suitId = ModItems.GLASS_DIVING_SUIT.getId().toString();
-        StoreService.handle(buyer, new StoreActionPacket(StoreActionPacket.BUY,
+        String suitId = ModItems.DIVING_SUIT.getId().toString();
+        StoreService.handle(buyer, new StoreActionPacket(merchant.getId(), StoreActionPacket.BUY,
                 List.of(new StoreActionPacket.Line(suitId, 0, 1)), false));
         int creditsAfterPurchase = state.credits();
         helper.assertTrue(creditsAfterPurchase < initialCredits && StoreDeliverySavedData.get(deep)
@@ -202,7 +202,7 @@ public final class CampaignGameTests {
                 "从报价离港后没有实际装载合同货物");
         var purchased = deep.getEntitiesOfClass(ItemEntity.class,
                 new AABB(VsPilot.shipPosition(), VsPilot.shipPosition()).inflate(32),
-                item -> item.getItem().is(ModItems.GLASS_DIVING_SUIT.get()));
+                item -> item.getItem().is(ModItems.DIVING_SUIT.get()));
         helper.assertTrue(purchased.size() == 1, "购买的潜水服没有送到船上，或重复送货");
         var expiredCrate = MissionCargo.createCrate(cargo, MissionCargo.manifestFor(cargo));
         Vec3 atSea = VsPilot.shipPosition().add(64, 0, 0);
@@ -226,7 +226,10 @@ public final class CampaignGameTests {
         helper.assertTrue(MissionCargo.countDeliveredOffline(deep, cargo) == cargo.cargoTotal(),
                 "持单者离线后船上货物发生变化");
 
-        moveShipNear(helper, deep, entrance);
+        var entranceCore = DockingBay.dockCore(entrance, StarterSub.layout(deep));
+        Vec3 shipCore = VsPilot.shipPosition().add(VsPilot.shipCoreOffset());
+        helper.assertTrue(Math.hypot(shipCore.x - entranceCore.getX(), shipCore.z - entranceCore.getZ()) > 16,
+                "快捷对接必须从目标入口的正常对接距离外开始");
         Vec3 boarding = com.opamb.barotrauma.ship.vs.VsState.boardingPositions(deep, 1).get(0);
         var rider = new ServerPlayer(deep.getServer(), deep,
                 new GameProfile(UUID.randomUUID(), "DockingTest"));
@@ -237,15 +240,18 @@ public final class CampaignGameTests {
         swimmer.setPos(boarding.add(80, 0, 0));
         deep.addNewPlayer(swimmer);
         try {
+            var source = rider.createCommandSourceStack().withPermission(2).withSuppressedOutput();
+            var commands = deep.getServer().getCommands();
+            String shortcut = "/barotrauma campaign verify approach";
             var active = com.opamb.barotrauma.ship.vs.VsState.queryActiveShipId(deep);
             com.opamb.barotrauma.ship.vs.VsServerDrag.keepDragged(deep, rider, active);
             deep.setBlockAndUpdate(stationCore, Blocks.GOLD_BLOCK.defaultBlockState());
-            String blocked = VsPilot.dock(deep);
-            helper.assertTrue(blocked.startsWith("泊位被挡住") && VsPilot.hasShip() && state.round().isDiving()
-                    && deep.getBlockState(stationCore).is(Blocks.GOLD_BLOCK), "受阻靠泊不应拆船或推进战役：" + blocked);
+            helper.assertTrue(commands.performPrefixedCommand(source, shortcut) == 0
+                    && VsPilot.hasShip() && state.round().isDiving()
+                    && deep.getBlockState(stationCore).is(Blocks.GOLD_BLOCK), "受阻靠泊不应拆船或推进战役");
             deep.removeBlock(stationCore, false);
-            String message = VsPilot.dock(deep);
-            helper.assertTrue(!VsPilot.hasShip(), "载人靠泊失败：" + message);
+            helper.assertTrue(commands.performPrefixedCommand(source, shortcut) == 1 && !VsPilot.hasShip(),
+                    "航段内快捷靠泊失败");
             helper.assertTrue(rider.position().distanceTo(Vec3.atCenterOf(stationCore)) < 24,
                     "乘员没有落到 B 站船内：" + rider.position());
             helper.assertTrue(swimmer.position().distanceTo(Vec3.atCenterOf(stationCore)) < 24,

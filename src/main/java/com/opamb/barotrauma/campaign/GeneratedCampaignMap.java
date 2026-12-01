@@ -192,7 +192,8 @@ public final class GeneratedCampaignMap {
                     neighbors.getOrDefault(id, List.of()), type, point.zone(),
                     nameId.toLowerCase(java.util.Locale.ROOT).matches("locationname\\.(generic|city|alien)\\.\\d+")
                             ? nameFormats.getOrDefault(id, -1) : -1,
-                    gateFactions.getOrDefault(id, initialFaction(seed, savedId, type))));
+                    gateFactions.getOrDefault(id, initialFaction(seed, savedId, type,
+                            startNeighbors.contains(id)))));
         }
 
         Map<Integer, MapNode> byId = new HashMap<>();
@@ -216,9 +217,10 @@ public final class GeneratedCampaignMap {
         return new GeneratedCampaignMap(seed, nodes, edges);
     }
 
-    private static String initialFaction(String seed, int id, String type) {
+    private static String initialFaction(String seed, int id, String type, boolean startsAdjacent) {
         if (id == 0 || type.equals("uusi-turcu") || type.equals("newiapetus")) return "coalition";
         if (type.equals("none") || type.equals("abandoned") || type.equals("endlocation")) return "none";
+        if (startsAdjacent) return "coalition";
         // Keep affiliation rolls separate from the existing saved map's layout and names.
         return new CampaignRandom(seed + ":outpost:" + id).nextDouble() < 0.6 ? "coalition" : "separatists";
     }

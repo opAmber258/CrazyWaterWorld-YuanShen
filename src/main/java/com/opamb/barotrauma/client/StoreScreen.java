@@ -88,7 +88,8 @@ public final class StoreScreen extends ScaledScreen {
     /** 服务端发来商店快照：已经打开就刷新（并清空购物车），否则新开界面。 */
     public static void receive(StoreStatePacket packet) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen instanceof StoreScreen screen) {
+        if (minecraft.screen instanceof StoreScreen screen
+                && screen.state.merchantEntityId() == packet.merchantEntityId()) {
             screen.state = packet;
             screen.buyCart.clear();
             screen.sellCart.clear();
@@ -771,7 +772,7 @@ public final class StoreScreen extends ScaledScreen {
         awaitingState = true;
         submitUnknown = false;
         awaitingSince = System.currentTimeMillis();
-        ModNetwork.sendToServer(new StoreActionPacket(action, lines, deliver));
+        ModNetwork.sendToServer(new StoreActionPacket(state.merchantEntityId(), action, lines, deliver));
     }
 
     @Override

@@ -14,6 +14,7 @@ import com.opamb.barotrauma.ship.MachineCount;
 import com.opamb.barotrauma.ship.ShipSimulation;
 import com.opamb.barotrauma.ship.ShipState;
 import com.opamb.barotrauma.world.OceanEnvironment;
+import com.opamb.barotrauma.world.DockingBay;
 import com.opamb.barotrauma.world.StarterSub;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -3167,6 +3168,15 @@ public final class VsPilot {
      * @param force 调试命令用：不做距离判定、不吸附码头，按当前位置拆回。
      */
     public static String dock(ServerLevel level, boolean force) {
+        return dock(level, force, null);
+    }
+
+    /** 验收指令指定当前航次入口，跳过距离检查，仍走普通站区转场与结算。 */
+    public static String dockAtCampaignEntrance(ServerLevel level, DockingBay.Site entrance) {
+        return dock(level, false, entrance);
+    }
+
+    private static String dock(ServerLevel level, boolean force, @Nullable DockingBay.Site entrance) {
         if (ship == null) {
             return "现在没有物理船";
         }
@@ -3225,28 +3235,25 @@ public final class VsPilot {
             }
         }
         // 0) 靠泊判定：必须把船开到某个哨站对接口附近；靠泊时吸附到码头标准位。
-        com.opamb.barotrauma.world.DockingBay.Site dockSite = null;
-        com.opamb.barotrauma.world.DockingBay.Site berth = null;
+        DockingBay.Site dockSite = entrance;
+        DockingBay.Site berth = null;
         if (!force) {
             if (oldCore == null) return "找不到船核心，无法恢复泊位";
-            if (oldCoreWorld == null) {
-                return "不知道船核心在哪，无法判断靠泊位置";
-            }
-            // 站点查找/距离检查必须用旋转后的真实核心位置：偏航 180° 时
-            // “未旋转核心 + 平移”与真实位置能差 2·cu，实际已经贴到对接口也会被判太远。
-            BlockPos checkCore = BlockPos.containing(oldCoreWorld);
-            dockSite = com.opamb.barotrauma.world.DockingBay.siteAt(checkCore.getX(), checkCore.getZ());
             if (dockSite == null) {
-                return "离哨站太远：把船开到哨站对接口附近再靠泊";
-            }
-            BlockPos dockCore = com.opamb.barotrauma.world.DockingBay.dockCore(
-                    dockSite, StarterSub.layout(level));
-            double horizontal = Math.hypot(checkCore.getX() - dockCore.getX(),
-                    checkCore.getZ() - dockCore.getZ());
-            if (horizontal > 16.0D || Math.abs(checkCore.getY() - dockCore.getY()) > 6) {
-                return String.format(Locale.ROOT,
-                        "离对接口太远（水平 %.1f 格 / 高度差 %d 格），开到对接口 16 格内再靠泊",
-                        horizontal, Math.abs(checkCore.getY() - dockCore.getY()));
+                // 普通对接使用旋转后的真实核心坐标，否则偏航时距离会算错。
+                BlockPos checkCore = BlockPos.containing(oldCoreWorld);
+                dockSite = DockingBay.siteAt(checkCore.getX(), checkCore.getZ());
+                if (dockSite == null) {
+                    return "离哨站太远：把船开到哨站对接口附近再靠泊";
+                }
+                BlockPos entranceCore = DockingBay.dockCore(dockSite, StarterSub.layout(level));
+                double horizontal = Math.hypot(checkCore.getX() - entranceCore.getX(),
+                        checkCore.getZ() - entranceCore.getZ());
+                if (horizontal > 16.0D || Math.abs(checkCore.getY() - entranceCore.getY()) > 6) {
+                    return String.format(Locale.ROOT,
+                            "离对接口太远（水平 %.1f 格 / 高度差 %d 格），开到对接口 16 格内再靠泊",
+                            horizontal, Math.abs(checkCore.getY() - entranceCore.getY()));
+                }
             }
             level.getChunkAt(dockSite.at(level, 0, -68, 0));
             if (!com.opamb.barotrauma.world.DockingBay.hasBerth(level, dockSite)) {
@@ -3262,11 +3269,10 @@ public final class VsPilot {
                 if (!com.opamb.barotrauma.world.DockingBay.hasBerth(level, berth)) {
                     return "站区的对接设施未就绪";
                 }
-                dockCore = com.opamb.barotrauma.world.DockingBay.dockCore(
-                        berth, StarterSub.layout(level));
             } else if (com.opamb.barotrauma.world.CampaignLevels.isEntrance(dockSite)) {
                 return "这个入口不属于当前航次";
             }
+            BlockPos dockCore = DockingBay.dockCore(berth, StarterSub.layout(level));
             dx = dockCore.getX() - oldCore.getX();
             dy = dockCore.getY() - oldCore.getY();
             dz = dockCore.getZ() - oldCore.getZ();

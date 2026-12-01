@@ -42,7 +42,7 @@ edges:
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-11-30
+last_updated: 2026-12-01
 ---
 
 # Session Bootstrap
@@ -72,6 +72,8 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 这是随 Git 分享的开工阅读入口，不是自动通知；合作者获取包含本提醒的提交后才能看到。
 
 ## Current Project State
+
+- **站点服务与合同（第 3 轮，阶段通过，待补正常航程、重登和联机验收）**。站型与统治派系用于海图、服务 NPC、商人价格和合同条件。新合同独立保存模板和目的节点，历史数字 ID 兼容。协议 61。单人快捷对接已实测，76 马克差额已定位到恢复采购前的检查点。原作 1.15.33.2 核对及账目见 [本轮记录](../docs/ROUND_3_STATIONS_SERVICES_MISSIONS.md)，剩余实机验收见 [双客户端步骤](../docs/ROUND_3_ACCEPTANCE.md#双客户端正常航程与重登)。
 
 - **普通锤头煞撞船**。用船芯定位船，只要正前方有可达外板即可起冲。起冲前用整身扫掠确认至船板的路线，再在最多 12 格的助跑距离内逐刻加速；近板找角度时按慢游处理。撞上完整板时卸去朝板的速度，保留沿板余速，躯干领转时游速方向每刻最多转 6°，沿弧线向外退开，击穿残板后可继续顶入破口，受阻当刻即可接入撤退。结构撞击由同一冷却门控制，脱困后接续新的撤退方向，读档恢复冷却中的撤退方向。冷却期间撤退和脱困路线受离船方向约束，VS2 船用当前船位更新。普通追船的前行和转向同时被船板挡住时直接脱困。起冲与命中共用同一个头部接触扫掠。撞前受阻时保持朝向，横移或倒游找空间。三节尾骨随实移距离摆动。四根爪臂各有两节受限关节，服务端按加速度、转身和撞击更新并同步给渲染器。船边有障碍时使用扫掠和脱困。见[原作与实测](../PLAN.md#2026-11-28-普通锤头煞撞船行为复核)。
 - **锤头煞尸体**。死亡后保留实体和四格物品栏，右键打开，默认 G 键抓放（可改键，松手时无需对准尸体，协议 52）。拖拽从点到的身体部位拉动尸体，死亡时保留余速，头尾短暂反向屈动后松弛，四根爪臂继续按惯性衰减；尸体保留贴图原色。沉降和拖拽使用整身地形与船壳碰撞。尸体物品随存档保存，旧尸体的 `CorpseLoot` 自动迁移。任务锤头煞随远征结束清理。

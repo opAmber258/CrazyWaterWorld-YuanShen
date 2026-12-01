@@ -71,6 +71,27 @@ public final class Mission {
         this.deadlineTicks = Math.max(0L, deadlineTicks);
     }
 
+    private static final int TEMPLATE_BITS = 8;
+    private static final int TEMPLATE_MASK = (1 << TEMPLATE_BITS) - 1;
+
+    public static int templateId(int contractId) { return contractId & TEMPLATE_MASK; }
+
+    public static int contractSerial(int contractId) { return contractId >>> TEMPLATE_BITS; }
+
+    public static int contractId(int serial, int templateId) {
+        if (serial <= 0 || serial > Integer.MAX_VALUE >>> TEMPLATE_BITS
+                || templateId <= 0 || templateId > TEMPLATE_MASK) {
+            throw new IllegalArgumentException("Invalid contract identity");
+        }
+        return serial << TEMPLATE_BITS | templateId;
+    }
+
+    public Mission instantiate(int contractId) {
+        Mission mission = new Mission(contractId, type, target, radius, reward, deadlineTicks);
+        mission.setMineral(mineralItem, mineralCount, mineralHandover);
+        return mission;
+    }
+
     public State state() {
         return state;
     }

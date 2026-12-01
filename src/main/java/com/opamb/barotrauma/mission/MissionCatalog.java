@@ -11,7 +11,9 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 寒冷深穴任务目录：把原版 Missions.xml 里该群系能出的任务全部登记下来，
@@ -23,20 +25,10 @@ public final class MissionCatalog {
 
     private static final String RESOURCE = "/data/barotrauma/missions/cold_caverns.json";
 
-    /**
-     * 当前终端实际发布的货运条目：4 条有代表性的（化学品/医疗/建材/挥发性炸药），
-     * 箱型、每箱报酬、箱内清单见 {@link CargoManifest}。其余仍在目录里登记。
-     */
-    private static final Set<String> CARGO_OFFERS = Set.of(
-            "cargochemicals", "cargomeditems", "cargoconstructionminerals",
-            "cargovolatilecompoundn");
-
-    /**
-     * 当前终端实际发布的采矿条目：原版寒冷深穴起始集（mainpath）的 3 条。
-     * 其余矿物任务仍在目录里登记，等矿脉贴图/地形齐了再打开。
-     */
-    private static final Set<String> MINERAL_OFFERS = Set.of(
-            "quartzcollection", "pyromorphitecollection", "uraniumcollection_small");
+    /** 数字 ID 已写入历史存档和货箱。按首次发布时的绑定追加新项。 */
+    private static final List<String> SAVED_TEMPLATE_IDS = List.of(
+            "cargochemicals", "cargoconstructionminerals", "cargomeditems", "cargovolatilecompoundn",
+            "salvageartifactcave", "pyromorphitecollection", "quartzcollection", "uraniumcollection_small");
 
     private static final List<MissionSpec> SPECS = load();
     private static final List<MissionSpec> OFFERS = buildOffers();
@@ -49,43 +41,28 @@ public final class MissionCatalog {
         return SPECS;
     }
 
-    /** 终端实际发布的任务：依赖已实装且地形要求为 none/cave。 */
+    /** 可从存档解析的历史合同模板。正常发布由站点检查模板可用性。 */
     public static List<MissionSpec> offers() {
         return OFFERS;
     }
 
     /** 按任务 id（1 起）取终端发布的条目；越界返回 null。 */
-    public static MissionSpec offer(int oneBasedId) {
-        int index = oneBasedId - 1;
+    public static MissionSpec offer(int contractId) {
+        if (contractId <= 0) return null;
+        int index = Mission.templateId(contractId) - 1;
         return index >= 0 && index < OFFERS.size() ? OFFERS.get(index) : null;
     }
 
     private static List<MissionSpec> buildOffers() {
-        List<MissionSpec> out = new ArrayList<>();
-        List<MissionSpec> minerals = new ArrayList<>();
-        for (MissionSpec spec : SPECS) {
-            if (!spec.implemented()) {
-                continue;
-            }
-            String spawn = spec.spawnType() == null ? "none" : spec.spawnType().toLowerCase();
-            if (!spawn.equals("none") && !spawn.equals("cave")) {
-                continue;
-            }
-            if (spec.kind() == MissionKind.CARGO && !CARGO_OFFERS.contains(spec.id())) {
-                continue;
-            }
-            if (spec.kind() == MissionKind.MINERAL) {
-                if (MINERAL_OFFERS.contains(spec.id())) {
-                    // 采矿报价追加到列表末尾：PoiNetwork 按列表顺序发数字 id，
-                    // 插在中间会让旧存档已有任务的 id 整体后移、绑定到错误模板。
-                    minerals.add(spec);
-                }
-                continue;
-            }
-            out.add(spec);
+        Map<String, MissionSpec> byId = SPECS.stream()
+                .collect(Collectors.toMap(MissionSpec::id, Function.identity()));
+        List<MissionSpec> ordered = new ArrayList<>();
+        for (String id : SAVED_TEMPLATE_IDS) {
+            MissionSpec spec = byId.get(id);
+            if (spec == null) throw new IllegalStateException("Missing saved mission template: " + id);
+            ordered.add(spec);
         }
-        out.addAll(minerals);
-        return List.copyOf(out);
+        return List.copyOf(ordered);
     }
 
     private static List<MissionSpec> load() {
