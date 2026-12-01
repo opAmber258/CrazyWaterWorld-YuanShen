@@ -31,6 +31,7 @@ public enum TerrainTemplate {
             case BASIC -> (LevelSelector.mix(seed, 391) & 1L) == 0L ? CANYON : OPEN_SEA;
             case ADVANCED -> OPEN_SEA;
             case OUTPOST -> LEGACY;
+            default -> throw new IllegalArgumentException("尚无三维地形模板：" + type.id());
         };
     }
 }

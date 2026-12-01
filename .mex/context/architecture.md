@@ -74,6 +74,7 @@ mex:
 - **`event/`** — `DeepSeaEvents`（登录、命令、自检）、`UnderwaterSurvival`（空气海域的氧气/溺水）。
 - **`mission/` + `campaign/`** — 站务员 NPC（`NpcEntity`/`MissionNpc`）右键对话：`NpcTalkPacket` 请求活儿，服务端按站点发最多 3 条报价（任务模板 → 相邻目的地），`NpcDialoguePacket` 回任务列表；`MissionSavedData` 按站点保存报价与进行中任务，未接的留站、离站后重新靠泊刷新、完成复位可再发；`CampaignMapScreen` 只列当前站去所选目的地的报价并勾选；`MissionCargo` 把真箱子装进 `crate_shelf`（装配后的货架按船坞偏移读取），无货架时在玩家进艇后于脚边生成散箱，靠泊目的站按 98% 结算并清货；`MissionStatePacket` 下发当前站报价 + 进行中任务目的地，协议 8。
 
+- **海图与航段**。新档首登按世界种子生成并保存六带 `GeneratedCampaignMap`，节点、边与边的预设在 NBT 保留，协议 57 交给客户端。服务端根据同一份图校验出航、锁定状态和三维地形支持，`CampaignLevels` 为生成边分配独立海域，读档按保存的航段复用端点与地形。固定 13 节点、17 条边的旧图显式保留历史槽位。实际到另一端记无向边通过记录。见[原作证据和复测](../../docs/CAMPAIGN_MAP_GENERATION.md)。
 - **首航死亡与恢复**。船和在途航段由 `VsPilot` 在正常重启后认领。合同的签发 UUID 随箱和航次保存，起点返港关闭本趟合同。`CampaignSpectating` 确认阵亡后用 Forge 克隆及旁观模式承载死亡到恢复的过程，由服务端管理重生决定、轮次间恢复与团灭终止。协议 55 同步死因、船员列表和倒计时。单人结算在哨站与航段共用 1 秒整屏淡入，船员条目依次出现。联机倒计时在深度下方，打开聊天时在聊天界面绘制完成后画一次；C 打开船员列表，镜头可定位于船员的一次坐标，跟随潜艇只使用艇速。单人和局域网房主从 `CampaignCheckpoint` 恢复上一份完整存档，需等内置服释放锁。专用服结算后的完整回档与 AI 接管仍待接入。见[首航回归](../../docs/FIRST_VOYAGE.md)。
 
 ## External Dependencies
@@ -95,3 +96,7 @@ mex:
 - **没有服务端渲染**：所有画面都在 `client/`，服务端只发数据包。
 - **手电筒和炮灯照明**：手电筒在服务端消耗电池，并用玩家实体数据同步亮灯位置和低电标志。客户端在水体和手部渲染前处理两种光锥，复用世界画面的颜色、深度和实际投影矩阵。手电筒射程为 12 格，炮灯射程为 50 格。自己的手电发光时关闭贴身微光。固定舱灯仍由 Minecraft 方块亮度和可选的 Colorful Lighting 传播颜色。
 - 外海的表面照明交给海雾处理，近处水体散射在海雾之后叠加，并以原始场景深度为终点。
+
+战役海图的绘制与交互见 [战役海图绘制与交互](../../docs/CAMPAIGN_CHART_UI.md)。`CampaignMapScreen` 管理选择和提交，`CampaignChart` 统一地图投影、雾层、航线与命中。驾驶台、快捷键及站务员通过 `CampaignClient.available` 读取服务端阶段，只在 `AT_NODE` 打开海图。
+
+靠泊和无人出口共用 `CampaignManager.canFinishPassage`，以可转场的艇和存活船员为条件。随船玩家的位置由 `VsPilot` 的逆变换还原，其他存活玩家通过场景恢复进入下一轮。驾驶台协议 58 分开提交对接和驶出。站点航标与声纳回波共用 `SonarScope` 投影。见[对接、无人出口与站标复查](../../docs/FIRST_VOYAGE.md#对接无人出口与站标复查)。

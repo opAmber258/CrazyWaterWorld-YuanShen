@@ -36,7 +36,7 @@ public final class HammerheadEncounters {
                 || level.getDifficulty() == Difficulty.PEACEFUL) return;
         CampaignState campaign = CampaignState.get(level);
         RoundState round = campaign.round();
-        if (!round.isDiving() || !round.connection() || !eligible(round.levelType(), round.levelDifficulty())
+        if (!round.isDiving() || !round.connection() || !eligible(round.levelType(), (int) round.levelDifficulty())
                 || level.getGameTime() < round.nextHammerheadEvent()) return;
         RoutePath path = MissionInstance.activePath();
         Vec3 ship = VsPilot.shipPosition(level);

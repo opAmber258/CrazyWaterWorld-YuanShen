@@ -196,8 +196,8 @@ public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode
             } else {
                 target = com.opamb.barotrauma.world.CampaignLevels.destinationExit(round);
             }
-            var node = com.opamb.barotrauma.campaign.CampaignMap.node(round.destination());
-            String label = node == null ? "目的站" : node.name();
+            var node = state.node(round.destination());
+            String label = node == null ? "目的站" : sonarName(node);
             var path = com.opamb.barotrauma.world.MissionInstance.activePath();
             boolean canyon = round.terrain() == com.opamb.barotrauma.world.level.TerrainTemplate.CANYON;
             int distance = canyon && path != null ? (int) path.distanceRemaining(Vec3.atCenterOf(base),
@@ -213,6 +213,10 @@ public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode
         }
     }
 
+    private static String sonarName(com.opamb.barotrauma.campaign.MapNode node) {
+        return node.generated() ? "#" + node.id() : node.name();
+    }
+
     /**
      * 最近哨站的靠泊判定，和 {@code VsPilot.dock} 完全同一套坐标：
      * 站点中心 + 该布局的核心偏移（新布局「儒艮号」是 +6,0，旧小艇是 +1,−3）。
@@ -222,7 +226,8 @@ public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode
             int exit = com.opamb.barotrauma.campaign.CampaignManager.exitAt(
                     level, com.opamb.barotrauma.ship.vs.VsPilot.shipPosition());
             if (exit >= 0) {
-                return new Dock(3, 0, com.opamb.barotrauma.campaign.CampaignMap.node(exit).name());
+                var node = com.opamb.barotrauma.campaign.CampaignState.get(level).node(exit);
+                return new Dock(3, 0, node == null ? "#" + exit : sonarName(node));
             }
         }
         com.opamb.barotrauma.world.DockingBay.Site site =

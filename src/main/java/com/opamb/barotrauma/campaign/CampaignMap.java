@@ -26,9 +26,8 @@ import java.util.List;
 public final class CampaignMap {
 
     public static final int START_NODE = 0;
-    /** 本机原作 1.13.5.0 MapGenerationParameters.xml，完整地图不是 GUI 面板尺寸。 */
-    public static final int MAP_WIDTH = 8000;
-    public static final int MAP_HEIGHT = 800;
+    public static final int MAP_WIDTH = CampaignMapGeometry.WIDTH;
+    public static final int MAP_HEIGHT = CampaignMapGeometry.HEIGHT;
     /** M1 手工首群系裁剪范围，非宣称原作首群系固定宽度。 */
     public static final int VIEW_WIDTH = 1200;
     public static final int DEEP_OUTPOST_NODE = 4;
@@ -48,6 +47,8 @@ public final class CampaignMap {
             new MapNode(11, NodeType.OUTPOST, "冰臼前哨", new BlockPos(1000, -600, 180), List.of(4, 9)),
             new MapNode(12, NodeType.OUTPOST, "暗流站", new BlockPos(1000, -640, -180), List.of(4, 10))
     );
+
+    private static final int EDGE_COUNT = NODES.stream().mapToInt(node -> node.neighbors().size()).sum() / 2;
 
     private CampaignMap() {
     }
@@ -71,6 +72,20 @@ public final class CampaignMap {
     public static boolean connects(int from, int to) {
         MapNode node = node(from);
         return node != null && isValid(to) && node.connectsTo(to);
+    }
+
+    public static int edgeCount() {
+        return EDGE_COUNT;
+    }
+
+    public static long edgeKey(int from, int to) {
+        return ((long) Math.min(from, to) << 32) | Integer.toUnsignedLong(Math.max(from, to));
+    }
+
+    public static boolean isEdge(long key) {
+        int first = (int) (key >>> 32);
+        int second = (int) key;
+        return first < second && connects(first, second);
     }
 
     public static List<Integer> neighbors(int id) {

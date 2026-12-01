@@ -143,12 +143,17 @@ class SonarScopeTest {
     }
 
     @Test
-    void stationUsesHorizontalBearingInsteadOfOrbitProjection() {
+    void stationBelowTheBoatTracksTheEchoProjectionAsTheScopeTilts() {
         SonarScope scope = new SonarScope(121);
-        Vec3 north = new Vec3(0, -72, 420);
-        assertEquals(new SonarScope.NavMarker(0, -114, true), scope.stationMarker(north, -1, 0, 96));
-        assertEquals(new SonarScope.NavMarker(0, 114, true), scope.stationMarker(north, 1, 0, 96));
-        assertFalse(scope.stationMarker(new Vec3(0, -2, 20), -1, 0, 96).onRim());
+        Vec3 station = new Vec3(0, -32, 24);
+        float[] topDown = {0, -1, 0, 1, 0, 0, 0, 0, 1};
+        for (float[] view : List.of(FORWARD_Z, topDown)) {
+            SonarScope.NavMarker projected = scope.stationMarker(station, view, CAMERA, 96);
+            int[] echo = scope.marker(station, view, CAMERA);
+            assertFalse(projected.onRim());
+            assertArrayEquals(echo, new int[]{projected.x(), projected.y()});
+        }
+        assertTrue(scope.stationMarker(new Vec3(0, -32, 120), topDown, CAMERA, 96).onRim());
     }
 
     @Test

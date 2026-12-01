@@ -13,6 +13,37 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CampaignStateTest {
 
     @Test
+    void passedConnectionRecordsCrossingInEitherDirectionAndSurvivesReload() {
+        var state = new CampaignState();
+        long edge = CampaignMap.edgeKey(0, 1);
+        state.beginTravel(1, 42L);
+        state.finishTravel(0, true);
+        assertTrue(state.passed().isEmpty(), "从起点返港时没有通过整条航线");
+
+        state.beginTravel(1, 84L);
+        state.arrive();
+        state = CampaignState.load(state.save(new CompoundTag()));
+        assertEquals(java.util.Set.of(edge), state.passed());
+
+        state.beginTravel(0, 126L);
+        state.arrive();
+        assertEquals(java.util.Set.of(edge), state.passed(), "返程使用同一条无向边");
+    }
+
+    @Test
+    void olderCampaignHasNoInventedPassageHistory() {
+        var state = new CampaignState();
+        state.beginTravel(1, 42L);
+        state.arrive();
+        CompoundTag legacy = state.save(new CompoundTag());
+        legacy.getCompound("core").remove("passed");
+        var restored = CampaignState.load(legacy);
+        assertEquals(1, restored.currentNode());
+        assertTrue(restored.visited().contains(1));
+        assertTrue(restored.passed().isEmpty());
+    }
+
+    @Test
     @DisplayName("出发后未抵达时回档恢复节点/资金/轮数/阶段")
     void rollbackRestoresBeforeArrival() {
         CampaignState state = new CampaignState();

@@ -25,7 +25,6 @@ import net.minecraft.server.level.ServerPlayer;
 /**
  * {@code /barotrauma campaign ...}：v1 战役骨架的调试与验收命令。
  *
- * <p>只做服务端状态推进；地图/目的地 UI 在下一个里程碑接到任务终端。</p>
  */
 public final class CampaignCommand {
 
@@ -39,7 +38,7 @@ public final class CampaignCommand {
                 .then(Commands.literal("map").executes(CampaignCommand::map))
                 .then(Commands.literal("travel").requires(source -> source.hasPermission(2))
                         .then(Commands.argument("node",
-                                        IntegerArgumentType.integer(0, CampaignMap.nodes().size() - 1))
+                                        IntegerArgumentType.integer(0))
                                 .executes(CampaignCommand::travel)))
                 .then(Commands.literal("arrive").requires(source -> source.hasPermission(2)).executes(CampaignCommand::arrive))
                 .then(Commands.literal("fail").requires(source -> source.hasPermission(2)).executes(CampaignCommand::fail))
@@ -118,13 +117,13 @@ public final class CampaignCommand {
         }
         CampaignState state = CampaignState.wallet(level);
         source.sendSuccess(() -> Component.literal("== 战役状态 ==").withStyle(ChatFormatting.AQUA), false);
-        source.sendSuccess(() -> Component.literal("当前节点：").append(CampaignManager.name(state.currentNode())), false);
+        source.sendSuccess(() -> Component.literal("当前节点：").append(state.node(state.currentNode()).displayName()), false);
         source.sendSuccess(() -> Component.literal("共享资金：" + state.credits() + " credits"), false);
         source.sendSuccess(() -> {
             var line = Component.literal("阶段：" + state.round().phase());
             if (state.round().phase() == RoundPhase.DIVING) {
                 line.append(Component.literal("（→ "))
-                        .append(CampaignManager.name(state.round().destination()))
+                        .append(state.node(state.round().destination()).displayName())
                         .append(Component.literal("）"));
             }
             return line;
@@ -148,10 +147,10 @@ public final class CampaignCommand {
         }
         CampaignState state = CampaignState.wallet(level);
         source.sendSuccess(() -> Component.literal("== 战役地图（★=当前）==").withStyle(ChatFormatting.AQUA), false);
-        for (MapNode node : CampaignMap.nodes()) {
+        for (MapNode node : state.map() == null ? CampaignMap.nodes() : state.map().nodes()) {
             source.sendSuccess(() -> {
                 var line = Component.literal(node.id() == state.currentNode() ? "★ " : "  ");
-                line.append(CampaignManager.name(node.id()));
+                line.append(node.displayName());
                 line.append(Component.literal((node.type() == NodeType.OUTPOST ? " [前哨站]" : " [航路点]")
                         + " @ " + node.anchor().getX() + "," + node.anchor().getY() + ","
                         + node.anchor().getZ() + " → " + node.neighbors()));

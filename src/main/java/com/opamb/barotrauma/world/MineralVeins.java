@@ -174,8 +174,8 @@ public final class MineralVeins {
         void placeAbyss(RoutePath path) {
             // The voxel terrain has no separate abyss map. Use its deepest exposed seabed.
             int clusters = switch (route.type()) {
-                case BASIC -> 3 + 2 * route.difficulty() / LevelSelector.MAX_DIFFICULTY;
-                case ADVANCED, MAZE -> 10 + 10 * route.difficulty() / LevelSelector.MAX_DIFFICULTY;
+                case BASIC -> 3 + (int) (2 * route.difficulty() / LevelSelector.MAX_DIFFICULTY);
+                case ADVANCED, MAZE -> 10 + (int) (10 * route.difficulty() / LevelSelector.MAX_DIFFICULTY);
                 default -> 0;
             };
             if (clusters == 0) return;

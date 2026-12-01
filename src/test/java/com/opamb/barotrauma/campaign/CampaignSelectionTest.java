@@ -48,7 +48,7 @@ class CampaignSelectionTest {
         var action = new CampaignActionPacket(0,1,List.of("0_1_salvage"));
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         try { action.encode(buf); assertEquals(action,CampaignActionPacket.decode(buf)); } finally { buf.release(); }
-        var state = new CampaignStatePacket(0,RoundPhase.DIVING,1,2500,action.missions());
+        var state = new CampaignStatePacket(0,RoundPhase.DIVING,1,2500,action.missions(), java.util.Set.of(CampaignMap.edgeKey(0, 1)), java.util.Set.of(0), null);
         buf = new FriendlyByteBuf(Unpooled.buffer());
         try { state.encode(buf); assertEquals(state,CampaignStatePacket.decode(buf)); } finally { buf.release(); }
     }

@@ -221,12 +221,6 @@ public final class CampaignGameTests {
         helper.assertTrue(!MissionCargo.isCargo(expiredCrate, cargo), "合同读档后接收了旧箱");
         helper.assertTrue(state.round().levelSeed() == route.seed(), "重试改变了同一条航线的种子");
 
-        deep.setBlockAndUpdate(stationCore, Blocks.GOLD_BLOCK.defaultBlockState());
-        moveShipNear(helper, deep, entrance);
-        String blocked = VsPilot.dock(deep);
-        helper.assertTrue(VsPilot.hasShip() && state.round().isDiving()
-                && deep.getBlockState(stationCore).is(Blocks.GOLD_BLOCK), "受阻靠泊不应拆船或推进战役：" + blocked);
-        deep.removeBlock(stationCore, false);
         int creditsBefore = state.credits();
         int payout = cargo.cargoPayout();
         helper.assertTrue(MissionCargo.countDeliveredOffline(deep, cargo) == cargo.cargoTotal(),
@@ -239,19 +233,30 @@ public final class CampaignGameTests {
         new ServerGamePacketListenerImpl(deep.getServer(), new Connection(PacketFlow.SERVERBOUND), rider);
         rider.moveTo(boarding.x, boarding.y, boarding.z);
         deep.addNewPlayer(rider);
+        var swimmer = crewPlayer(deep, new GameProfile(UUID.randomUUID(), "DockingSwimmer"));
+        swimmer.setPos(boarding.add(80, 0, 0));
+        deep.addNewPlayer(swimmer);
         try {
             var active = com.opamb.barotrauma.ship.vs.VsState.queryActiveShipId(deep);
             com.opamb.barotrauma.ship.vs.VsServerDrag.keepDragged(deep, rider, active);
+            deep.setBlockAndUpdate(stationCore, Blocks.GOLD_BLOCK.defaultBlockState());
+            String blocked = VsPilot.dock(deep);
+            helper.assertTrue(blocked.startsWith("泊位被挡住") && VsPilot.hasShip() && state.round().isDiving()
+                    && deep.getBlockState(stationCore).is(Blocks.GOLD_BLOCK), "受阻靠泊不应拆船或推进战役：" + blocked);
+            deep.removeBlock(stationCore, false);
             String message = VsPilot.dock(deep);
             helper.assertTrue(!VsPilot.hasShip(), "载人靠泊失败：" + message);
             helper.assertTrue(rider.position().distanceTo(Vec3.atCenterOf(stationCore)) < 24,
                     "乘员没有落到 B 站船内：" + rider.position());
+            helper.assertTrue(swimmer.position().distanceTo(Vec3.atCenterOf(stationCore)) < 24,
+                    "船外幸存船员没有随下一轮进入 B 站：" + swimmer.position());
             rider.moveTo(station.x() - 4, stationCore.getY(), station.z() - 252);
             helper.assertTrue(CampaignManager.rejoinScene(rider, deep, false)
                     && rider.position().distanceTo(Vec3.atCenterOf(stationCore)) < 24,
                     "旧档玩家没有回到已抵达站区的泊位：" + rider.position());
         } finally {
             deep.removePlayerImmediately(rider, Entity.RemovalReason.DISCARDED);
+            deep.removePlayerImmediately(swimmer, Entity.RemovalReason.DISCARDED);
         }
         helper.assertTrue(cargo.state() == Mission.State.DONE
                 && state.credits() == creditsBefore + payout,
@@ -293,9 +298,16 @@ public final class CampaignGameTests {
         var exit = CampaignLevels.destinationExit(state.round());
         helper.assertTrue(VsPilot.teleportShipTo(deep, Vec3.atCenterOf(exit)) == null
                 && CampaignManager.exitAt(deep, VsPilot.shipPosition()) == 2, "无人航路点出口未识别");
-        helper.assertTrue(CampaignManager.leaveAtExit(requester, deep)
-                && state.currentNode() == 2 && state.round().phase() == RoundPhase.AT_NODE
-                && VsPilot.hasShip() && state.round().stationNode() == -1, "无人出口没有停留在艇上并结束航程");
+        var pilot = crewPlayer(deep, new GameProfile(UUID.randomUUID(), "ExitPilot"));
+        CampaignManager.rejoinScene(pilot, deep, true);
+        deep.addNewPlayer(pilot);
+        try {
+            helper.assertTrue(CampaignManager.leaveAtExit(pilot, deep)
+                    && state.currentNode() == 2 && state.round().phase() == RoundPhase.AT_NODE
+                    && VsPilot.hasShip() && state.round().stationNode() == -1, "无人出口没有停留在艇上并结束航程");
+        } finally {
+            deep.removePlayerImmediately(pilot, Entity.RemovalReason.DISCARDED);
+        }
         helper.assertTrue(CampaignManager.startTravel(requester, 2, 1, List.of()), "无人航路点不能进入下一关");
         var relayEntrance = CampaignLevels.destination(state.round());
         moveToApproach(helper, deep, relayEntrance);
@@ -377,8 +389,15 @@ public final class CampaignGameTests {
 
     private static void moveToApproach(GameTestHelper helper, ServerLevel level, DockingBay.Site approach) {
         moveShipNear(helper, level, approach);
-        String message = VsPilot.dock(level);
-        helper.assertTrue(!VsPilot.hasShip(), "靠泊失败：" + message);
+        var pilot = crewPlayer(level, new GameProfile(UUID.randomUUID(), "PassagePilot"));
+        CampaignManager.rejoinScene(pilot, level, true);
+        level.addNewPlayer(pilot);
+        try {
+            String message = VsPilot.dock(level);
+            helper.assertTrue(!VsPilot.hasShip(), "靠泊失败：" + message);
+        } finally {
+            level.removePlayerImmediately(pilot, Entity.RemovalReason.DISCARDED);
+        }
     }
 
     private static void moveShipNear(GameTestHelper helper, ServerLevel level, DockingBay.Site approach) {

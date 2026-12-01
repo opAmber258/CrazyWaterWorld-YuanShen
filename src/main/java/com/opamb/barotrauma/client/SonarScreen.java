@@ -1,7 +1,6 @@
 package com.opamb.barotrauma.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import com.opamb.barotrauma.campaign.CampaignMap;
 import com.opamb.barotrauma.campaign.RoundPhase;
 import com.opamb.barotrauma.menu.SonarMenu;
 import com.opamb.barotrauma.network.ModNetwork;
@@ -351,8 +350,7 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
     }
 
     private static String nodeName(int id) {
-        var node = CampaignMap.node(id);
-        return node == null ? "#" + id : node.name();
+        return CampaignClient.locationName(id);
     }
 
     private void drawNavigationInstruments(GuiGraphics graphics) {
@@ -405,7 +403,7 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
             drawWavefront(graphics, cx, cy, view, viewRange);
             scope.drawEchoes(graphics, cx, cy, camera, view, sonarTime, renderDelta, zoom);
             drawHullOutline(graphics, cx, cy, frame, view, camera);
-            drawWaypoint(graphics, cx, cy, view, viewRange);
+            drawWaypoint(graphics, cx, cy, view, camera, viewRange);
             drawTargetPreview(graphics, cx, cy, mouseX, mouseY, view, camera);
             drawTargetMarker(graphics, cx, cy, mouseX, mouseY, view, camera);
         }
@@ -534,13 +532,13 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
         }
     }
 
-    private void drawWaypoint(GuiGraphics graphics, int cx, int cy, float[] view, int viewRange) {
+    private void drawWaypoint(GuiGraphics graphics, int cx, int cy, float[] view, double camera, int viewRange) {
         if (!ClientSonarCache.hasWaypoint()) {
             return;
         }
         Vec3 offset = new Vec3(ClientSonarCache.waypointX(), ClientSonarCache.waypointY(),
                 ClientSonarCache.waypointZ()).subtract(renderDelta);
-        SonarScope.NavMarker marker = scope.stationMarker(offset, view[3], view[5], viewRange);
+        SonarScope.NavMarker marker = scope.stationMarker(offset, view, camera, viewRange);
         int x = cx + marker.x();
         int y = cy + marker.y();
         line(graphics, x - 3, y, x, y - 3, WAYPOINT_COLOR);
@@ -1009,7 +1007,8 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
                     minecraft.setScreen(new CampaignMapScreen());
                 }
             }
-            case DOCK_READY, DOCK_EXIT -> ModNetwork.send(new ShipActionPacket(menu.sonarPos(), ShipActionPacket.DOCK));
+            case DOCK_READY -> ModNetwork.send(new ShipActionPacket(menu.sonarPos(), ShipActionPacket.DOCK));
+            case DOCK_EXIT -> ModNetwork.send(new ShipActionPacket(menu.sonarPos(), ShipActionPacket.EXIT_PASSAGE));
             case DOCK_FAR -> {
                 if (minecraft != null && minecraft.player != null) {
                     int distance = ClientSonarCache.dockDistance();

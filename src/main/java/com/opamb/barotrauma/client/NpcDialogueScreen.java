@@ -67,11 +67,8 @@ public final class NpcDialogueScreen extends ScaledScreen {
         int buttonY = top + PANEL_H - 28;
         boolean asked = packet.phase() != NpcDialoguePacket.GREETING;
         if (asked) {
-            primary = addRenderableWidget(PanelStyle.button(tr("open_map"), button -> {
-                if (minecraft != null) {
-                    minecraft.setScreen(new CampaignMapScreen());
-                }
-            }).bounds(left + PANEL_W - 184, buttonY, 84, 20));
+            primary = addRenderableWidget(PanelStyle.button(tr("open_map"),
+                    button -> CampaignMapScreen.openFromNpc()).bounds(left + PANEL_W - 184, buttonY, 84, 20));
             secondary = addRenderableWidget(PanelStyle.button(tr("leave"), button -> onClose())
                     .bounds(left + PANEL_W - 94, buttonY, 84, 20));
         } else {
@@ -153,7 +150,7 @@ public final class NpcDialogueScreen extends ScaledScreen {
             dest = mission.destinationNode();
         }
         return dest < 0 ? ""
-                : Component.translatable("campaign.barotrauma.node." + dest).getString();
+                : CampaignClient.locationName(dest);
     }
 
     @Override
