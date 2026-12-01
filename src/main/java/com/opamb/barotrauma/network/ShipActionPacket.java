@@ -78,7 +78,7 @@ public record ShipActionPacket(BlockPos corePos, int action, int a, int b, int c
         context.enqueueWork(() -> {
             ServerPlayer player = context.getSender();
             if (player == null || !(player.containerMenu instanceof SonarMenu menu)
-                    || !menu.sonarPos().equals(corePos) || !menu.stillValid(player)) {
+                    || !menu.sonarPos().equals(corePos) || !menu.stillValid(player) || menu.beacon()) {
                 return;
             }
             ServerLevel level = player.serverLevel();

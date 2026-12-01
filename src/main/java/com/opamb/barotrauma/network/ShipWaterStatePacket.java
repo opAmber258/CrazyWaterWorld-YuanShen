@@ -9,7 +9,7 @@ import net.minecraftforge.network.NetworkEvent;
 import java.util.function.Supplier;
 
 /**
- * 物理船的舱内水面状态（服务端 → 客户端），用于自绘平滑水面。
+ * 舱内水面状态（服务端 → 客户端）。物理船用 VS2 id，固定设施用核心 BlockPos.asLong()。
  *
  * <p>每个水体块 7 个 float：包围盒 minX/minY/minZ/maxX/maxY/maxZ + 水面高度 surfaceY。
  * 一个舱室可能拆成多个矩形棱柱。客户端用物理船的渲染变换映射装配坐标。</p>

@@ -445,6 +445,21 @@ public final class DockingBay {
         placeHatch(chunk, pos, site, STATION_HATCH_Y, true);
     }
 
+    /** 无人节点发展成哨站后，在已有航段区块补上原本未生成的对接入口。 */
+    public static void ensureDevelopedEntrance(ServerLevel level, Site site) {
+        if (hasBerth(level, site) || !CampaignLevels.isEntrance(site)) return;
+        var origin = new ChunkPos(site.x() >> 4, site.z() >> 4);
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                var chunk = level.getChunk(origin.x + dx, origin.z + dz);
+                if (!OutpostBuilder.intersectsWell(chunk.getPos(), site)) continue;
+                OutpostBuilder.carveDockWell(chunk, site);
+                buildEntrance(chunk, site);
+                chunk.setUnsaved(true);
+            }
+        }
+    }
+
     /** 航行关只有对接入口。顶盖封闭，靠泊时会切入完整站区。 */
     static void buildEntrance(ChunkAccess chunk, Site site) {
         buildStation(chunk, site);

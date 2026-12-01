@@ -19,10 +19,11 @@ import java.util.function.Supplier;
 
 public record CampaignStatePacket(int current, RoundPhase phase, int destination, int credits, List<String> missions,
                                   Set<Long> passed, Set<Integer> visited, GeneratedCampaignMap map, int crushDepth,
-                                  Map<CampaignFaction, Integer> factionReputations) {
+                                  Map<CampaignFaction, Integer> factionReputations,
+                                  net.minecraft.core.BlockPos beaconObjective, boolean beaconObjectiveShown) {
     public CampaignStatePacket(int current, RoundPhase phase, int destination, int credits, List<String> missions,
                                Set<Long> passed, Set<Integer> visited, GeneratedCampaignMap map) {
-        this(current, phase, destination, credits, missions, passed, visited, map, 0, Map.of());
+        this(current, phase, destination, credits, missions, passed, visited, map, 0, Map.of(), null, false);
     }
     public CampaignStatePacket {
         missions = List.copyOf(missions);
@@ -62,8 +63,11 @@ public record CampaignStatePacket(int current, RoundPhase phase, int destination
         return passed.contains(CampaignMap.edgeKey(from, to));
     }
     public static CampaignStatePacket build(CampaignState state, int crushDepth) {
+        boolean objective = com.opamb.barotrauma.campaign.CampaignManager.hasBeaconObjective(state);
         return new CampaignStatePacket(state.currentNode(), state.round().phase(), state.round().destination(),
-                state.credits(), state.selectedMissions(), state.passed(), state.visited(), state.map(), crushDepth, state.factionReputations());
+                state.credits(), state.selectedMissions(), state.passed(), state.visited(), state.map(), crushDepth,
+                state.factionReputations(), objective ? state.round().beacon() : null,
+                objective && state.round().beaconObjectiveShown());
     }
     public void encode(FriendlyByteBuf buf) {
         buf.writeVarInt(current); buf.writeEnum(phase); buf.writeVarInt(destination); buf.writeVarInt(credits);
@@ -75,6 +79,11 @@ public record CampaignStatePacket(int current, RoundPhase phase, int destination
         buf.writeVarIntArray(visited.stream().mapToInt(Integer::intValue).toArray());
         buf.writeVarInt(crushDepth);
         for (CampaignFaction faction : CampaignFaction.values()) buf.writeByte(reputation(faction));
+        buf.writeBoolean(beaconObjective != null);
+        if (beaconObjective != null) {
+            buf.writeBlockPos(beaconObjective);
+            buf.writeBoolean(beaconObjectiveShown);
+        }
     }
     public static CampaignStatePacket decode(FriendlyByteBuf buf) {
         int current = buf.readVarInt(); RoundPhase phase = buf.readEnum(RoundPhase.class);
@@ -106,7 +115,9 @@ public record CampaignStatePacket(int current, RoundPhase phase, int destination
         for (CampaignFaction faction : CampaignFaction.values()) {
             reputations.put(faction, CampaignFaction.clampReputation(buf.readByte()));
         }
-        return new CampaignStatePacket(current, phase, destination, credits, ids, passed, visited, map, crushDepth, reputations);
+        var beacon = buf.readBoolean() ? buf.readBlockPos() : null;
+        return new CampaignStatePacket(current, phase, destination, credits, ids, passed, visited, map, crushDepth,
+                reputations, beacon, beacon != null && buf.readBoolean());
     }
     public void handle(Supplier<NetworkEvent.Context> supplier) {
         var ctx = supplier.get();

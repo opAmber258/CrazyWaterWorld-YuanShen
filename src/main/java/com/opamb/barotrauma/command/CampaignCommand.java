@@ -35,6 +35,7 @@ public final class CampaignCommand {
     public static LiteralArgumentBuilder<CommandSourceStack> node() {
         return Commands.literal("campaign")
                 .then(CampaignAcceptanceCommand.node())
+                .then(CampaignAcceptanceCommand.teleportNode())
                 .then(Commands.literal("status").executes(CampaignCommand::status))
                 .then(Commands.literal("map").executes(CampaignCommand::map))
                 .then(Commands.literal("travel").requires(source -> source.hasPermission(2))

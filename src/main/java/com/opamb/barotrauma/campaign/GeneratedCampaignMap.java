@@ -57,6 +57,31 @@ public final class GeneratedCampaignMap {
     public MapNode node(int id) { return byId.get(id); }
     public Edge edge(int from, int to) { return byPair.get(CampaignMap.edgeKey(from, to)); }
 
+    GeneratedCampaignMap activateBeacon(Edge target) {
+        if (target.beaconActive() || !target.survey().beacon()) return this;
+        return updateBeacon(target, target.survey(), true);
+    }
+
+    GeneratedCampaignMap removeBeacon(Edge target) {
+        var survey = target.survey();
+        return updateBeacon(target, new CampaignRouteSurvey(survey.entryDepth(), survey.deepest(), false,
+                survey.hunting()), false);
+    }
+
+    private GeneratedCampaignMap updateBeacon(Edge target, CampaignRouteSurvey survey, boolean active) {
+        var updated = new ArrayList<>(edges);
+        updated.set(edges.indexOf(target), new Edge(target.first(), target.second(), target.difficulty(),
+                target.seed(), target.type(), target.locked(), target.width(), survey, active));
+        return new GeneratedCampaignMap(seed, nodes, updated);
+    }
+
+    GeneratedCampaignMap establishOutpost(MapNode target, String faction) {
+        var updated = new ArrayList<>(nodes);
+        updated.set(nodes.indexOf(target), new MapNode(target.id(), NodeType.OUTPOST, target.name(),
+                target.anchor(), target.neighbors(), "outpost", target.zone(), target.nameFormat(), faction));
+        return new GeneratedCampaignMap(seed, updated, edges);
+    }
+
     public static GeneratedCampaignMap generate(String seed) {
         return generate(seed, CampaignPassage.Hostility.MEDIUM);
     }

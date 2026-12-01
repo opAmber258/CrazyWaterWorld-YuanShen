@@ -62,6 +62,18 @@ import software.bernie.geckolib.util.GeckoLibUtil;
 public class ReactorBlockEntity extends BlockEntity implements Container, RepairTarget, GeoBlockEntity, PowerConnection {
 
     private BlockPos boundBox;
+    private int beaconCapacity;
+
+    public void configureBeaconReactor(int capacity, boolean active) {
+        beaconCapacity = capacity;
+        state.setBeaconCapacity(capacity);
+        if (active) {
+            setItem(0, new ItemStack(com.opamb.barotrauma.registry.ModItems.URANIUM_FUEL_ROD.get()));
+            setAutoTemp(true);
+            setPowerOn(true);
+        }
+        setChanged();
+    }
 
     public static final int FUEL_SLOTS = 4;
     private static final double SECONDS_PER_TICK = 1.0D / 20.0D;
@@ -121,6 +133,7 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
 
     @Override
     public void damage(double points) {
+        if (beaconCapacity > 0 && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, worldPosition)) return;
         condition.damage(points);
         setChanged();
     }
@@ -142,7 +155,7 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
                 cell = assembly;
                 connected = ship.simulation().boxConnected(be.boundBox);
                 if (connected) load = ship.simulation().report().powerDemand();
-                if (!be.dugongStock && com.opamb.barotrauma.world.StarterSub.stockEquipment(
+                if (be.beaconCapacity == 0 && !be.dugongStock && com.opamb.barotrauma.world.StarterSub.stockEquipment(
                         server, cell, VsState.isPhysical(server, pos), -3, -4, 1)) {
                     be.dugongStock = true;
                     be.state.setDugongStock(true);
@@ -158,11 +171,13 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
         // 耐久：反应堆开机时自然劣化（最低 10%，见 ConditionComponent）；
         // 泡水时按原作 reactor.xml 的 InWater 效果再掉 0.5/s，同样止于 10%。
         if (be.condition.tick(server, be.state.temperature() > 0.1D
-                && station == null && !com.opamb.barotrauma.world.StarterSub.atFriendlyOutpost(server), SECONDS_PER_TICK,
+                && be.beaconCapacity == 0 && station == null
+                && !com.opamb.barotrauma.world.StarterSub.atFriendlyOutpost(server), SECONDS_PER_TICK,
                 (be.state.fission() + be.state.turbine()) / 200.0D)) {
             be.setChanged();
         }
-        if (ship != null && cell != null && be.condition.condition() > 10.0D) {
+        boolean beaconProtected = be.beaconCapacity > 0 && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, pos);
+        if (ship != null && cell != null && !beaconProtected && be.condition.condition() > 10.0D) {
             java.util.List<BlockPos> breachSources = new java.util.ArrayList<>();
             for (ShipState.Breach breach : ship.breaches()) {
                 breachSources.add(breach.pos());
@@ -198,7 +213,7 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
         double available = be.availableFuel();
         int events = be.state.tick(SECONDS_PER_TICK, available, load,
                 be.condition.fraction());
-        be.burnFuel(SECONDS_PER_TICK);
+        if (be.beaconCapacity == 0) be.burnFuel(SECONDS_PER_TICK);
         be.generatedKw = cell == null || connected
                 ? Mth.clamp(load, be.state.minOutputKw(), be.state.maxOutputKw()) : 0.0D;
 
@@ -576,6 +591,7 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
         tag.put("ReactorState", doubleList(state.snapshot()));
         tag.put("ReactorBurn", doubleList(burnCarry));
         tag.putBoolean("MeltdownDone", meltdownDone);
+        if (beaconCapacity > 0) tag.putInt("BeaconCapacity", beaconCapacity);
         condition.save(tag, "Condition");
         if (dugongStock) tag.putBoolean("DugongStock", true);
         ContainerHelper.saveAllItems(tag, fuel);
@@ -594,6 +610,8 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
         condition.load(tag, "Condition");
         dugongStock = tag.getBoolean("DugongStock");
         state.setDugongStock(dugongStock);
+        beaconCapacity = tag.getInt("BeaconCapacity");
+        state.setBeaconCapacity(beaconCapacity);
         ContainerHelper.loadAllItems(tag, fuel);
     }
 

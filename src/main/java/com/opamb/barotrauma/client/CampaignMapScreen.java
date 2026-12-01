@@ -346,7 +346,11 @@ public final class CampaignMapScreen extends ScaledScreen {
     private List<Component> markerText(CampaignChart.Marker marker) {
         return switch (marker.type()) {
             case FACTION -> List.of(tr("chart.faction." + CampaignClient.state().node(marker.target()).faction()));
-            case BEACON -> List.of(tr(marker.detail() == 1 ? "chart.beacon_active" : "chart.beacon_survey"));
+            case BEACON -> List.of(tr(switch (marker.detail()) {
+                case 1 -> "chart.beacon_active";
+                case 2 -> "chart.beacon_survey";
+                default -> "chart.beacon_inactive";
+            }));
             case HUNTING -> List.of(tr("chart.hunting_survey"));
             case PRESSURE -> List.of(tr(marker.detail() == 2 ? "chart.pressure_high" : "chart.pressure_low",
                     CampaignClient.state().crushDepth()));

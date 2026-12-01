@@ -50,6 +50,12 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
     public static final double OVERVOLTAGE = 1.7D;
 
     private double condition = 100.0D;
+    private boolean beaconJunction;
+
+    public void markBeaconJunction() {
+        beaconJunction = true;
+        setChanged();
+    }
     /** 通电自然衰减的宽限 tick 数；-1 = 还没初始化。 */
     private long graceTicks = -1L;
     private long maintenanceRound = -1L;
@@ -104,7 +110,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
         }
 
         double before = be.condition;
-        if (powered) {
+        if (powered && !(be.beaconJunction && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, pos))) {
             if (!atOutpost && be.graceTicks > 0L) {
                 be.graceTicks--;
                 // 持久字段变了要标脏，否则区块没别的变化时宽限期会回退。
@@ -182,7 +188,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
 
     @Override
     public void damage(double points) {
-        if (points > 0.0D) {
+        if (points > 0.0D && !(beaconJunction && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, worldPosition))) {
             condition = Mth.clamp(condition - points, 0.0D, 100.0D);
             setChanged();
         }
@@ -276,6 +282,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
         super.saveAdditional(tag);
         if (boundBox != null) tag.putLong("PowerBox", boundBox.asLong());
         tag.putDouble("Condition", condition);
+        if (beaconJunction) tag.putBoolean("BeaconJunction", true);
         tag.putLong("Grace", graceTicks);
         tag.putLong("MaintenanceRound", maintenanceRound);
     }
@@ -284,6 +291,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
     public void load(CompoundTag tag) {
         super.load(tag);
         boundBox = tag.contains("PowerBox") ? BlockPos.of(tag.getLong("PowerBox")) : null;
+        beaconJunction = tag.getBoolean("BeaconJunction");
         condition = tag.contains("Condition") ? tag.getDouble("Condition") : 100.0D;
         graceTicks = tag.contains("Grace") ? tag.getLong("Grace") : -1L;
         maintenanceRound = tag.contains("MaintenanceRound") ? tag.getLong("MaintenanceRound") : -1L;

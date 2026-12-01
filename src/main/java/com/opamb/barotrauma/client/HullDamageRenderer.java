@@ -2,7 +2,6 @@ package com.opamb.barotrauma.client;
 
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.opamb.barotrauma.BarotraumaMod;
@@ -24,6 +23,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -69,7 +69,11 @@ public final class HullDamageRenderer {
     private static final RenderType CRACK_TYPE = RenderType.crumbling(TextureAtlas.LOCATION_BLOCKS);
     private static final TextureAtlasSprite[] CRACK_SPRITES = new TextureAtlasSprite[10];
 
-    private static volatile ShipHullDamagePacket data = ShipHullDamagePacket.empty();
+    private record Source(boolean physical, long id) {}
+    private record Snapshot(ShipHullDamagePacket packet, long receivedAt) {}
+
+    private static final Map<Source, Snapshot> snapshots = new HashMap<>();
+    private static ClientLevel snapshotLevel;
 
     /** 临时诊断：已经记过日志的方块（packed pos），避免每帧刷屏。 */
     private static final java.util.Set<Long> LOGGED_BARS = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -78,11 +82,23 @@ public final class HullDamageRenderer {
     }
 
     public static void accept(ShipHullDamagePacket packet) {
-        data = packet;
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null || (!packet.dimension().isEmpty()
+                && !packet.dimension().equals(level.dimension().location().toString()))) return;
+        if (snapshotLevel != level) {
+            snapshots.clear();
+            snapshotLevel = level;
+        }
+        var source = new Source(packet.physical(), packet.shipId());
+        if (packet.count() == 0) snapshots.remove(source);
+        else snapshots.put(source, new Snapshot(packet, level.getGameTime()));
     }
 
-    public static ShipHullDamagePacket data() {
-        return data;
+    @SubscribeEvent
+    public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        snapshots.clear();
+        snapshotLevel = null;
+        LOGGED_BARS.clear();
     }
 
     /** 客户端解析后的一个受损格：方块坐标 + 世界中心 + 剩余比例 + 泄漏强度。 */
@@ -90,12 +106,35 @@ public final class HullDamageRenderer {
     }
 
     public static List<Target> targets(ClientLevel level, Vec3 cameraPos) {
-        ShipMapping mapping = resolveMapping(level, data);
-        return mapping == null ? List.of() : targets(cameraPos, mapping.toWorld());
+        var targets = new ArrayList<Target>();
+        for (var visible : visibleDamage(level, cameraPos)) targets.addAll(visible.targets());
+        return targets;
     }
 
     /** 包坐标 → 世界坐标的映射 + 船坞偏移（邻居查询用，见 {@link ShipCellFaces}）。 */
     private record ShipMapping(Matrix4d toWorld, BlockPos yardOffset) {
+    }
+
+    private record VisibleDamage(ShipMapping mapping, List<Target> targets) {}
+
+    private static List<VisibleDamage> visibleDamage(ClientLevel level, Vec3 cameraPos) {
+        if (snapshotLevel != level) return List.of();
+        long now = level.getGameTime();
+        snapshots.values().removeIf(snapshot -> now - snapshot.receivedAt() > 40);
+        var visible = new ArrayList<VisibleDamage>();
+        for (var snapshot : snapshots.values()) {
+            var packet = snapshot.packet();
+            var mapping = resolveMapping(level, packet);
+            if (mapping == null) continue;
+            var targets = targets(packet, cameraPos, mapping.toWorld());
+            if (targets.isEmpty()) continue;
+            if (targets.size() > MAX_BARS) {
+                targets.sort(Comparator.comparingDouble(Target::distance));
+                targets = targets.subList(0, MAX_BARS);
+            }
+            visible.add(new VisibleDamage(mapping, targets));
+        }
+        return visible;
     }
 
     /**
@@ -129,8 +168,7 @@ public final class HullDamageRenderer {
                 (int) Math.round(dx), (int) Math.round(dy), (int) Math.round(dz)));
     }
 
-    private static List<Target> targets(Vec3 cameraPos, Matrix4d toWorld) {
-        ShipHullDamagePacket snapshot = data;
+    private static List<Target> targets(ShipHullDamagePacket snapshot, Vec3 cameraPos, Matrix4d toWorld) {
         int count = snapshot.count();
         if (count <= 0) {
             return List.of();
@@ -153,8 +191,12 @@ public final class HullDamageRenderer {
             if (distance > MAX_DISTANCE) {
                 continue;
             }
-            out.add(new Target(new BlockPos((int) x, (int) y, (int) z), center,
-                    health, entries[i + 4], distance));
+            BlockPos pos = new BlockPos((int) x, (int) y, (int) z);
+            if (LOGGED_BARS.add(pos.asLong())) {
+                BarotraumaMod.LOGGER.info("[hull-bar] pos={} health={} bits={} leak={} ship={}",
+                        pos.toShortString(), health, Float.floatToIntBits(health), entries[i + 4], snapshot.shipId());
+            }
+            out.add(new Target(pos, center, health, entries[i + 4], distance));
         }
         return out;
     }
@@ -171,38 +213,20 @@ public final class HullDamageRenderer {
         }
         Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
-        ShipMapping mapping = resolveMapping(level, data);
-        // 矿脉的切割进度条和船壳血条共用同一套 billboard 渲染，但不依赖船壳映射：
-        // 映射失败时船壳血条/裂痕画不了，矿脉进度条仍要照常显示。
-        List<Target> veinBars = MineralVeinClient.bars(cameraPos);
-        if (mapping == null) {
-            if (!veinBars.isEmpty()) {
-                PoseStack pose = event.getPoseStack();
-                drawBars(mc, camera, pose.last().pose(), veinBars, cameraPos);
-            }
-            return;
+        Matrix4f matrix = event.getPoseStack().last().pose();
+        var bars = new ArrayList<>(MineralVeinClient.bars(cameraPos));
+        for (var visible : visibleDamage(level, cameraPos)) {
+            drawCracks(mc, level, matrix, visible.targets(), visible.mapping(), cameraPos);
+            spawnLeakParticles(level, visible.targets(), cameraPos, visible.mapping());
+            bars.addAll(visible.targets());
         }
-        List<Target> targets = targets(cameraPos, mapping.toWorld());
-        // 裂痕/漏水每帧都要处理，先单独按距离截断；血条再和矿脉进度条合并后二次截断。
-        if (targets.size() > MAX_BARS) {
-            targets.sort(Comparator.comparingDouble(Target::distance));
-            targets = targets.subList(0, MAX_BARS);
-        }
-        if (targets.isEmpty() && veinBars.isEmpty()) {
-            return;
-        }
-        List<Target> bars = new ArrayList<>(targets);
-        bars.addAll(veinBars);
+        if (bars.isEmpty()) return;
+        List<Target> displayedBars = bars;
         if (bars.size() > MAX_BARS) {
             bars.sort(Comparator.comparingDouble(Target::distance));
-            bars = bars.subList(0, MAX_BARS);
+            displayedBars = bars.subList(0, MAX_BARS);
         }
-        PoseStack pose = event.getPoseStack();
-        Matrix4f matrix = pose.last().pose();
-
-        drawCracks(mc, level, matrix, targets, mapping, cameraPos);
-        drawBars(mc, camera, matrix, bars, cameraPos);
-        spawnLeakParticles(level, targets, cameraPos, mapping);
+        drawBars(mc, camera, matrix, displayedBars, cameraPos);
     }
 
     // ------------------------------------------------------------------ 裂痕
@@ -385,12 +409,6 @@ public final class HullDamageRenderer {
         for (Target target : targets) {
             if (target.health() >= 0.9999F) {
                 continue;
-            }
-            // 排查血条用的临时日志：每格只记一次，能对上玩家报的位置和原始数值。
-            if (LOGGED_BARS.add(target.pos().asLong())) {
-                BarotraumaMod.LOGGER.info("[hull-bar] pos={} health={} bits={} leak={} ship={}",
-                        target.pos().toShortString(), target.health(),
-                        Float.floatToIntBits(target.health()), target.leak(), data.shipId());
             }
             Vec3 center = target.center();
             double dx = cameraPos.x - center.x;

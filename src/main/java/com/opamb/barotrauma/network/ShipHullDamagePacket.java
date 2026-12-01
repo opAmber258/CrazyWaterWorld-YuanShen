@@ -25,17 +25,13 @@ import java.util.function.Supplier;
  */
 public record ShipHullDamagePacket(long shipId, boolean physical,
                                    float anchorX, float anchorY, float anchorZ,
-                                   float[] entries) {
+                                   float[] entries, String dimension) {
 
     /** 单包上限：正常一条船不会超过这个数；真超了只发伤得最重的。 */
     private static final int MAX_ENTRIES = 2048;
 
-    public static ShipHullDamagePacket empty() {
-        return new ShipHullDamagePacket(-1L, false, 0.0F, 0.0F, 0.0F, new float[0]);
-    }
-
     public static ShipHullDamagePacket build(ShipState state, long shipId, boolean physical,
-                                             float anchorX, float anchorY, float anchorZ) {
+                                             float anchorX, float anchorY, float anchorZ, String dimension) {
         List<Map.Entry<BlockPos, Float>> damaged = state.hullDamage().sortedEntries();
         // NaN 一旦发到客户端，血条三个区间比较全落空，画出来就是一条黑框黑槽。
         damaged.removeIf(entry -> entry.getValue() >= 0.9999F || !Float.isFinite(entry.getValue()));
@@ -54,7 +50,7 @@ public record ShipHullDamagePacket(long shipId, boolean physical,
             data[i++] = entry.getValue();
             data[i++] = state.leakIntensity(pos);
         }
-        return new ShipHullDamagePacket(shipId, physical, anchorX, anchorY, anchorZ, data);
+        return new ShipHullDamagePacket(shipId, physical, anchorX, anchorY, anchorZ, data, dimension);
     }
 
     public int count() {
@@ -67,6 +63,7 @@ public record ShipHullDamagePacket(long shipId, boolean physical,
         buf.writeFloat(anchorX);
         buf.writeFloat(anchorY);
         buf.writeFloat(anchorZ);
+        buf.writeUtf(dimension);
         buf.writeVarInt(count());
         for (int i = 0; i + 4 < entries.length; i += 5) {
             buf.writeVarInt((int) entries[i]);
@@ -83,6 +80,7 @@ public record ShipHullDamagePacket(long shipId, boolean physical,
         float ax = buf.readFloat();
         float ay = buf.readFloat();
         float az = buf.readFloat();
+        String dimension = buf.readUtf(128);
         int count = Math.max(0, Math.min(buf.readVarInt(), MAX_ENTRIES));
         float[] data = new float[count * 5];
         for (int i = 0; i < count; i++) {
@@ -92,7 +90,7 @@ public record ShipHullDamagePacket(long shipId, boolean physical,
             data[i * 5 + 3] = buf.readFloat();
             data[i * 5 + 4] = buf.readFloat();
         }
-        return new ShipHullDamagePacket(id, physical, ax, ay, az, data);
+        return new ShipHullDamagePacket(id, physical, ax, ay, az, data, dimension);
     }
 
     public void handle(Supplier<NetworkEvent.Context> supplier) {
