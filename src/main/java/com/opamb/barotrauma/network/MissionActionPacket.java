@@ -199,6 +199,7 @@ public record MissionActionPacket(int action) {
         }
         state.setHullHealthMultiplier(state.hullHealthMultiplier() + 0.2F);
         core.setChanged();
+        com.opamb.barotrauma.campaign.CampaignManager.syncAll(level.getServer());
         player.sendSystemMessage(Component.literal(String.format(
                 "船体加固 +20%%（当前 ×%.1f，消耗 %d credits）",
                 state.hullHealthMultiplier(), cost)).withStyle(ChatFormatting.GREEN));

@@ -55,6 +55,24 @@ class CampaignMapGenerationTest {
     }
 
     @Test
+    void surveyRespectsColdCavernsHuntingThresholdAndSurvivesSave() {
+        var chart = GeneratedCampaignMap.generate("20261130");
+        assertTrue(chart.edges().stream().filter(edge -> edge.difficulty() < 25)
+                .noneMatch(edge -> edge.survey().hunting()));
+        assertTrue(chart.edges().stream().anyMatch(edge -> edge.survey().hunting()));
+        assertTrue(chart.edges().stream().anyMatch(edge -> edge.survey().beacon()
+                && chart.node(edge.first()).zone() == 1 && chart.node(edge.second()).zone() == 1));
+        assertTrue(chart.edges().stream().noneMatch(edge -> edge.survey().beacon() && edge.survey().hunting()));
+        assertEquals(chart.save(), GeneratedCampaignMap.load(chart.save()).save());
+        assertEquals("coalition", chart.node(0).faction());
+        assertTrue(chart.node(0).nameFormat() >= 0);
+        var route = new CampaignRouteSurvey(3501, 4500, false, false);
+        assertEquals(2, route.pressureWarning(3500));
+        assertEquals(1, route.pressureWarning(4025));
+        assertEquals(0, route.pressureWarning(4550));
+    }
+
+    @Test
     void completeChartMatchesInstalledCampaignBoundaries() {
         // Created in the installed 1.15.33.2 client with low hostility.
         var chart = GeneratedCampaignMap.generate("vOpqNbWj", LOW);
@@ -130,7 +148,7 @@ class CampaignMapGenerationTest {
         assertEquals(java.util.Set.of(CampaignMap.edgeKey(0, 49), CampaignMap.edgeKey(49, from)),
                 restored.passed());
 
-        var packet = com.opamb.barotrauma.network.CampaignStatePacket.build(restored);
+        var packet = com.opamb.barotrauma.network.CampaignStatePacket.build(restored, 4025);
         var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
         try {
             packet.encode(buffer);
@@ -138,6 +156,7 @@ class CampaignMapGenerationTest {
             assertEquals(packet.map().save(), decoded.map().save());
             assertEquals(packet.passed(), decoded.passed());
             assertEquals(packet.visited(), decoded.visited());
+            assertEquals(4025, decoded.crushDepth());
             assertTrue(decoded.open(from, to));
             assertTrue(decoded.map().edges().stream().filter(GeneratedCampaignMap.Edge::locked)
                     .noneMatch(edge -> decoded.open(edge.first(), edge.second())));

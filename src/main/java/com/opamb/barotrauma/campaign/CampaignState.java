@@ -33,6 +33,8 @@ public final class CampaignState extends SavedData {
     private final RoundState round = new RoundState();
     @Nullable
     private CompoundTag snapshot;
+    private final java.util.EnumMap<CampaignFaction, Integer> reputation =
+            new java.util.EnumMap<>(CampaignFaction.class);
     /** 旧版按玩家余额是否已迁入；标记放在战役存档顶层，不参与回档快照。 */
     private boolean legacyCreditsMigrated;
     /**
@@ -93,6 +95,32 @@ public final class CampaignState extends SavedData {
 
     public int credits() {
         return credits;
+    }
+
+    public int reputation(CampaignFaction faction) {
+        return reputation.getOrDefault(faction, faction.initialReputation());
+    }
+
+    public java.util.Map<CampaignFaction, Integer> factionReputations() {
+        var values = new java.util.EnumMap<CampaignFaction, Integer>(CampaignFaction.class);
+        for (CampaignFaction faction : CampaignFaction.values()) values.put(faction, reputation(faction));
+        return java.util.Map.copyOf(values);
+    }
+
+    void rewardMissionReputation(com.opamb.barotrauma.mission.Mission mission) {
+        var spec = com.opamb.barotrauma.mission.MissionCatalog.offer(mission.id);
+        if (spec == null || spec.reputation() == null) return;
+        MapNode origin = node(mission.originNode());
+        var reward = spec.reputation();
+        CampaignFaction faction = reward.resolve(origin == null ? "" : origin.faction());
+        if (faction == null) return;
+        if (reward.amount() != 0) changeReputation(faction, reward.amount());
+        if (reward.opposing() != 0) changeReputation(faction.opposing(), reward.opposing());
+    }
+
+    private void changeReputation(CampaignFaction faction, int delta) {
+        reputation.put(faction, CampaignFaction.clampReputation(reputation(faction) + delta));
+        setDirty();
     }
 
     public int roundsCompleted() {
@@ -253,6 +281,9 @@ public final class CampaignState extends SavedData {
         tag.putIntArray("visited", visited.stream().mapToInt(Integer::intValue).toArray());
         tag.putLongArray("passed", passed.stream().mapToLong(Long::longValue).toArray());
         tag.put("round", round.save());
+        CompoundTag factions = new CompoundTag();
+        reputation.forEach((faction, value) -> factions.putInt(faction.id(), value));
+        tag.put("factionReputation", factions);
         return tag;
     }
 
@@ -276,6 +307,13 @@ public final class CampaignState extends SavedData {
             if (first < second && connects(first, second)) passed.add(edge);
         }
         round.load(tag.getCompound("round"), id -> node(id) != null);
+        reputation.clear();
+        CompoundTag factions = tag.getCompound("factionReputation");
+        for (CampaignFaction faction : CampaignFaction.values()) {
+            if (factions.contains(faction.id(), net.minecraft.nbt.Tag.TAG_INT)) {
+                reputation.put(faction, CampaignFaction.clampReputation(factions.getInt(faction.id())));
+            }
+        }
         selectedMissions = java.util.List.of();
         // 旧版名单可能是占位任务。新航次只恢复展示用的已勾选名单，任务仍由 MissionSavedData 持有。
         if (round.connection() && round.isDiving()) {

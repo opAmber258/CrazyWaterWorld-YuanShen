@@ -12,10 +12,15 @@ import java.util.List;
  * 后续里程碑再按这个坐标生成前哨站/航路点建筑。</p>
  */
 public record MapNode(int id, NodeType type, String name, BlockPos anchor, List<Integer> neighbors,
-                      String locationType, int zone) {
+                      String locationType, int zone, int nameFormat, String faction) {
 
     public MapNode(int id, NodeType type, String name, BlockPos anchor, List<Integer> neighbors) {
         this(id, type, name, anchor, neighbors, type == NodeType.OUTPOST ? (id == 4 ? "city" : "outpost") : "none", 0);
+    }
+
+    public MapNode(int id, NodeType type, String name, BlockPos anchor, List<Integer> neighbors,
+                   String locationType, int zone) {
+        this(id, type, name, anchor, neighbors, locationType, zone, -1, "none");
     }
 
     public MapNode {
@@ -27,8 +32,7 @@ public record MapNode(int id, NodeType type, String name, BlockPos anchor, List<
 
     public Component displayName() {
         if (!generated()) return Component.translatable("campaign.barotrauma.node." + id);
-        return Component.translatable("campaign.barotrauma.generated_node",
-                Component.translatable("campaign.barotrauma.type." + locationType), id);
+        return Component.translatableWithFallback(name.toLowerCase(java.util.Locale.ROOT), name);
     }
 
     public boolean generated() { return zone > 0; }
@@ -37,11 +41,6 @@ public record MapNode(int id, NodeType type, String name, BlockPos anchor, List<
         // 原作服务信息，不宣称 M1 已实现医疗/雇员/潜艇商店。
         return type == NodeType.OUTPOST ? List.of("trade", "repair", "missions") : List.of();
     }
-
-    public String faction() { return type == NodeType.OUTPOST ? "coalition" : "none"; }
-
-    /** 官方 factions.xml 初始值；M1 暂无声望变更机制。 */
-    public int reputation() { return type == NodeType.OUTPOST ? 15 : 0; }
 
     public int mapX() {
         if (generated()) return anchor.getX();

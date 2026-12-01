@@ -21,7 +21,6 @@ class CampaignSelectionTest {
     }
     @Test void metadataDistinguishesOutpostsFromEmptyWaypoints() {
         assertEquals("outpost", CampaignMap.start().locationType());
-        assertEquals(15, CampaignMap.start().reputation());
         assertFalse(CampaignMap.start().services().isEmpty());
         assertEquals("none", CampaignMap.node(2).faction());
         assertTrue(CampaignMap.node(2).services().isEmpty());
@@ -51,6 +50,40 @@ class CampaignSelectionTest {
         var state = new CampaignStatePacket(0,RoundPhase.DIVING,1,2500,action.missions(), java.util.Set.of(CampaignMap.edgeKey(0, 1)), java.util.Set.of(0), null);
         buf = new FriendlyByteBuf(Unpooled.buffer());
         try { state.encode(buf); assertEquals(state,CampaignStatePacket.decode(buf)); } finally { buf.release(); }
+    }
+    @Test void cargoReputationUsesTheSourceFactionAndPersistsInSharedState() {
+        var state = new CampaignState();
+        state.initializeMap(42, false);
+        int origin = state.currentNode();
+        int destination = state.node(origin).neighbors().get(0);
+        var offers = com.opamb.barotrauma.mission.MissionCatalog.offers();
+        int id = 1;
+        while (!offers.get(id - 1).id().equals("cargochemicals")) id++;
+        var mission = new com.opamb.barotrauma.mission.Mission(id,
+                com.opamb.barotrauma.mission.MissionType.DELIVERY, net.minecraft.core.BlockPos.ZERO, 0, 1);
+        mission.bind(origin, destination);
+        assertEquals(CampaignFaction.COALITION.id(), state.node(origin).faction());
+        assertEquals(5, state.reputation(CampaignFaction.COALITION));
+        state.takeSnapshot();
+        state.rewardMissionReputation(mission);
+        assertEquals(6, state.reputation(CampaignFaction.COALITION));
+        assertEquals(-1, state.reputation(CampaignFaction.SEPARATISTS));
+        var saved = CampaignState.load(state.save(new CompoundTag()));
+        var first = CampaignStatePacket.build(saved, 0);
+        var second = CampaignStatePacket.build(saved, 0);
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            first.encode(buffer);
+            var received = CampaignStatePacket.decode(buffer);
+            assertEquals(second.factionReputations(), received.factionReputations());
+            assertEquals(6, received.reputation(CampaignFaction.COALITION));
+            assertEquals(-5, received.reputation(CampaignFaction.HUSKCULT));
+        } finally {
+            buffer.release();
+        }
+        assertTrue(saved.rollback());
+        assertEquals(5, saved.reputation(CampaignFaction.COALITION));
+        assertEquals(0, saved.reputation(CampaignFaction.SEPARATISTS));
     }
     @Test void oversizedNetworkSelectionRejectedBeforeAllocation() {
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());

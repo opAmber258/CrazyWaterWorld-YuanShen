@@ -15,7 +15,7 @@ edges:
   - target: context/tools.md
     condition: when changing texture generation, GameTest templates, or the AsmDump helper
 grounds_to: []
-last_updated: 2026-11-30
+last_updated: 2026-12-01
 mex:
   id: mx_01M6FTBTA32ESJGHB433FWZZZ3
   type: architecture
@@ -100,3 +100,11 @@ mex:
 战役海图的绘制与交互见 [战役海图绘制与交互](../../docs/CAMPAIGN_CHART_UI.md)。`CampaignMapScreen` 管理选择和提交，`CampaignChart` 统一地图投影、雾层、航线与命中。驾驶台、快捷键及站务员通过 `CampaignClient.available` 读取服务端阶段，只在 `AT_NODE` 打开海图。
 
 靠泊和无人出口共用 `CampaignManager.canFinishPassage`，以可转场的艇和存活船员为条件。随船玩家的位置由 `VsPilot` 的逆变换还原，其他存活玩家通过场景恢复进入下一轮。驾驶台协议 58 分开提交对接和驶出。站点航标与声纳回波共用 `SonarScope` 投影。见[对接、无人出口与站标复查](../../docs/FIRST_VOYAGE.md#对接无人出口与站标复查)。
+
+
+海图协议 59 同步 `MapNode` 的名称格式、主归属及 `CampaignRouteSurvey` 勘测数据，并读取当前舰船耐压。`CampaignLocalText` 读取可选本机原作文本用于站名与随机新闻。设施勘测与实体设施状态分开记录。见[海图数据补接](../../docs/CAMPAIGN_CHART_UI.md#海图数据补接115332)。
+
+
+战役声望由 `CampaignState` 的共享核心保存并参与航前快照，`CampaignStatePacket` 协议 60 下发同一快照。任务按 `cold_caverns.json` 中原作模板的显式派系或来源站归属，在正常成功结算时应用奖励和对立派系变化。海图的站点卡读取对应主派系，信息标签的声望页读取四个派系，详情与未接字段见 [战役海图记录](../../docs/CAMPAIGN_CHART_UI.md)。
+
+战役海图的横向游标从镜头范围计算。木星通量是客户端装饰读数，任务难度与已知变量对应的说明来自模板。声望页支持派系介绍悬停，实机与尚缺字段记录在 [声望返修续验](../../docs/CAMPAIGN_CHART_UI.md#声望返修续验)。

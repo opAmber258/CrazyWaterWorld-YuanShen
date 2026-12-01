@@ -50,7 +50,7 @@ public final class ModNetwork {
     // 51：ShipyardLibraryActionPacket 扩展重命名/复制/校验与所有权操作码（action 6–9）。
     // 52：新增 CorpseDragPacket，玩家按键请求抓住或松开尸体。
     // 53–55：新增旁观状态/动作包（CrewSpectatorState/Action），状态包带本地化死亡原因。
-    private static final String PROTOCOL = "58";
+    private static final String PROTOCOL = "60";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

@@ -42,8 +42,12 @@ final class CampaignChart {
         }
     }
 
-    enum Mark { SUBMARINE, LOCK, MISSION }
-    record Marker(Mark type, Point point, int target, double radius) {}
+    enum Mark { SUBMARINE, LOCK, MISSION, FACTION, BEACON, HUNTING, PRESSURE }
+    record Marker(Mark type, Point point, int target, double radius, int detail) {
+        Marker(Mark type, Point point, int target, double radius) {
+            this(type, point, target, radius, 0);
+        }
+    }
 
     void sync(CampaignStatePacket state, boolean recenter) {
         if (this.state == null || this.state.map() != state.map()) paths.clear();
@@ -89,6 +93,13 @@ final class CampaignChart {
 
     private double scale() { return BASE_SCALE * zoom; }
     private int worldWidth() { return state.map() == null ? CampaignMap.VIEW_WIDTH : CampaignMap.MAP_WIDTH; }
+    double horizontalProgress() {
+        double halfWidth = (RIGHT - LEFT) / (2 * scale());
+        double minimum = halfWidth - 2 * halfWidth * 0.05;
+        double maximum = worldWidth() - minimum;
+        return maximum > minimum ? Mth.clamp((centerX - minimum) / (maximum - minimum), 0, 1) : 0;
+    }
+
     private void clamp() {
         double margin = (RIGHT - LEFT) * 0.05 / scale();
         double halfWidth = (RIGHT - LEFT) / (2 * scale());
@@ -106,6 +117,9 @@ final class CampaignChart {
     private int x(double worldX) { return (int) Math.round((LEFT + RIGHT) / 2.0 + (worldX - centerX) * scale()); }
     private int y(double worldY) { return (int) Math.round((TOP + BOTTOM) / 2.0 + (worldY - centerY) * scale()); }
     Point position(MapNode node) { return new Point(x(node.mapX()), y(node.mapY())); }
+
+    double centerX() { return centerX; }
+    double centerY() { return centerY; }
 
     void pan(double dx, double dy) {
         centerX -= dx / scale();
@@ -174,6 +188,11 @@ final class CampaignChart {
             int px = (int) p.x, py = (int) p.y;
             if (node.id() == selected) reticle(g, px, py, radius + 7, MINT);
             drawStation(g, node.locationType(), px, py, radius, color);
+            if (!node.faction().equals("none")) {
+                int factionColor = node.faction().equals("coalition") ? 0xFF65BDD1 : 0xFFE2A65F;
+                drawMarker(g, new Marker(Mark.FACTION, new Point(px - radius - 4, py + radius + 3),
+                        node.id(), 4 * zoom), factionColor);
+            }
             if (!current && adjacent && state.open(state.current(), node.id())
                     && !ClientMissionCache.grantedFor(node.id()).isEmpty()) {
                 drawMarker(g, new Marker(Mark.MISSION,
@@ -212,6 +231,16 @@ final class CampaignChart {
                 int variant = Math.floorMod(ix + iy * 2, 3);
                 g.blit(TERRAIN, left, top, right - left, bottom - top,
                         variant * 256, 0, 256, 256, 768, 256);
+                int zone = Math.min(5, Math.max(0, ix * TILE / (CampaignMap.MAP_WIDTH / 6)));
+                int tint = switch (zone) {
+                    case 1 -> 0x351E4565;
+                    case 2 -> 0x4821364B;
+                    case 3 -> 0x38152D63;
+                    case 4 -> 0x475A331B;
+                    case 5 -> 0x493D2561;
+                    default -> 0;
+                };
+                if (tint != 0) g.fill(left, top, right, bottom, tint);
                 if (!discoveredTile(ix, iy)) g.fill(left, top, right, bottom, 0x89101622);
                 g.fill(left, top, left + 1, bottom, 0x604C656A);
                 g.fill(left, top, right, top + 1, 0x604C656A);
@@ -248,12 +277,28 @@ final class CampaignChart {
             double fade = state.visited().contains(a.id()) || state.visited().contains(b.id()) ? 1
                     : !visibleA ? t : !visibleB ? 1 - t : 1;
             int color = alpha(bright ? 0xDDC0ECDD : passed ? 0xB280CEAF : 0x897D8D8F, fade);
-            int thickness = bright ? 4 : 2;
-            drawDash(g, p, q, thickness, color, passed || bright);
+            int thickness = bright ? 3 : 2;
+            drawDash(g, p, q, thickness, color, passed || activeEdge);
         }
-        if (state.map() != null && state.map().edge(a.id(), b.id()).locked()) {
-            Point middle = project(route.get(start)).toward(project(route.get(end)), 0.5);
-            drawMarker(g, new Marker(Mark.LOCK, middle, -1, 6 * zoom), LOCKED);
+        if (state.map() == null) return;
+        var edge = state.map().edge(a.id(), b.id());
+        Point middle = project(route.get(start)).toward(project(route.get(end)), 0.5);
+        int warning = edge.survey().pressureWarning(state.crushDepth());
+        List<Mark> marks = new ArrayList<>(3);
+        if (edge.survey().beacon()) marks.add(Mark.BEACON);
+        if (edge.locked()) marks.add(Mark.LOCK);
+        if (edge.survey().hunting()) marks.add(Mark.HUNTING);
+        if (warning > 0) marks.add(Mark.PRESSURE);
+        for (int i = 0; i < marks.size(); i++) {
+            Mark mark = marks.get(i);
+            Point point = new Point(middle.x + (i - (marks.size() - 1) / 2.0) * 13 * zoom, middle.y);
+            int color = switch (mark) {
+                case LOCK, HUNTING -> LOCKED;
+                case BEACON -> edge.beaconActive() ? MINT : 0xFFE2C571;
+                default -> warning == 2 ? LOCKED : 0xFFE2C571;
+            };
+            int detail = mark == Mark.PRESSURE ? warning : edge.beaconActive() ? 1 : 0;
+            drawMarker(g, new Marker(mark, point, -1, 5 * zoom, detail), color);
         }
     }
 
@@ -303,7 +348,7 @@ final class CampaignChart {
         return (int) Math.round(base * zoom);
     }
 
-    private static void drawStation(GuiGraphics g, String type, int x, int y, int r, int color) {
+    static void drawStation(GuiGraphics g, String type, int x, int y, int r, int color) {
         switch (type) {
             case "none" -> {
                 ring(g, x, y, r, color);
@@ -369,7 +414,23 @@ final class CampaignChart {
                 g.fill(x - 4, y - 1, x + 5, y + 5, color);
                 g.fill(x, y + 1, x + 1, y + 4, INK);
             }
-            case MISSION -> {
+            case FACTION -> {
+                diamond(g, x, y, r, INK);
+                if (state.node(marker.target).faction().equals("coalition")) {
+                    g.fill(x - 3, y, x + 4, y + 1, color);
+                    g.fill(x, y - 3, x + 1, y + 4, color);
+                } else {
+                    g.renderOutline(x - 2, y - 2, 5, 4, color);
+                    g.fill(x - 1, y + 2, x + 2, y + 4, color);
+                }
+            }
+            case BEACON -> {
+                diamond(g, x, y, r, INK);
+                g.fill(x - 2, y - 4, x + 3, y - 1, color);
+                g.fill(x - 1, y - 1, x + 1, y + 4, color);
+                g.fill(x - 3, y + 3, x + 3, y + 4, color);
+            }
+            case HUNTING, PRESSURE, MISSION -> {
                 diamond(g, x, y, r, INK);
                 g.fill(x - 1, y - 3, x + 1, y + 1, color);
                 g.fill(x - 1, y + 2, x + 1, y + 3, color);
