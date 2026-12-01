@@ -1,4 +1,9 @@
 {
+  "campaign.barotrauma.service.armory": "Armory",
+  "entity.barotrauma.npc.armory": "Armory Merchant",
+  "campaign.barotrauma.service.trade": "Store",
+  "campaign.barotrauma.service.clinic": "Medical Clinic",
+  "campaign.barotrauma.service.missions": "Mission Staff",
   "campaign.barotrauma.reputation.info": "Info Tab",
   "campaign.barotrauma.reputation.bank": "Bank: %s mk",
   "campaign.barotrauma.chart.no_missions": "No missions",

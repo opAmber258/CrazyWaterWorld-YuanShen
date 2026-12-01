@@ -5,11 +5,11 @@ package com.opamb.barotrauma.station;
  *
  * <ul>
  *   <li>购买价 = 基础价 × (1 + 商店随机修正 ±5%)；</li>
- *   <li>出售价 = 基础价 × 30% × (1 + 商店随机修正)；</li>
+ *   <li>出售价 = 基础价 × 30% × (1 - 商店随机修正)；</li>
  *   <li>每次到访新哨站，库存 +1，封顶初始库存 +5。</li>
  * </ul>
  *
- * <p>声望/每日特价/收购这次不做（用户选择"真实库存 + 买卖"）。</p>
+ * 买卖价格读取商户派系声望。
  */
 public final class StorePricing {
 
@@ -27,20 +27,33 @@ public final class StorePricing {
 
     /** 购买价：基础价 × (1 + 修正%)，至少 1。 */
     public static int buyPrice(int basePrice, int modifierPercent) {
-        if (basePrice <= 0) {
-            return 0;
-        }
-        double price = basePrice * (1.0D + modifierPercent / 100.0D);
-        return Math.max(1, (int) Math.round(price));
+        return buyPrice(basePrice, modifierPercent, 0);
     }
 
-    /** 出售价：基础价 × 30% × (1 + 修正%)，至少 1。 */
+    public static int buyPrice(int basePrice, int modifierPercent, int reputation) {
+        return buyPrice(basePrice, modifierPercent, reputation, 1.0F);
+    }
+
+    public static int buyPrice(int basePrice, int modifierPercent, int reputation, float buyingMultiplier) {
+        if (basePrice <= 0) return 0;
+        float price = (100 + modifierPercent) / 100.0F * basePrice;
+        price *= buyingMultiplier;
+        return Math.max(1, (int) (price * (1.0F - reputationEffect(reputation))));
+    }
+
     public static int sellPrice(int basePrice, int modifierPercent) {
-        if (basePrice <= 0) {
-            return 0;
-        }
-        double price = basePrice * SELL_FRACTION * (1.0D + modifierPercent / 100.0D);
-        return Math.max(1, (int) Math.round(price));
+        return sellPrice(basePrice, modifierPercent, 0);
+    }
+
+    public static int sellPrice(int basePrice, int modifierPercent, int reputation) {
+        if (basePrice <= 0) return 0;
+        float price = (100 - modifierPercent) / 100.0F * ((float) SELL_FRACTION * basePrice);
+        return Math.max(1, (int) (price * (1.0F + reputationEffect(reputation))));
+    }
+
+    private static float reputationEffect(int reputation) {
+        int clamped = Math.max(-100, Math.min(100, reputation));
+        return clamped / 100.0F * (clamped > 0 ? 0.1F : 1.0F);
     }
 
     /** 每次到访补货 1 个，封顶 initial + headroom。 */

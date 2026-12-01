@@ -1,6 +1,10 @@
 package com.opamb.barotrauma.mission;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.campaign.CampaignMission;
+import com.opamb.barotrauma.campaign.CampaignState;
+import com.opamb.barotrauma.campaign.MapNode;
+import com.opamb.barotrauma.network.MissionStatePacket;
 import com.opamb.barotrauma.data.MissionSavedData;
 import com.opamb.barotrauma.entity.NpcEntity;
 import com.opamb.barotrauma.network.ModNetwork;
@@ -73,6 +77,7 @@ public final class MissionNpc {
      * 医生（医疗诊所）。各自独立站位/独立界面，不是共用一个终端标签页。
      */
     public static void ensureStations(ServerLevel level) {
+        var campaign = CampaignState.wallet(level);
         for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
             if (player.serverLevel() != level) {
                 continue;
@@ -82,9 +87,12 @@ public final class MissionNpc {
                     || !MissionInstance.outpostExpected(site)) {
                 continue;
             }
-            ensureRole(level, site, NpcEntity.ROLE_MISSION);
-            ensureRole(level, site, NpcEntity.ROLE_MERCHANT);
-            ensureRole(level, site, NpcEntity.ROLE_DOCTOR);
+            var station = campaign.currentStation(site);
+            if (station == null) continue;
+            if (station.services().contains("missions")) ensureRole(level, site, NpcEntity.ROLE_MISSION);
+            if (station.services().contains("trade")) ensureRole(level, site, NpcEntity.ROLE_MERCHANT);
+            if (station.services().contains("armory")) ensureRole(level, site, NpcEntity.ROLE_ARMORY);
+            if (station.services().contains("clinic")) ensureRole(level, site, NpcEntity.ROLE_DOCTOR);
         }
     }
 
@@ -105,6 +113,7 @@ public final class MissionNpc {
         if (spot == null && station.getY() != SPOT_Y) {
             BlockPos preferred = switch (role) {
                 case NpcEntity.ROLE_MERCHANT -> station.offset(-17, 0, 2);
+                case NpcEntity.ROLE_ARMORY -> station.offset(-13, 0, 2);
                 case NpcEntity.ROLE_DOCTOR -> station.offset(17, 0, 2);
                 default -> station.offset(4, 0, 3);
             };
@@ -167,8 +176,10 @@ public final class MissionNpc {
      */
     public static void talk(ServerPlayer player, NpcEntity npc) {
         ServerLevel level = player.serverLevel();
-        var campaign = com.opamb.barotrauma.campaign.CampaignState.wallet(level);
-        int node = campaign.currentNode();
+        var campaign = CampaignState.wallet(level);
+        var station = campaign.currentStation(DockingBay.siteAt(npc.getBlockX(), npc.getBlockZ()));
+        if (station == null || !station.services().contains("missions")) return;
+        int node = station.id();
         com.opamb.barotrauma.campaign.CampaignManager.sync(player);
         ModNetwork.sendToPlayer(player,
                 com.opamb.barotrauma.network.MissionStatePacket.build(player, level));
@@ -180,19 +191,26 @@ public final class MissionNpc {
     /** 对话里选“有什么活儿”：本轮第一次访问最多发 3 条报价，之后只回已有的。 */
     public static void askForWork(ServerPlayer player) {
         ServerLevel level = player.serverLevel();
-        // 防作弊：必须真的站在站务员旁边才能要活儿。
-        if (level.getEntitiesOfClass(NpcEntity.class,
-                player.getBoundingBox().inflate(8.0D),
-                npc -> NpcEntity.ROLE_MISSION.equals(npc.role())).isEmpty()) {
-            return;
-        }
-        var campaign = com.opamb.barotrauma.campaign.CampaignState.wallet(level);
-        int node = campaign.currentNode();
+        var nearby = level.getEntitiesOfClass(NpcEntity.class, player.getBoundingBox().inflate(8.0D),
+                candidate -> NpcEntity.ROLE_MISSION.equals(candidate.role())
+                        && player.distanceToSqr(candidate) <= 64.0D);
+        if (nearby.isEmpty()) return;
+        NpcEntity npc = nearby.get(0);
+        var campaign = CampaignState.wallet(level);
+        var station = campaign.currentStation(DockingBay.siteAt(npc.getBlockX(), npc.getBlockZ()));
+        if (station == null || !station.services().contains("missions")) return;
+        int node = station.id();
         MissionSavedData data = MissionSavedData.get(level);
         List<Integer> granted = java.util.List.of();
         if (data.beginVisit(node)) {
-            granted = data.grantBatch(node, destinationsFor(campaign, node),
-                    MissionSavedData.GRANTS_PER_VISIT);
+            granted = data.grantStationEvents(node, destinationsFor(campaign, node),
+                    MissionSavedData.GRANTS_PER_VISIT,
+                    (mission, target) -> canPublishOn(mission, station, campaign.node(target)));
+            if (!granted.isEmpty()) {
+                for (ServerPlayer crew : level.players()) {
+                    if (crew != player) ModNetwork.sendToPlayer(crew, MissionStatePacket.build(crew, level));
+                }
+            }
         }
         List<Integer> offers = data.offerIds(node);
         int phase = !granted.isEmpty()
@@ -208,19 +226,36 @@ public final class MissionNpc {
                 new com.opamb.barotrauma.network.NpcDialoguePacket(phase, node, ids));
     }
 
-    /** 本站能发往的目的地：优先哨站（货运要在站里结算），没有哨站再退回所有相邻节点。 */
+    static boolean canPublishOn(Mission mission, MapNode from, MapNode to) {
+        if (to == null || !to.services().contains("trade")) return false;
+        return switch (mission.type) {
+            case DELIVERY -> true;
+            // 该模板来自特定的分离主义事件，常规货运事件不会发布。
+            case URGENT_DELIVERY, SALVAGE, RECON -> false;
+            case MINERAL -> mineralRoute(from.locationType(), to.locationType());
+        };
+    }
+
+    /** Missions.xml 中 collectminerals_mainpath 的三种矿物共用的站型配对。 */
+    private static boolean mineralRoute(String from, String to) {
+        return switch (from) {
+            case "outpost" -> List.of("city", "outpost", "military", "research", "mine").contains(to);
+            case "city", "military", "research" -> to.equals("mine");
+            case "mine" -> true;
+            default -> false;
+        };
+    }
+
+    /** 本站可到达的相邻节点。货运的目的地另外按站型过滤。 */
     private static List<Integer> destinationsFor(com.opamb.barotrauma.campaign.CampaignState campaign, int node) {
-        List<Integer> open = campaign.node(node).neighbors().stream()
+        return campaign.node(node).neighbors().stream()
                 .filter(next -> campaign.connects(node, next)).toList();
-        List<Integer> outposts = open.stream()
-                .filter(next -> campaign.node(next).type() == com.opamb.barotrauma.campaign.NodeType.OUTPOST).toList();
-        return outposts.isEmpty() ? open : outposts;
     }
 
     /** 海图勾选的这批报价能不能接（站里挂着 / 目的地一致 / 还没被接走 / 总条数不超 3）。 */
     public static boolean canBook(ServerLevel level, ServerPlayer player,
                                   int origin, int destination, List<Integer> ids) {
-        if (ids.size() > MissionSavedData.MAX_ACTIVE
+        if (ids.size() > CampaignMission.DEFAULT_SELECTION_LIMIT
                 || new java.util.HashSet<>(ids).size() != ids.size()) {
             return false;
         }
@@ -229,11 +264,15 @@ public final class MissionNpc {
                 > MissionSavedData.MAX_ACTIVE) {
             return false;
         }
+        MapNode target = CampaignState.get(level).node(destination);
+        if (target == null) return false;
         for (int id : ids) {
             Mission mission = data.missions().get(id);
             if (mission == null || mission.state() != Mission.State.OFFERED
                     || mission.assignedTo() != null
-                    || data.offerDestination(origin, id) != destination) {
+                    || data.offerDestination(origin, id) != destination
+                    || ((mission.type == MissionType.DELIVERY || mission.type == MissionType.URGENT_DELIVERY)
+                        && !target.services().contains("trade"))) {
                 return false;
             }
         }

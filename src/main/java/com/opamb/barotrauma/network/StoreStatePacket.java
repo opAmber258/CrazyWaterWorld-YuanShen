@@ -16,7 +16,7 @@ import java.util.function.Supplier;
  * 给"潜艇"页（从潜艇货柜里出售，按物品类型聚合）。库存/价格由服务端算，
  * 客户端只负责显示和发操作。</p>
  */
-public record StoreStatePacket(int wallet, int merchantBalance, boolean open,
+public record StoreStatePacket(int merchantEntityId, int wallet, int merchantBalance, boolean open,
                                List<Entry> entries, List<SubEntry> subEntries) {
 
     public record Entry(String itemId, boolean buyable, int stock, int buyPrice,
@@ -28,6 +28,7 @@ public record StoreStatePacket(int wallet, int merchantBalance, boolean open,
     }
 
     public void encode(FriendlyByteBuf buf) {
+        buf.writeVarInt(merchantEntityId);
         buf.writeVarInt(Math.max(0, wallet));
         buf.writeVarInt(Math.max(0, merchantBalance));
         buf.writeBoolean(open);
@@ -49,6 +50,7 @@ public record StoreStatePacket(int wallet, int merchantBalance, boolean open,
     }
 
     public static StoreStatePacket decode(FriendlyByteBuf buf) {
+        int merchantEntityId = buf.readVarInt();
         int wallet = buf.readVarInt();
         int balance = buf.readVarInt();
         boolean open = buf.readBoolean();
@@ -74,7 +76,7 @@ public record StoreStatePacket(int wallet, int merchantBalance, boolean open,
         for (int i = 0; i < subCount; i++) {
             subEntries.add(new SubEntry(buf.readUtf(128), buf.readVarInt(), buf.readVarInt()));
         }
-        return new StoreStatePacket(wallet, balance, open,
+        return new StoreStatePacket(merchantEntityId, wallet, balance, open,
                 List.copyOf(entries), List.copyOf(subEntries));
     }
 

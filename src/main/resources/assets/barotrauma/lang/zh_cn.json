@@ -1,4 +1,9 @@
 {
+  "campaign.barotrauma.service.armory": "军械商店",
+  "entity.barotrauma.npc.armory": "军械商",
+  "campaign.barotrauma.service.trade": "商店",
+  "campaign.barotrauma.service.clinic": "医疗诊所",
+  "campaign.barotrauma.service.missions": "任务发布",
   "campaign.barotrauma.reputation.info": "信息标签",
   "campaign.barotrauma.reputation.bank": "银行：%s马克",
   "campaign.barotrauma.chart.no_missions": "无任务",

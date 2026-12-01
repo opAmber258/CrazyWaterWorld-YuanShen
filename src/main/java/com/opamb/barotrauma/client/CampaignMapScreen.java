@@ -109,7 +109,7 @@ public final class CampaignMapScreen extends ScaledScreen {
     private boolean canDive() {
         CampaignStatePacket state = CampaignClient.state();
         return !pending && state != null && CampaignClient.available() && state.current() == origin
-                && state.open(origin, selected) && checked.size() <= CampaignMission.LIMIT;
+                && state.open(origin, selected) && checked.size() <= CampaignMission.DEFAULT_SELECTION_LIMIT;
     }
 
     private void updateButton() {
@@ -241,7 +241,7 @@ public final class CampaignMapScreen extends ScaledScreen {
                 g.drawString(font, tr("chart.hunting_label"), x + 4, y, PanelStyle.AMBER, false);
             }
         }
-        g.drawString(font, tr("chart.missions_count", checked.size(), CampaignMission.LIMIT),
+        g.drawString(font, tr("chart.missions_count", checked.size(), CampaignMission.DEFAULT_SELECTION_LIMIT),
                 x, BODY_BOTTOM + 11, PALE, false);
         PanelStyle.well(g, x, BODY_TOP - 4, CARD_W - 18, BODY_BOTTOM - BODY_TOP + 4);
         enableDesignScissor(g, CARD_X + 3, BODY_TOP, CARD_X + CARD_W - 3, BODY_BOTTOM);
@@ -369,7 +369,9 @@ public final class CampaignMapScreen extends ScaledScreen {
         Component heading = nodeName(node);
         Component description = stationDescription(node);
         CampaignFaction faction = CampaignFaction.fromId(node.faction());
-        int height = 34 + font.split(description, width - 24).size() * 10
+        var services = node.services().stream().map(service -> tr("service." + service)).toList();
+        int serviceRows = services.stream().mapToInt(service -> font.split(service, width - 12).size()).sum();
+        int height = 34 + (font.split(description, width - 24).size() + serviceRows) * 10
                 + (faction == null ? 0 : 34);
         CampaignChart.Point p = chart.position(node);
         int x = (int) p.x() + 13;
@@ -395,6 +397,10 @@ public final class CampaignMapScreen extends ScaledScreen {
             g.drawString(font, label, x + 6, introY + 4, MINT, false);
             CampaignReputationScreen.drawGauge(g, font, value, x + 6, introY + 19, 70);
             g.drawString(font, CampaignReputationScreen.formatted(value), x + 81, introY + 18, PALE, false);
+        }
+        if (faction != null) introY += 33;
+        for (Component service : services) {
+            introY = wrapped(g, service, x + 6, introY, width - 12, PALE);
         }
         g.pose().popPose();
     }
@@ -439,7 +445,7 @@ public final class CampaignMapScreen extends ScaledScreen {
         if (button == 0 && overCard(x, y) && y >= BODY_TOP && y < BODY_BOTTOM && canDive()) {
             for (MissionRow row : missionRows()) {
                 if (y + scroll >= row.y() && y + scroll < row.y() + row.height()) {
-                    if (!checked.remove(row.mission().id) && checked.size() < CampaignMission.LIMIT) {
+                    if (!checked.remove(row.mission().id) && checked.size() < CampaignMission.DEFAULT_SELECTION_LIMIT) {
                         checked.add(row.mission().id);
                     }
                     updateButton();

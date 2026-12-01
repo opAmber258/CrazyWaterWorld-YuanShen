@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.station;
 
 import com.opamb.barotrauma.campaign.CampaignState;
+import com.opamb.barotrauma.world.DockingBay;
 import com.opamb.barotrauma.entity.NpcEntity;
 import com.opamb.barotrauma.medical.MedicalCapabilities;
 import com.opamb.barotrauma.medical.affliction.AfflictionContainer;
@@ -21,7 +22,7 @@ import java.util.List;
  * 哨站医生：按原作公式收费治疗玩家当前病症。
  *
  * <p>原作 {@code MedicalClinic.HealCost}：{@code BaseHealCost + Strength × Multiplier}，
- * 声望折扣这次不做。医生只治疗当前交互的玩家；单机里就是玩家自己。</p>
+ * 治疗报价读取站点统治派系的声望。</p>
  */
 public final class MedicalClinicService {
 
@@ -37,18 +38,24 @@ public final class MedicalClinicService {
         if (player.distanceToSqr(npc) > MAX_DISTANCE_SQ) {
             return;
         }
-        sendState(player, true);
+        CampaignState wallet = CampaignState.wallet(player.serverLevel());
+        var station = wallet.currentStation(DockingBay.siteAt(npc.getBlockX(), npc.getBlockZ()));
+        if (station == null || !station.services().contains("clinic")) return;
+        sendState(player, wallet, wallet.locationReputation(station), true);
     }
 
     public static void handle(ServerPlayer player, ClinicActionPacket packet) {
-        if (doctorNear(player) == null) {
-            return;
-        }
+        NpcEntity doctor = doctorNear(player);
+        if (doctor == null) return;
+        CampaignState wallet = CampaignState.wallet(player.serverLevel());
+        var station = wallet.currentStation(DockingBay.siteAt(doctor.getBlockX(), doctor.getBlockZ()));
+        if (station == null || !station.services().contains("clinic")) return;
+        int reputation = wallet.locationReputation(station);
         AfflictionContainer container = MedicalCapabilities.container(player);
         if (container == null) {
             return;
         }
-        List<ClinicStatePacket.Entry> entries = entries(container);
+        List<ClinicStatePacket.Entry> entries = entries(container, reputation);
         boolean healAll = ClinicActionPacket.HEAL_ALL.equals(packet.afflictionId());
         List<ClinicStatePacket.Entry> selected = new ArrayList<>();
         if (healAll) {
@@ -64,7 +71,7 @@ public final class MedicalClinicService {
         }
         if (selected.isEmpty()) {
             message(player, "clinic.no_afflictions", ChatFormatting.GRAY);
-            sendState(player, false);
+            sendState(player, wallet, reputation, false);
             return;
         }
         int total = 0;
@@ -74,14 +81,13 @@ public final class MedicalClinicService {
         // 玩家确认的是看到的价格；服务端重算后涨了就刷新报价，不能按新总价直接扣。
         if (total > Math.max(0, packet.maxPrice())) {
             message(player, "clinic.price_changed", ChatFormatting.YELLOW);
-            sendState(player, false);
+            sendState(player, wallet, reputation, false);
             return;
         }
-        CampaignState wallet = CampaignState.wallet(player.serverLevel());
         // 免费病症（total=0）也要能治；spendCredits(0) 在空钱包上会误报余额不足。
         if (total > 0 && !wallet.spendCredits(total)) {
             message(player, "clinic.not_enough", ChatFormatting.RED, total, wallet.credits());
-            sendState(player, false);
+            sendState(player, wallet, reputation, false);
             return;
         }
         int healed = 0;
@@ -101,10 +107,11 @@ public final class MedicalClinicService {
             message(player, "clinic.healed", ChatFormatting.GREEN, healed, total);
         }
         MedicalSyncPacket.respondSnapshot(player, player);
-        sendState(player, false);
+        com.opamb.barotrauma.campaign.CampaignManager.syncAll(player.server);
+        sendState(player, wallet, reputation, false);
     }
 
-    private static List<ClinicStatePacket.Entry> entries(AfflictionContainer container) {
+    private static List<ClinicStatePacket.Entry> entries(AfflictionContainer container, int reputation) {
         List<ClinicStatePacket.Entry> out = new ArrayList<>();
         for (String row : container.rows()) {
             String[] parts = row.split("\\|");
@@ -130,7 +137,7 @@ public final class MedicalClinicService {
                 continue;
             }
             out.add(new ClinicStatePacket.Entry(id, limb, strength,
-                    ClinicPricing.healCost(id, strength)));
+                    ClinicPricing.healCost(id, strength, reputation)));
         }
         return out;
     }
@@ -149,7 +156,7 @@ public final class MedicalClinicService {
     private static NpcEntity doctorNear(ServerPlayer player) {
         List<NpcEntity> found = player.serverLevel().getEntitiesOfClass(
                 NpcEntity.class, player.getBoundingBox().inflate(8.0D),
-                npc -> NpcEntity.ROLE_DOCTOR.equals(npc.role()));
+                npc -> NpcEntity.ROLE_DOCTOR.equals(npc.role()) && player.distanceToSqr(npc) <= MAX_DISTANCE_SQ);
         return found.isEmpty() ? null : found.get(0);
     }
 
@@ -157,12 +164,12 @@ public final class MedicalClinicService {
      * @param open true = 首次打开（客户端可以切屏）；false = 治疗后刷新，
      *             客户端只在诊所界面仍开着时更新，不抢玩家当前界面。
      */
-    private static void sendState(ServerPlayer player, boolean open) {
+    private static void sendState(ServerPlayer player, CampaignState wallet, int reputation, boolean open) {
         AfflictionContainer container = MedicalCapabilities.container(player);
         List<ClinicStatePacket.Entry> entries = container == null
-                ? List.of() : entries(container);
+                ? List.of() : entries(container, reputation);
         ModNetwork.sendToPlayer(player, new ClinicStatePacket(
-                CampaignState.wallet(player.serverLevel()).credits(), entries, open));
+                wallet.credits(), entries, open));
     }
 
     private static void message(ServerPlayer player, String key, ChatFormatting color,

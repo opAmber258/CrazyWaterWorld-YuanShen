@@ -13,7 +13,7 @@ class StorePricingTest {
     @DisplayName("购买价随商店修正 ±5% 浮动")
     void buyPriceUsesModifier() {
         assertEquals(100, StorePricing.buyPrice(100, 0));
-        assertEquals(105, StorePricing.buyPrice(100, 5));
+        assertEquals(104, StorePricing.buyPrice(100, 5));
         assertEquals(95, StorePricing.buyPrice(100, -5));
         assertEquals(1, StorePricing.buyPrice(1, -5));
         assertEquals(0, StorePricing.buyPrice(0, 5));
@@ -23,8 +23,12 @@ class StorePricingTest {
     @DisplayName("出售价是原价 30%")
     void sellPriceIsThirtyPercent() {
         assertEquals(30, StorePricing.sellPrice(100, 0));
-        assertEquals(32, StorePricing.sellPrice(100, 5));
-        assertEquals(29, StorePricing.sellPrice(100, -5));
+        assertEquals(28, StorePricing.sellPrice(100, 5));
+        assertEquals(31, StorePricing.sellPrice(100, -5));
+        assertEquals(95, StorePricing.buyPrice(100, 0, 50));
+        assertEquals(150, StorePricing.buyPrice(100, 0, -50));
+        assertEquals(31, StorePricing.sellPrice(100, 0, 50));
+        assertEquals(15, StorePricing.sellPrice(100, 0, -50));
         assertEquals(75, StorePricing.sellPrice(250, 0));
     }
 

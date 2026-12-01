@@ -14,6 +14,7 @@ import com.opamb.barotrauma.world.DockingBay;
 import com.opamb.barotrauma.world.ModDimensions;
 import com.opamb.barotrauma.world.MissionInstance;
 import com.opamb.barotrauma.world.StarterSub;
+import com.opamb.barotrauma.world.StarterOutpost;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -60,7 +61,7 @@ public final class CampaignManager {
         ServerLevel deep = player.server.getLevel(ModDimensions.THE_DEEP);
         if (deep == null) return false;
         CampaignState state = CampaignState.wallet(deep);
-        // 海图勾选的任务 id（字符串）；格式不对/任务已被接走/超过 3 条都拒绝。
+        // 海图勾选的任务 id（字符串）；格式不对、报价已被接取或超出出航上限时拒绝。
         java.util.List<Integer> booked = missionIds(ids);
         if (player.serverLevel() != deep || !player.isAlive() || player.isSpectator()
                 || state.round().phase() != RoundPhase.AT_NODE
@@ -231,7 +232,7 @@ public final class CampaignManager {
     }
 
     /** 出发站是否已经由世界生成铺出来（旧存档的区块不会补生成）。 */
-    private static DockingBay.Site currentSite(CampaignState state) {
+    public static DockingBay.Site currentSite(CampaignState state) {
         if (!CampaignLevels.hasOutpost(state.currentNode())) {
             return null;
         }
@@ -243,6 +244,32 @@ public final class CampaignManager {
             return new DockingBay.Site(round.instanceX(), round.instanceZ());
         }
         return CampaignLevels.station(state.currentNode());
+    }
+
+    public static boolean spawnNewCrewAtStation(ServerPlayer player, ServerLevel deep) {
+        CampaignState state = CampaignState.get(deep);
+        DockingBay.Site site = currentSite(state);
+        if (site == null || state.round().phase() != RoundPhase.AT_NODE || !player.isAlive()) return false;
+        BlockPos hall = site.at(4, -62, 5);
+        deep.getChunkAt(hall);
+        BlockPos staff = StarterOutpost.staffSpot(deep, site, com.opamb.barotrauma.entity.NpcEntity.ROLE_MISSION);
+        BlockPos spawn = staff == null ? hall : staff.north(2);
+        if (!safeStationSpawn(deep, player, spawn)) {
+            spawn = com.opamb.barotrauma.mission.MissionNpc.spotFor(deep, site);
+            if (spawn == null || !safeStationSpawn(deep, player, spawn)) return false;
+        }
+        if (state.currentNode() == CampaignMap.START_NODE) StarterSub.ensure(deep);
+        Vec3 entry = Vec3.atBottomCenterOf(spawn);
+        player.teleportTo(deep, entry.x, entry.y, entry.z, 0, 0);
+        player.setRespawnPosition(ModDimensions.THE_DEEP, spawn, 0, true, false);
+        return true;
+    }
+
+    private static boolean safeStationSpawn(ServerLevel deep, ServerPlayer player, BlockPos pos) {
+        Vec3 entry = Vec3.atBottomCenterOf(pos);
+        return deep.hasChunkAt(pos) && deep.getBlockState(pos.below()).isSolid()
+                && com.opamb.barotrauma.world.OceanEnvironment.isInOutpostDryZone(deep, entry)
+                && deep.noCollision(player, player.getBoundingBox().move(entry.subtract(player.position())));
     }
 
     /** 深海玩家从旧关卡重连时，先尝试回到当前站区或潜艇。 */
@@ -573,7 +600,8 @@ public final class CampaignManager {
     private static void finishTravel(ServerLevel deep, CampaignState state, int node, boolean atStation) {
         RoundState round = state.round();
         BlockPos berth = atStation ? DockingBay.dockCore(CampaignLevels.station(node), StarterSub.layout(deep)) : null;
-        boolean returned = node == round.origin();
+        int origin = round.origin();
+        boolean returned = node == origin;
         if (!returned) {
             settleMissions(deep, state, node, berth);
         } else {
@@ -585,6 +613,11 @@ public final class CampaignManager {
         }
         BarotraumaMod.LOGGER.info("[campaign] 结束航程 {} → {}，进入节点 {}（站区={}）",
                 round.origin(), round.destination(), node, atStation);
+        int elapsed = (int) Math.min(5, Math.max(0, deep.getGameTime() - round.startedAtGameTime()) / 12000);
+        int steps = returned ? elapsed : Math.max(1, elapsed);
+        state.progressWorld(steps);
+        var missions = com.opamb.barotrauma.data.MissionSavedData.get(deep);
+        missions.progressOffers(origin, steps);
         state.finishTravel(node, atStation);
         restoreRoute(round);
         for (ServerPlayer player : crew(deep)) {
@@ -593,7 +626,7 @@ public final class CampaignManager {
             }
         }
         CampaignSpectating.nextRound(deep);
-        com.opamb.barotrauma.data.MissionSavedData.get(deep).resetFailed();
+        missions.resetFailed();
         for (ServerPlayer online : deep.players()) {
             if (returned) {
                 online.sendSystemMessage(Component.translatable("campaign.barotrauma.returned"));

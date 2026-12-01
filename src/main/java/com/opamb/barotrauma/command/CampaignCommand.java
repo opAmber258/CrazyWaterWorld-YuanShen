@@ -34,6 +34,7 @@ public final class CampaignCommand {
     /** 挂到现有 {@code /barotrauma} 根命令下。 */
     public static LiteralArgumentBuilder<CommandSourceStack> node() {
         return Commands.literal("campaign")
+                .then(CampaignAcceptanceCommand.node())
                 .then(Commands.literal("status").executes(CampaignCommand::status))
                 .then(Commands.literal("map").executes(CampaignCommand::map))
                 .then(Commands.literal("travel").requires(source -> source.hasPermission(2))
@@ -87,7 +88,7 @@ public final class CampaignCommand {
         var offers = com.opamb.barotrauma.mission.MissionCatalog.offers();
         source.sendSuccess(() -> Component.literal("== 任务目录（寒冷深穴）==")
                 .withStyle(ChatFormatting.AQUA), false);
-        source.sendSuccess(() -> Component.literal("登记 " + specs.size() + " 条，终端发布 "
+        source.sendSuccess(() -> Component.literal("登记 " + specs.size() + " 条，历史合同模板 "
                 + offers.size() + " 条"), false);
         var byKind = specs.stream().collect(java.util.stream.Collectors.groupingBy(
                 com.opamb.barotrauma.mission.MissionSpec::kind,
@@ -96,7 +97,7 @@ public final class CampaignCommand {
                 () -> Component.literal("· " + kind + " " + count + " 条"
                         + (kind.implemented() ? "（已实装）" : "（未实装）")), false));
         for (var spec : offers) {
-            source.sendSuccess(() -> Component.literal("发布 · " + spec.nameZh()
+            source.sendSuccess(() -> Component.literal("模板 · " + spec.nameZh()
                     + "（" + spec.kind() + "，奖励 " + spec.reward() + "）"), false);
         }
         return offers.size();

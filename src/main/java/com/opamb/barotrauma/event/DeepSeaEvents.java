@@ -118,9 +118,9 @@ public final class DeepSeaEvents {
         }
         player.getPersistentData().putBoolean(VISITED_TAG, true);
         // 登录事件里直接传送容易被打断，推迟到下一 tick。
-        server.execute(() -> sendToOutpost(player));
+        server.execute(() -> sendToOutpost(player, true));
         // 新手引导：不依赖文档，聊天里说清楚第一步；左上角还有常驻目标 HUD（ObjectiveOverlay）。
-        player.sendSystemMessage(Component.literal("欢迎来到《潜渊症》深海。你出生在潜艇里，潜艇正与哨站对接；抬头爬梯子可以进站，按 ~ 选择航线并下潜。")
+        player.sendSystemMessage(Component.literal("欢迎来到《潜渊症》深海。潜艇已与哨站对接；可从站内竖井登艇，按 ~ 选择航线并下潜。")
                 .withStyle(ChatFormatting.AQUA));
         player.sendSystemMessage(Component.literal("▸ 右键潜艇里的声纳台打开舵台：停靠时右下圆钮是「离港」（打开海图选任务），出海后靠近哨站会变成「对接」")
                 .withStyle(ChatFormatting.GOLD));
@@ -132,6 +132,10 @@ public final class DeepSeaEvents {
 
     /** 把玩家送回哨站（登录/换维/首次引导入口）；返回是否成功。 */
     public static boolean sendToOutpost(ServerPlayer player) {
+        return sendToOutpost(player, false);
+    }
+
+    private static boolean sendToOutpost(ServerPlayer player, boolean newCrew) {
         MinecraftServer server = player.getServer();
         if (server == null) {
             return false;
@@ -141,6 +145,7 @@ public final class DeepSeaEvents {
             BarotraumaMod.LOGGER.warn("[Barotrauma] 深海维度未加载，检查 data/barotrauma/dimension/the_deep.json");
             return false;
         }
+        if (newCrew && com.opamb.barotrauma.campaign.CampaignManager.spawnNewCrewAtStation(player, deep)) return true;
         if (com.opamb.barotrauma.campaign.CampaignManager.rejoinScene(player, deep, true)) {
             return true;
         }

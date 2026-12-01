@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.world;
 
 import com.opamb.barotrauma.station.StoreCatalog;
+import com.opamb.barotrauma.station.MerchantStock;
 import com.opamb.barotrauma.station.StorePricing;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -31,17 +32,17 @@ public final class StationStoreSavedData extends SavedData {
     }
 
     /** 取站点商店；第一次访问时按目录生成库存，新的轮次自动补货。 */
-    public SiteStore store(DockingBay.Site site, int round) {
+    public SiteStore store(DockingBay.Site site, String merchant, int initialBalance, long worldSeed, int round) {
         String key = site.x() + "," + site.z();
+        if ("merchantarmory".equals(merchant)) key += ":" + merchant;
         SiteStore store = stores.get(key);
         if (store == null) {
-            store = new SiteStore(key,
-                    StorePricing.modifierFor(site.x(), site.z()), round);
+            store = new SiteStore(key, 0, round);
+            store.balance = initialBalance;
             stores.put(key, store);
             setDirty();
-            return store;
         }
-        if (store.ensureStock(round)) {
+        if (store.ensureStock(merchant, initialBalance, worldSeed, round)) {
             setDirty();
         }
         return store;
@@ -56,6 +57,7 @@ public final class StationStoreSavedData extends SavedData {
             entry.putInt("balance", store.balance);
             entry.putInt("round", store.lastRestockRound);
             entry.putInt("modifier", store.modifier);
+            entry.putString("merchant", store.merchant);
             CompoundTag stock = new CompoundTag();
             for (Map.Entry<String, Integer> item : store.stock.entrySet()) {
                 stock.putInt(item.getKey(), item.getValue());
@@ -78,7 +80,8 @@ public final class StationStoreSavedData extends SavedData {
             }
             SiteStore store = new SiteStore(key,
                     entry.contains("modifier") ? entry.getInt("modifier") : 0,
-                    entry.contains("round") ? entry.getInt("round") : 0, false);
+                    entry.contains("round") ? entry.getInt("round") : 0);
+            store.merchant = entry.getString("merchant");
             store.balance = entry.contains("balance") ? entry.getInt("balance") : INITIAL_BALANCE;
             CompoundTag stock = entry.getCompound("stock");
             for (String itemId : stock.getAllKeys()) {
@@ -95,41 +98,52 @@ public final class StationStoreSavedData extends SavedData {
         private final Map<String, Integer> stock = new LinkedHashMap<>();
         private int balance = INITIAL_BALANCE;
         private int lastRestockRound;
-        private final int modifier;
+        private int modifier;
+        private String merchant = "";
 
         private SiteStore(String key, int modifier, int round) {
-            this(key, modifier, round, true);
-        }
-
-        /** {@code initializeStock=false} 用于读档：库存从 NBT 恢复，不碰物品注册表。 */
-        private SiteStore(String key, int modifier, int round, boolean initializeStock) {
             this.key = key;
             this.modifier = modifier;
             this.lastRestockRound = round;
-            if (!initializeStock) {
-                return;
-            }
-            for (StoreCatalog.Entry entry : StoreCatalog.entries()) {
-                if (entry.buyable()) {
-                    stock.put(entry.itemId(), entry.baseStock());
-                }
-            }
         }
 
-        /** 新轮次到访：每件上架商品 +1，封顶初始 +5。 */
-        private boolean ensureStock(int round) {
-            if (round <= lastRestockRound) {
-                return false;
+        private boolean ensureStock(String merchant, int startingBalance, long worldSeed, int round) {
+            boolean changedMerchant = !merchant.equals(this.merchant);
+            int steps = Math.max(0, round - lastRestockRound);
+            if (!changedMerchant && steps == 0) return false;
+            this.merchant = merchant;
+            var random = new java.util.Random(worldSeed ^ ((long) key.hashCode() << 32) ^ round);
+            modifier = random.nextInt(-StorePricing.PRICE_MODIFIER_RANGE, StorePricing.PRICE_MODIFIER_RANGE + 1);
+            if (balance < startingBalance) {
+                balance = (int) Math.min(startingBalance, balance + (long) steps * (startingBalance / 10));
             }
-            lastRestockRound = round;
             for (StoreCatalog.Entry entry : StoreCatalog.entries()) {
-                if (!entry.buyable()) {
+                String itemId = entry.itemId();
+                MerchantStock.ItemPrice price = price(itemId);
+                if (price == null || !price.buyable()) {
+                    stock.remove(itemId);
                     continue;
                 }
-                int current = stock.getOrDefault(entry.itemId(), 0);
-                stock.put(entry.itemId(), StorePricing.restock(current, entry.baseStock()));
+                int initial = random.nextInt(price.minStock(), price.maxStock() + 1);
+                int current = stock.getOrDefault(itemId, initial);
+                stock.put(itemId, (int) Math.min(price.maxStock(), (long) current + steps));
             }
+            lastRestockRound = round;
             return true;
+        }
+
+        public MerchantStock.ItemPrice price(String itemId) {
+            return MerchantStock.price(merchant, itemId);
+        }
+
+        public int buyPrice(String itemId, int reputation) {
+            MerchantStock.ItemPrice price = price(itemId);
+            return price == null ? 0 : StorePricing.buyPrice(price.base(), modifier, reputation, price.buyingMultiplier());
+        }
+
+        public int sellPrice(String itemId, int reputation) {
+            MerchantStock.ItemPrice price = price(itemId);
+            return price == null ? 0 : StorePricing.sellPrice(price.base(), modifier, reputation);
         }
 
         public int stock(String itemId) {

@@ -38,8 +38,13 @@ public record MapNode(int id, NodeType type, String name, BlockPos anchor, List<
     public boolean generated() { return zone > 0; }
 
     public List<String> services() {
-        // 原作服务信息，不宣称 M1 已实现医疗/雇员/潜艇商店。
-        return type == NodeType.OUTPOST ? List.of("trade", "repair", "missions") : List.of();
+        if (type != NodeType.OUTPOST) return List.of();
+        return switch (locationType) {
+            case "tutorialoutpost" -> List.of("trade", "missions");
+            case "abandoned", "endlocation" -> List.of();
+            case "military", "city", "newiapetus" -> List.of("trade", "armory", "clinic", "missions");
+            default -> List.of("trade", "clinic", "missions");
+        };
     }
 
     public int mapX() {
