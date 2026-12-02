@@ -20,6 +20,8 @@ final class CampaignSettlement {
 
     boolean wasSettled(int node) { return settled.contains(node); }
 
+    // 原作在待建期间每个适用世界步重判概率，概率 <= 0 时取消。
+    // 当前延迟固定为 1 步，所以只需在最后一步重判。
     GeneratedCampaignMap progress(GeneratedCampaignMap map, Set<Integer> discovered, int current, int selected,
                                   DoubleSupplier rolls) {
         int frontier = discovered.stream().map(map::node).filter(java.util.Objects::nonNull)

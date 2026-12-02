@@ -2,7 +2,15 @@
 
 ## 原作依据
 
-2026-12-01 开工基线为 **1.15.33.2，Steam 公开分支 build 26920098**。本机 `Barotrauma.exe` 版本后缀为 `9a0a459131613b4285fe9f2ea829a4311826bd7e`，`appmanifest_602960.acf` 的 build ID 与公开分支一致。公告正文列的是 1.15.30.0。行为以本机同版 `Barotrauma.dll`、`DedicatedServer.dll`、`Content/ContentPackages/Vanilla.xml` 注册的 XML 和 gzip `.sub` 为准。未取得匹配版本的公共源码快照。官方 Wiki 用于核对流程。其战役页列出的 20% 和声望奖励与本版安装数据不一致，按本版 XML 和结算代码取值。 [Steam 更新公告](https://store.steampowered.com/news/app/602960/view/719048701512778979) · [Steam 公开分支](https://steamdb.info/app/602960/depots/) · [官方信标站说明](https://barotraumagame.com/wiki/Beacon_Stations) · [官方战役说明](https://barotraumagame.com/wiki/Campaign)
+2026-12-01 开工基线为 **1.15.33.2，Steam 公开分支 build 26920098**。本机 `Barotrauma.exe` 版本后缀为 `9a0a459131613b4285fe9f2ea829a4311826bd7e`，`appmanifest_602960.acf` 的 build ID 与公开分支一致。公告正文列的是 1.15.30.0。行为以本机同版 `Barotrauma.dll`、`DedicatedServer.dll`、`Content/ContentPackages/Vanilla.xml` 注册的 XML 和 gzip `.sub` 为准。未取得匹配版本的公共源码快照。官方 Wiki 用于核对玩家流程，以下数值采用本版安装数据和结算代码。 [Steam 更新公告](https://store.steampowered.com/news/app/602960/view/719048701512778979) · [Steam 公开分支](https://steamdb.info/app/602960/depots/) · [官方信标站说明](https://barotraumagame.com/wiki/Beacon_Stations)
+
+- **无人点建站概率**。Wiki 战役页的 Natural Formation 段把距信标 2 个地点内的加成列为 **20%**。本版 `Content/Map/locationTypes.xml` 在 `None → Outpost` 的 `<ChangeTo>` 中使用以下修正。距已激活信标边不超过 2 个地图步时加 **0.1（10 个百分点）**，不超过 3 个地图步时每世界步另累积 **0.1（10 个百分点）**。 [官方 Wiki · Natural Formation](https://barotraumagame.com/wiki/Campaign#Natural_Formation)
+
+  ```xml
+  <Modifier RequireBeaconStation="true" ProbabilityModifier="0.1" RequiredProximity="2" RequiredProximityForProbabilityIncrease="3" ProximityProbabilityIncrease="0.1"/>
+  ```
+
+- **启用信标的固定奖励**。Wiki 战役页的 Beacon Stations 段提到现金和额外声望。本版 `Content/Missions.xml` 的 `BeaconMission` 没有 `<Reputation>` 子节点，`Mission.ReputationRewards` 只从该节点读取，所以**固定声望奖励为 0**。XML 的基础现金奖励按任务预设难度范围列为 **1500 马克（0–35）**、**2000 马克（35–50）**、**2500 马克（50–100）**。寒冷深穴本轮验收使用 1500 档。 [官方 Wiki · Beacon Stations](https://barotraumagame.com/wiki/Campaign#Beacon_Stations)
 
 | 原作行为 | 文件和关键方法 | 模组入口与实现 | 验收 |
 | --- | --- | --- | --- |
@@ -22,7 +30,9 @@
 
 ### 世界推进
 
-原作每 600 秒一世界步，最多五步。前进至少一步，短程返航可以是零步。当前节点、选中节点、关口、最远已发现节点以东地点跳过站型演化。合格的无人地点在距激活边 2 步内获得 +10 个百分点，3 步内的接近计时每步再加 10 个百分点。距殖民地 3 步内加 20 个百分点，2 步内额外累积。相接猎场把概率乘零，相邻巢穴阻断演化。抽中进入待建，`Rand.Range(1, 2)` 上界不含 2，下一次合格世界步仍满足条件才改型。激活边随结算确定写入，建立哨站属于随机世界演化。
+原作每 600 秒一世界步，最多五步。前进至少一步，短程返航可以是零步。当前节点、选中节点、关口、最远已发现节点以东地点跳过站型演化。距 `City`（游戏内显示 **Colony**，见 `EnglishVanilla.xml` 的 `<locationname.city>Colony</locationname.city>`）不超过 3 个地图步时加 20 个百分点，2 步内额外累积。信标加成见上方版本对照。相接猎场把概率乘零，相邻巢穴阻断演化。激活边随结算确定写入，建立哨站属于随机世界演化。
+
+Wiki 的 Natural Formation 段把转换时间写为接下来 1 至 2 回合。本版抽中后进入待建，延迟固定为 **1 个世界步**。`RequiredDurationRange="1,2"` 读入 `LocationTypeChange.RequiredDurationRange`，由 `Map.ProcessLocationTypeChange` 转到 `Map.ProcessXmlBasedTypeChange` 后调用 `Rand.Range(1, 2)`。整数重载用 `Next(max - min) + min`，上限不含 2。原作在待建期间每个适用的世界步重算 `DetermineProbability`，结果小于或等于 0 就取消待建。因为延迟恒为 1，模组在下一次适用的世界步重判一次。概率仍大于 0 时完成转换。 [官方 Wiki · Natural Formation](https://barotraumagame.com/wiki/Campaign#Natural_Formation)
 
 ## 实际实现
 
