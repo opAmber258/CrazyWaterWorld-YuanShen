@@ -354,7 +354,14 @@ public final class CampaignMapScreen extends ScaledScreen {
             case HUNTING -> List.of(tr("chart.hunting_survey"));
             case PRESSURE -> List.of(tr(marker.detail() == 2 ? "chart.pressure_high" : "chart.pressure_low",
                     CampaignClient.state().crushDepth()));
-            case LOCK -> List.of(tr("chart.locked_title"), tr("chart.locked_info"));
+            case LOCK -> {
+                var state = CampaignClient.state();
+                var faction = com.opamb.barotrauma.campaign.CampaignBorder.faction(state.node(marker.target()));
+                if (faction == null) yield List.of(tr("chart.locked_title"), tr("chart.locked_info"));
+                yield List.of(tr("chart.locked_title"), tr("chart.locked_info"),
+                        tr("chart.border_reputation", tr("chart.faction." + faction.id()),
+                                com.opamb.barotrauma.campaign.CampaignBorder.REQUIRED_REPUTATION, state.reputation(faction)));
+            }
             case SUBMARINE -> List.of(tr("chart.submarine"),
                     nodeName(CampaignClient.state().node(marker.target())));
             case MISSION -> {

@@ -302,7 +302,8 @@ final class CampaignChart {
                 case BEACON -> edge.beaconActive() ? 1 : com.opamb.barotrauma.world.BeaconStation.supports(edge) ? 0 : 2;
                 default -> 0;
             };
-            drawMarker(g, new Marker(mark, point, -1, 5 * zoom, detail), color);
+            int target = mark == Mark.LOCK ? (a.mapX() <= b.mapX() ? a.id() : b.id()) : -1;
+            drawMarker(g, new Marker(mark, point, target, 5 * zoom, detail), color);
         }
     }
 

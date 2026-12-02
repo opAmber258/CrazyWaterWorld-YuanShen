@@ -89,6 +89,10 @@ public final class MissionNpc {
             }
             var station = campaign.currentStation(site);
             if (station == null) continue;
+            if (campaign.round().phase() == com.opamb.barotrauma.campaign.RoundPhase.AT_NODE
+                    && com.opamb.barotrauma.campaign.CampaignBorder.hasLockedExit(campaign.map(), station)) {
+                ensureRole(level, site, NpcEntity.ROLE_BORDER);
+            }
             if (station.services().contains("missions")) ensureRole(level, site, NpcEntity.ROLE_MISSION);
             if (station.services().contains("trade")) ensureRole(level, site, NpcEntity.ROLE_MERCHANT);
             if (station.services().contains("armory")) ensureRole(level, site, NpcEntity.ROLE_ARMORY);
@@ -115,6 +119,7 @@ public final class MissionNpc {
                 case NpcEntity.ROLE_MERCHANT -> station.offset(-17, 0, 2);
                 case NpcEntity.ROLE_ARMORY -> station.offset(-13, 0, 2);
                 case NpcEntity.ROLE_DOCTOR -> station.offset(17, 0, 2);
+                case NpcEntity.ROLE_BORDER -> station.offset(8, 0, 3);
                 default -> station.offset(4, 0, 3);
             };
             if (isStationSpot(level, preferred, true)) {

@@ -13,6 +13,66 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CampaignStateTest {
 
     @Test
+    void coalitionGateAcceptsExactReputationWithoutCharging() {
+        var state = atBorder(CampaignFaction.COALITION);
+        var gate = gate(state, CampaignFaction.COALITION);
+        var other = gate(state, CampaignFaction.SEPARATISTS);
+        assertTrue(state.setBorderTestReputation(20));
+        int balance = state.credits();
+        assertEquals(CampaignBorder.Result.REPUTATION, state.requestPassage(false));
+
+        state = CampaignState.load(state.save(new CompoundTag()));
+        assertEquals(balance, state.credits());
+        assertEquals(20, state.reputation(CampaignFaction.COALITION));
+        assertTrue(state.connects(gate.first(), gate.second()));
+        assertTrue(state.connects(gate.second(), gate.first()));
+        assertTrue(state.map().edge(other.first(), other.second()).locked());
+    }
+
+    @Test
+    void separatistGateChargesSharedBalanceOnlyOnceAndRejectsInsufficientFunds() {
+        var state = atBorder(CampaignFaction.SEPARATISTS);
+        var gate = gate(state, CampaignFaction.SEPARATISTS);
+        var other = gate(state, CampaignFaction.COALITION);
+        assertTrue(state.setBorderTestReputation(19));
+        assertTrue(state.spendCredits(state.credits() - 1999));
+        assertEquals(CampaignBorder.Result.OFFER, state.requestPassage(false));
+        assertEquals(CampaignBorder.Result.INSUFFICIENT, state.requestPassage(true));
+        assertEquals(1999, state.credits());
+        assertFalse(state.connects(gate.first(), gate.second()));
+
+        state.addCredits(1);
+        assertEquals(CampaignBorder.Result.PAID, state.requestPassage(true));
+        assertEquals(CampaignBorder.Result.UNAVAILABLE, state.requestPassage(true));
+        state = CampaignState.load(state.save(new CompoundTag()));
+        assertEquals(CampaignBorder.Result.UNAVAILABLE, state.requestPassage(true));
+        assertEquals(0, state.credits());
+        assertEquals(19, state.reputation(CampaignFaction.SEPARATISTS));
+        var opened = state.map().edge(gate.second(), gate.first());
+        assertEquals(gate.seed(), opened.seed());
+        assertEquals(gate.type(), opened.type());
+        assertTrue(opened.navigable());
+        assertTrue(state.map().edge(other.first(), other.second()).locked());
+    }
+
+    private static GeneratedCampaignMap.Edge gate(CampaignState state, CampaignFaction faction) {
+        return state.map().edges().stream()
+                .filter(edge -> edge.type() == com.opamb.barotrauma.world.level.LevelType.COLD_CAVERNS_TRANSITION)
+                .filter(edge -> CampaignBorder.faction(state.map().node(edge.first())) == faction
+                        || CampaignBorder.faction(state.map().node(edge.second())) == faction)
+                .findFirst().orElseThrow();
+    }
+
+    private static CampaignState atBorder(CampaignFaction faction) {
+        var state = new CampaignState();
+        state.initializeMap(20261130L, false);
+        var gate = gate(state, faction);
+        int station = CampaignBorder.faction(state.node(gate.first())) == faction ? gate.first() : gate.second();
+        state.finishTravel(station, true);
+        return state;
+    }
+
+    @Test
     void passedConnectionRecordsCrossingInEitherDirectionAndSurvivesReload() {
         var state = new CampaignState();
         long edge = CampaignMap.edgeKey(0, 1);

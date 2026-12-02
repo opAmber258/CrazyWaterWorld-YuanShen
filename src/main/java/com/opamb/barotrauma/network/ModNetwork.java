@@ -51,7 +51,7 @@ public final class ModNetwork {
     // 52：新增 CorpseDragPacket，玩家按键请求抓住或松开尸体。
     // 53–55：新增旁观状态/动作包（CrewSpectatorState/Action），状态包带本地化死亡原因。
     // 64：方块船水面和船壳耐久以核心坐标标识来源，船壳包附源维度。
-    private static final String PROTOCOL = "66";
+    private static final String PROTOCOL = "67";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

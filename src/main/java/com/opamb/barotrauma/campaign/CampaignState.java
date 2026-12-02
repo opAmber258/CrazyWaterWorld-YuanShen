@@ -82,6 +82,23 @@ public final class CampaignState extends SavedData {
 
     public GeneratedCampaignMap map() { return map; }
 
+    CampaignBorder.Result requestPassage(boolean pay) {
+        var station = node(currentNode);
+        var faction = CampaignBorder.faction(station);
+        if (round.phase() != RoundPhase.AT_NODE || faction == null
+                || !CampaignBorder.hasLockedExit(map, station)) return CampaignBorder.Result.UNAVAILABLE;
+
+        boolean free = reputation(faction) >= CampaignBorder.REQUIRED_REPUTATION;
+        if (!free && !pay) return CampaignBorder.Result.OFFER;
+        if (!free && credits < CampaignBorder.PRICE) return CampaignBorder.Result.INSUFFICIENT;
+
+        var updated = map.unlockAt(station);
+        if (!free) credits -= CampaignBorder.PRICE;
+        map = updated;
+        setDirty();
+        return free ? CampaignBorder.Result.REPUTATION : CampaignBorder.Result.PAID;
+    }
+
     boolean settleBeacon(int from, int to, boolean transmitting) {
         if (!transmitting) return false;
         var edge = map == null ? null : map.edge(from, to);
@@ -148,6 +165,15 @@ public final class CampaignState extends SavedData {
         if (faction == null) return;
         if (reward.amount() != 0) changeReputation(faction, reward.amount());
         if (reward.opposing() != 0) changeReputation(faction.opposing(), reward.opposing());
+    }
+
+    /** OP acceptance fixture at the current, still locked Cold Caverns checkpoint. */
+    public boolean setBorderTestReputation(int value) {
+        var station = node(currentNode);
+        if (round.phase() != RoundPhase.AT_NODE || !CampaignBorder.hasLockedExit(map, station)) return false;
+        reputation.put(CampaignBorder.faction(station), CampaignFaction.clampReputation(value));
+        setDirty();
+        return true;
     }
 
     private void changeReputation(CampaignFaction faction, int delta) {

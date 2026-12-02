@@ -41,9 +41,10 @@ public enum LevelType {
         return this.id;
     }
 
-    /** 有可用三维关卡参数的寒冷深穴航段，供旧图选型和地形生成使用。 */
+    /** 已接入实际三维地形的连接关。 */
     public boolean isConnection() {
-        return this == TUTORIAL || this == BASIC || this == ADVANCED || this == MAZE;
+        return this == TUTORIAL || this == BASIC || this == ADVANCED || this == MAZE
+                || this == COLD_CAVERNS_TRANSITION;
     }
 
     public LevelParams params() {

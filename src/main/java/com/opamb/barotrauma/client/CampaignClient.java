@@ -24,7 +24,17 @@ public final class CampaignClient {
     private CampaignClient() {}
     public static CampaignStatePacket state() { return state; }
     public static void accept(CampaignStatePacket packet) {
+        var previous = state;
         state = packet;
+        if (packet.map() != null && packet.phase() == RoundPhase.DIVING) {
+            var edge = packet.map().edge(packet.current(), packet.destination());
+            if (edge != null && edge.type() == com.opamb.barotrauma.world.level.LevelType.COLD_CAVERNS_TRANSITION
+                    && (previous == null || previous.phase() != RoundPhase.DIVING
+                        || previous.current() != packet.current() || previous.destination() != packet.destination())) {
+                BarotraumaMod.LOGGER.info("[border] client route {} -> {} preset={} seed={} bank={}",
+                        packet.current(), packet.destination(), edge.type().id(), edge.seed(), packet.credits());
+            }
+        }
         com.opamb.barotrauma.world.CampaignLevels.setClientMap(packet.map());
         BarotraumaMod.LOGGER.info("[campaign] 客户端状态 node={} phase={}", packet.current(), packet.phase());
         var mc = Minecraft.getInstance();

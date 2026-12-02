@@ -5,6 +5,8 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
+import com.opamb.barotrauma.campaign.CampaignBorder;
+import com.opamb.barotrauma.campaign.CampaignFaction;
 import com.opamb.barotrauma.campaign.CampaignManager;
 import com.opamb.barotrauma.campaign.CampaignState;
 import com.opamb.barotrauma.campaign.GeneratedCampaignMap;
@@ -100,16 +102,102 @@ final class CampaignAcceptanceCommand {
                 .then(Commands.literal("station")
                         .then(Commands.argument("node", IntegerArgumentType.integer(0))
                                 .executes(CampaignAcceptanceCommand::inspect)))
+                .then(Commands.literal("border").executes(CampaignAcceptanceCommand::border)
+                        .then(Commands.literal("jump")
+                                .executes(context -> borderJump(context, null, null))
+                                .then(Commands.literal("coalition")
+                                        .executes(context -> borderJump(context, null, CampaignFaction.COALITION)))
+                                .then(Commands.literal("separatists")
+                                        .executes(context -> borderJump(context, null, CampaignFaction.SEPARATISTS)))
+                                .then(Commands.argument("station", IntegerArgumentType.integer(0))
+                                        .executes(context -> borderJump(context,
+                                                IntegerArgumentType.getInteger(context, "station"), null))))
+                        .then(Commands.literal("reputation")
+                                .then(Commands.argument("value", IntegerArgumentType.integer(-100, 100))
+                                        .executes(CampaignAcceptanceCommand::borderReputation))))
                 .then(Commands.literal("beacon").executes(CampaignAcceptanceCommand::beacon))
                 .then(Commands.literal("encounters").executes(CampaignAcceptanceCommand::encounters))
                 .then(Commands.literal("helm").executes(CampaignAcceptanceCommand::helm))
                 .then(Commands.literal("approach").executes(CampaignAcceptanceCommand::approach));
         var npc = Commands.literal("npc");
         for (String role : new String[]{NpcEntity.ROLE_MISSION, NpcEntity.ROLE_MERCHANT,
-                NpcEntity.ROLE_DOCTOR, NpcEntity.ROLE_ARMORY}) {
+                NpcEntity.ROLE_DOCTOR, NpcEntity.ROLE_ARMORY, NpcEntity.ROLE_BORDER}) {
             npc.then(Commands.literal(role).executes(context -> goToNpc(context, role)));
         }
         return root.then(npc);
+    }
+
+    private static int borderJump(CommandContext<CommandSourceStack> context, Integer destination,
+                                  CampaignFaction faction) throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        var deep = source.getServer().getLevel(ModDimensions.THE_DEEP);
+        if (deep == null) return fail(source, "深海维度未加载");
+        var map = CampaignState.get(deep).map();
+        if (map == null) return fail(source, "当前存档没有生成海图，请从新战役起始站执行");
+
+        var candidates = map.nodes().stream()
+                .filter(node -> CampaignBorder.hasLockedExit(map, node))
+                .filter(node -> faction == null || CampaignBorder.faction(node) == faction)
+                .toList();
+        if (candidates.isEmpty()) return fail(source, "当前海图没有符合条件的待放行关口");
+        if (destination != null && candidates.stream().noneMatch(node -> node.id() == destination)) {
+            var options = candidates.stream().map(node -> "#" + node.id() + " " + node.faction()).toList();
+            return fail(source, "种子 " + map.seed() + " 的待放行关口：" + String.join("、", options)
+                    + "。也可直接运行 /barotrauma campaign verify border jump");
+        }
+        int station = destination == null ? candidates.get(0).id() : destination;
+        String error = CampaignManager.requestBorderJump(player, station);
+        if (error != null) return fail(source, error);
+        line(source, Component.literal("正在装配潜艇并直达边境站 #" + station + "，请等抵达提示。"));
+        return 1;
+    }
+
+    private static int borderReputation(CommandContext<CommandSourceStack> context) {
+        var source = context.getSource();
+        var deep = source.getServer().getLevel(ModDimensions.THE_DEEP);
+        int value = IntegerArgumentType.getInteger(context, "value");
+        if (deep == null || !CampaignState.get(deep).setBorderTestReputation(value)) {
+            return fail(source, "当前没有待放行的寒冷深穴关口");
+        }
+        com.opamb.barotrauma.BarotraumaMod.LOGGER.info("[border] acceptance fixture reputation={} by={}",
+                value, source.getTextName());
+        CampaignManager.syncAll(source.getServer());
+        return border(context);
+    }
+
+    private static int border(CommandContext<CommandSourceStack> context) {
+        var source = context.getSource();
+        var deep = source.getServer().getLevel(ModDimensions.THE_DEEP);
+        if (deep == null) return fail(source, "深海维度未加载");
+        var state = CampaignState.get(deep);
+        var map = state.map();
+        if (map == null) return fail(source, "旧固定海图没有边境");
+        var round = state.round();
+        line(source, Component.literal("种子 " + map.seed() + "，当前位置 #" + state.currentNode()
+                + "，阶段 " + round.phase() + "，银行 " + state.credits() + "，声望 " + state.factionReputations()));
+        for (var edge : map.edges()) {
+            if (edge.type() != com.opamb.barotrauma.world.level.LevelType.COLD_CAVERNS_TRANSITION) continue;
+            var first = map.node(edge.first());
+            var second = map.node(edge.second());
+            var station = first.zone() == 1 ? first : second;
+            var far = first.zone() == 2 ? first : second;
+            line(source, Component.literal("#" + station.id() + " ↔ #" + far.id() + " " + station.faction()
+                    + "，" + (edge.locked() ? "封锁" : "已放行") + "，边种子 " + edge.seed()));
+        }
+        if (round.isDiving() && source.getEntity() instanceof ServerPlayer player && player.serverLevel() == deep) {
+            var loaded = CampaignLevels.regionConnection(player.getBlockX(), player.getBlockZ());
+            var sampled = loaded == null ? null : loaded.level(0);
+            var edge = loaded == null ? null : loaded.edge();
+            var biome = edge == null ? "coldcaverns" : (map.node(edge.first()).mapX() > map.node(edge.second()).mapX()
+                    ? map.node(edge.first()).biome() : map.node(edge.second()).biome());
+            line(source, Component.literal("航次 #" + round.origin() + " → #" + round.destination()
+                    + "，存档预设 " + round.levelType() + " / " + round.levelSeed()
+                    + "，玩家实地 " + (sampled == null ? "无航段" : biome + " / " + sampled.type().id() + " / " + sampled.seed())
+                    + "，玩家 " + player.position() + "，艇 " + VsPilot.shipPosition()
+                    + "，全员在艇 " + CampaignManager.crewAboard(deep)));
+        }
+        return 1;
     }
 
     private static int report(CommandContext<CommandSourceStack> context) {

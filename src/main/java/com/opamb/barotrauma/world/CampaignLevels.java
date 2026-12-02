@@ -59,7 +59,7 @@ public final class CampaignLevels {
         return new Connection(first, second, index * 4, ROUTE_X - index * ROUTE_SPACING, null);
     }
 
-    private static Connection generatedConnection(GeneratedCampaignMap.Edge edge, int index) {
+    static Connection generatedConnection(GeneratedCampaignMap.Edge edge, int index) {
         return new Connection(edge.first(), edge.second(), (32 + index) * 4,
                 GENERATED_ROUTE_X - index * ROUTE_SPACING, edge);
     }
@@ -114,7 +114,7 @@ public final class CampaignLevels {
         int generated = Math.floorDiv(GENERATED_ROUTE_X - x + ROUTE_SPACING / 2, ROUTE_SPACING);
         if (map != null && generated >= 0 && generated < map.edges().size()) {
             var edge = map.edges().get(generated);
-            if (edge.navigable()) return generatedConnection(edge, generated);
+            if (edge.type().isConnection()) return generatedConnection(edge, generated);
         }
         return null;
     }
