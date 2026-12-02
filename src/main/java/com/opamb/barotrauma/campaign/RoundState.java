@@ -12,6 +12,13 @@ public final class RoundState {
     private int origin = CampaignMap.START_NODE;
     private int destination = -1;
     private long startedAtGameTime;
+    private net.minecraft.core.BlockPos beacon;
+    private boolean beaconObjectiveShown;
+
+    public net.minecraft.core.BlockPos beacon() { return beacon; }
+    public boolean beaconObjectiveShown() { return beaconObjectiveShown; }
+    void placeBeacon(net.minecraft.core.BlockPos position) { beacon = position; }
+    void showBeaconObjectiveComplete() { beaconObjectiveShown = true; }
     private UUID mineralHarvestRound;
     /** 本轮任务海域实例的锚点；没出发过就是 MIN_VALUE。 */
     private int instanceX = Integer.MIN_VALUE;
@@ -187,6 +194,8 @@ public final class RoundState {
 
     public void beginTravel(int from, int to, long gameTime,
                             boolean startOutpost, boolean endOutpost) {
+        beacon = null;
+        beaconObjectiveShown = false;
         phase = RoundPhase.DIVING;
         origin = from;
         destination = to;
@@ -200,6 +209,8 @@ public final class RoundState {
 
     /** 抵达：回到节点状态，终点清空。保留本轮的哨站标记，供重启后恢复关卡配置。 */
     public void arrive(int node) {
+        beacon = null;
+        beaconObjectiveShown = false;
         phase = RoundPhase.AT_NODE;
         origin = node;
         destination = -1;
@@ -226,6 +237,8 @@ public final class RoundState {
         tag.putInt("origin", origin);
         tag.putInt("destination", destination);
         tag.putLong("startedAt", startedAtGameTime);
+        if (beacon != null) tag.putLong("beacon", beacon.asLong());
+        tag.putBoolean("beaconObjectiveShown", beaconObjectiveShown);
         if (mineralHarvestRound != null) tag.putUUID("mineralHarvestRound", mineralHarvestRound);
         tag.putInt("instanceX", instanceX);
         tag.putInt("instanceY", instanceY);
@@ -259,6 +272,8 @@ public final class RoundState {
         origin = tag.getInt("origin");
         destination = tag.getInt("destination");
         startedAtGameTime = tag.getLong("startedAt");
+        beacon = tag.contains("beacon") ? net.minecraft.core.BlockPos.of(tag.getLong("beacon")) : null;
+        beaconObjectiveShown = tag.getBoolean("beaconObjectiveShown");
         mineralHarvestRound = tag.hasUUID("mineralHarvestRound") ? tag.getUUID("mineralHarvestRound") : null;
         resolvedHammerheadEvents = tag.getInt("resolvedHammerheadEvents");
         nextHammerheadEvent = tag.getLong("nextHammerheadEvent");

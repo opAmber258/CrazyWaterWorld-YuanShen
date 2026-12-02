@@ -8,6 +8,7 @@ import com.opamb.barotrauma.ship.ShipState;
 import com.opamb.barotrauma.ship.vs.VsPilot;
 import com.opamb.barotrauma.ship.vs.VsState;
 import com.opamb.barotrauma.ship.vs.VsSupport;
+import com.opamb.barotrauma.world.BeaconStation;
 import com.opamb.barotrauma.world.CampaignLevels;
 import com.opamb.barotrauma.world.DeepSeaChunkGenerator;
 import com.opamb.barotrauma.world.DockingBay;
@@ -100,6 +101,8 @@ public final class CampaignManager {
         boolean endHasOutpost = CampaignLevels.hasOutpost(destination);
         MissionInstance.preloadNear(deep, start.at(0, MissionInstance.ANCHOR_Y, 0), 2);
         MissionInstance.preloadNear(deep, end.at(0, MissionInstance.ANCHOR_Y, 0), 1);
+        if (state.wasSettled(origin)) DockingBay.ensureDevelopedEntrance(deep, start);
+        if (state.wasSettled(destination)) DockingBay.ensureDevelopedEntrance(deep, end);
         if ((startHasOutpost && !DockingBay.hasBerth(deep, start))
                 || (endHasOutpost && !DockingBay.hasBerth(deep, end))) {
             return departureFailed(player, "航行关的对接入口未生成");
@@ -153,6 +156,14 @@ public final class CampaignManager {
                 level.startDistance(), MissionInstance.SPACING, level.terrain());
         state.round().updateConnection(true);
         restoreRoute(state.round());
+        if (connection.edge() != null && BeaconStation.supports(connection.edge())) {
+            var position = BeaconStation.prepare(deep, connection.edge(), generator.terrainSeed(deep));
+            state.round().placeBeacon(position);
+            if (position == null && !connection.edge().beaconActive()) {
+                state.removeUnplacedBeacon(origin, destination);
+                CampaignLevels.setServerMap(state.map());
+            }
+        }
 
         Vec3 shift = target.subtract(before);
         for (int i = 0; i < players.size(); i++) {
@@ -184,6 +195,7 @@ public final class CampaignManager {
         BarotraumaMod.LOGGER.info("[campaign] 离港 {} → {}，关卡 {}，种子 {}，难度 {}，泊位 {} → {}",
                 origin, destination, level.type().id(), level.seed(), level.difficulty(), start, end);
         CampaignSpectating.nextRound(deep);
+        if (hasBeaconObjective(state)) announceBeacon(deep, "campaign.barotrauma.beacon_objective");
         syncAll(player.server);
         saveCampaign(deep);
         return true;
@@ -464,8 +476,23 @@ public final class CampaignManager {
         CampaignState state = CampaignState.wallet(deep);
         RoundState round = state.round();
         CampaignSpectating.tick(deep);
-        if (round.phase() == RoundPhase.FAILED) return;
+        if (round.phase() == RoundPhase.FAILED) {
+            BeaconStation.keepLoaded(deep, round.beacon(), false);
+            return;
+        }
         restoreRoute(round);
+        if (round.isDiving() && round.beacon() != null) {
+            if (deep.getGameTime() % 20 == 0) BeaconStation.keepLoaded(deep, round.beacon(), true);
+            if (hasBeaconObjective(state) && !round.beaconObjectiveShown()
+                    && BeaconStation.working(deep, round.beacon())) {
+                round.showBeaconObjectiveComplete();
+                state.setDirty();
+                BarotraumaMod.LOGGER.info("[beacon] {} → {} 开始传输，声呐 {}",
+                        round.origin(), round.destination(), round.beacon().toShortString());
+                announceBeacon(deep, "campaign.barotrauma.beacon_online");
+                syncAll(server);
+            }
+        }
         boardingChecks.entrySet().removeIf(entry -> {
             BoardingCheck check = entry.getValue();
             if (!round.isDiving() || !check.voyage.equals(round.voyageId())) return true;
@@ -506,6 +533,17 @@ public final class CampaignManager {
     static void clearPendingDeparture() {
         pendingDeparture = null;
         boardingChecks.clear();
+    }
+
+    /** 验收指令离开物理艇时，停止本次登船纠偏。 */
+    public static void detachForBeaconTeleport(ServerPlayer player) {
+        boardingChecks.remove(player.getUUID());
+        player.getPersistentData().remove(REJOIN_PENDING);
+        com.opamb.barotrauma.ship.vs.VsServerDrag.detach(player);
+        if (player.connection != null) {
+            ModNetwork.sendToPlayer(player, new com.opamb.barotrauma.network.SwimStatePacket(
+                    false, false, com.opamb.barotrauma.network.SwimStatePacket.DETACH_FOR_DOCK));
+        }
     }
 
     private static void continueDeparture(ServerLevel deep) {
@@ -602,6 +640,7 @@ public final class CampaignManager {
         BlockPos berth = atStation ? DockingBay.dockCore(CampaignLevels.station(node), StarterSub.layout(deep)) : null;
         int origin = round.origin();
         boolean returned = node == origin;
+        settleBeacon(deep, state);
         if (!returned) {
             settleMissions(deep, state, node, berth);
         } else {
@@ -615,10 +654,11 @@ public final class CampaignManager {
                 round.origin(), round.destination(), node, atStation);
         int elapsed = (int) Math.min(5, Math.max(0, deep.getGameTime() - round.startedAtGameTime()) / 12000);
         int steps = returned ? elapsed : Math.max(1, elapsed);
+        state.finishTravel(node, atStation);
         state.progressWorld(steps);
+        CampaignLevels.setServerMap(state.map());
         var missions = com.opamb.barotrauma.data.MissionSavedData.get(deep);
         missions.progressOffers(origin, steps);
-        state.finishTravel(node, atStation);
         restoreRoute(round);
         for (ServerPlayer player : crew(deep)) {
             if (!CampaignSpectating.pending(player) && (atStation || (VsState.active() && !VsPilot.isAboard(deep, player)))) {
@@ -639,6 +679,33 @@ public final class CampaignManager {
         if (CampaignCheckpoint.enabled(deep.getServer())
                 && deep.players().stream().anyMatch(player -> player.isAlive() && !player.isSpectator())) {
             CampaignCheckpoint.captureSavedWorld(deep.getServer());
+        }
+    }
+
+    public static boolean hasBeaconObjective(CampaignState state) {
+        RoundState round = state.round();
+        if (!round.isDiving() || round.beacon() == null || state.map() == null) return false;
+        var edge = state.map().edge(round.origin(), round.destination());
+        return edge != null && edge.survey().beacon() && !edge.beaconActive();
+    }
+
+    private static void settleBeacon(ServerLevel deep, CampaignState state) {
+        RoundState round = state.round();
+        if (hasBeaconObjective(state)) {
+            int creditsBefore = state.credits();
+            boolean success = state.settleBeacon(round.origin(), round.destination(), BeaconStation.working(deep, round.beacon()));
+            BarotraumaMod.LOGGER.info("[beacon] {} → {} 结算={}，钱包 {} → {}，途中上线={}",
+                    round.origin(), round.destination(), success, creditsBefore, state.credits(),
+                    round.beaconObjectiveShown());
+            announceBeacon(deep, success ? "campaign.barotrauma.beacon_success"
+                    : "campaign.barotrauma.beacon_failure");
+        }
+        BeaconStation.keepLoaded(deep, round.beacon(), false);
+    }
+
+    private static void announceBeacon(ServerLevel deep, String key) {
+        for (ServerPlayer player : deep.players()) {
+            player.sendSystemMessage(Component.translatable(key));
         }
     }
 

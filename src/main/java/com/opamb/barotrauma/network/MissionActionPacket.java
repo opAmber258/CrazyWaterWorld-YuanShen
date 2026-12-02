@@ -127,7 +127,8 @@ public record MissionActionPacket(int action) {
         }
         core.setChanged();
         ModNetwork.sendToAll(com.opamb.barotrauma.network.ShipHullDamagePacket.build(
-                state, -1L, false, 0.0F, 0.0F, 0.0F));
+                state, core.getBlockPos().asLong(), false, 0.0F, 0.0F, 0.0F,
+                level.dimension().location().toString()));
         player.sendSystemMessage(Component.literal(
                 "船体已修复（消耗 " + cost + " credits）").withStyle(ChatFormatting.GREEN));
         sendState(player, level);

@@ -198,7 +198,7 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
     }
 
     private void pollKeys() {
-        if (minecraft == null || minecraft.getWindow() == null || !synced) {
+        if (minecraft == null || minecraft.getWindow() == null || !synced || menu.beacon()) {
             return;
         }
         if (!ClientSonarCache.online()) {
@@ -326,8 +326,10 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
         drawScope(graphics, mouseX, mouseY);
         drawNavigationInstruments(graphics);
         drawSonarBox(graphics);
-        drawHelmBox(graphics, mouseX, mouseY);
-        drawDockButton(graphics, mouseX, mouseY);
+        if (!menu.beacon()) {
+            drawHelmBox(graphics, mouseX, mouseY);
+            drawDockButton(graphics, mouseX, mouseY);
+        }
         drawBottomHint(graphics);
     }
 
@@ -339,11 +341,17 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
         } else if (state != null && state.phase() != RoundPhase.AT_NODE) {
             text = "航行中 · 前往  " + nodeName(state.destination());
         }
+        if (state != null && state.beaconObjective() != null) {
+            text += "  ·  " + Component.translatable(state.beaconObjectiveShown()
+                    ? "campaign.barotrauma.beacon_online_short" : "campaign.barotrauma.beacon_objective").getString();
+        }
         int x = leftPos + MARGIN;
         int y = topPos + 9;
         int w = PANEL_W - MARGIN * 2;
         PanelStyle.divider(graphics, x, y + 17, w);
-        graphics.drawString(font, "声纳 / 导航", x + 3, y + 4, TEXT, false);
+        graphics.drawString(font, menu.beacon()
+                ? Component.translatable("campaign.barotrauma.beacon_console").getString() : "声纳 / 导航",
+                x + 3, y + 4, TEXT, false);
         if (state != null) {
             graphics.drawString(font, text, x + w - 3 - font.width(text), y + 4, BANNER_TEXT, false);
         }
@@ -404,6 +412,7 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
             scope.drawEchoes(graphics, cx, cy, camera, view, sonarTime, renderDelta, zoom);
             drawHullOutline(graphics, cx, cy, frame, view, camera);
             drawWaypoint(graphics, cx, cy, view, camera, viewRange);
+            drawBeaconObjective(graphics, cx, cy, view, camera, viewRange);
             drawTargetPreview(graphics, cx, cy, mouseX, mouseY, view, camera);
             drawTargetMarker(graphics, cx, cy, mouseX, mouseY, view, camera);
         }
@@ -563,6 +572,24 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
         graphics.fill(left, top, left + width, top + height, 0xB0071111);
         graphics.drawString(font, label, left + 2, top + 1, WAYPOINT_COLOR, false);
         graphics.drawString(font, distance, left + 2, top + 1 + font.lineHeight, WAYPOINT_COLOR, false);
+    }
+
+    private void drawBeaconObjective(GuiGraphics graphics, int cx, int cy, float[] view, double camera, int range) {
+        var campaign = CampaignClient.state();
+        BlockPos base = ClientSonarCache.center();
+        if (campaign == null || campaign.beaconObjective() == null || campaign.beaconObjectiveShown() || base == null) return;
+        Vec3 offset = Vec3.atLowerCornerOf(campaign.beaconObjective().subtract(base)).subtract(renderDelta);
+        var marker = scope.stationMarker(offset, view, camera, range);
+        int color = 0xFFE2C571;
+        int x = cx + marker.x(), y = cy + marker.y();
+        reticle(graphics, x, y, 4, color);
+        String label = Component.translatable("campaign.barotrauma.beacon_waypoint").getString() + " "
+                + (int) offset.length() + " m";
+        int width = font.width(label) + 4, height = font.lineHeight + 2;
+        var caption = scope.waypointLabel(marker, width, height);
+        int left = cx + caption.x(), top = cy + caption.y();
+        graphics.fill(left, top, left + width, top + height, 0xB0071111);
+        graphics.drawString(font, label, left + 2, top + 1, color, false);
     }
 
     private SonarScope.NavMarker targetMarker(BlockPos offset, float[] view, double camera) {
@@ -820,7 +847,7 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
     // ---------------------------------------------------------- 底部提示
 
     private void drawBottomHint(GuiGraphics graphics) {
-        String hint = autoMode
+        String hint = menu.beacon() ? "拖主屏转视角" : autoMode
                 ? "拖圆环移目标 · 单击设点 · 拖空处转视角 · WASD/空格/Shift 微调"
                 : "WASD/空格/Shift 松手回中 · 鼠标舵令保持 · 拖主屏转视角";
         hint += " · Ctrl+滚轮缩放";
@@ -937,7 +964,7 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
         }
 
         // 右下圆形按钮：离港 / 对接 / 下潜
-        if (inCircle(mx, my, leftPos + DOCK_CX, topPos + DOCK_CY, DOCK_R)) {
+        if (!menu.beacon() && inCircle(mx, my, leftPos + DOCK_CX, topPos + DOCK_CY, DOCK_R)) {
             clickDockButton();
             return true;
         }
@@ -962,6 +989,7 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
             return true;
         }
 
+        if (menu.beacon()) return super.mouseClicked(mouseX, mouseY, button);
         int hy = topPos + HELM_BOX_Y;
         if (inRect(mx, my, x + 4, hy + 6, 160, 14)) {
             setAuto(false);

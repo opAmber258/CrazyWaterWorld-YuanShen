@@ -92,8 +92,8 @@ public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode
             boolean online = offlineReason == null;
             long now = level.getGameTime();
             SonarCycle cycle = core == null ? new SonarCycle() : core.sonarCycle();
-            if (settingsRevision > 0) {
-                cycle.configure(SonarScan.Mode.byOrdinal(mode), range, new Vec3(aimX, aimY, aimZ));
+            if (settingsRevision > 0 && core != null) {
+                core.setSonarMode(SonarScan.Mode.byOrdinal(mode), range, new Vec3(aimX, aimY, aimZ));
             }
             ShipState scanShip = ship;
             Vec3 direction = cycle.direction();

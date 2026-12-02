@@ -4,8 +4,10 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.campaign.CampaignManager;
 import com.opamb.barotrauma.campaign.CampaignState;
+import com.opamb.barotrauma.campaign.GeneratedCampaignMap;
 import com.opamb.barotrauma.campaign.MapNode;
 import com.opamb.barotrauma.campaign.RoundPhase;
 import com.opamb.barotrauma.data.MissionSavedData;
@@ -13,6 +15,7 @@ import com.opamb.barotrauma.entity.NpcEntity;
 import com.opamb.barotrauma.mission.Mission;
 import com.opamb.barotrauma.mission.MissionCatalog;
 import com.opamb.barotrauma.ship.vs.VsPilot;
+import com.opamb.barotrauma.world.BeaconStation;
 import com.opamb.barotrauma.world.CampaignLevels;
 import com.opamb.barotrauma.world.DockingBay;
 import com.opamb.barotrauma.world.ModDimensions;
@@ -30,9 +33,66 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Comparator;
+import java.util.List;
 
 final class CampaignAcceptanceCommand {
     private CampaignAcceptanceCommand() {}
+
+    static LiteralArgumentBuilder<CommandSourceStack> teleportNode() {
+        return Commands.literal("tp").requires(source -> source.hasPermission(2))
+                .then(Commands.literal("beacon")
+                        .executes(context -> teleportBeacon(context, null))
+                        .then(Commands.argument("destination", IntegerArgumentType.integer(0))
+                                .executes(context -> teleportBeacon(context,
+                                        IntegerArgumentType.getInteger(context, "destination")))));
+    }
+
+    private static int teleportBeacon(CommandContext<CommandSourceStack> context, Integer destination)
+            throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        ServerLevel deep = player.serverLevel();
+        if (!deep.dimension().equals(ModDimensions.THE_DEEP) || !player.isAlive() || player.isSpectator()) {
+            return fail(source, "请在深海战役中使用信标定位");
+        }
+        var state = CampaignState.get(deep);
+        var round = state.round();
+        if (round.isDiving()) {
+            if (destination != null && destination != round.destination()) {
+                return fail(source, "当前已出航。指定的目的节点必须与本航段一致。");
+            }
+            BlockPos sonar = round.beacon();
+            if (sonar == null || !(deep.getBlockEntity(sonar) instanceof ShipCoreBlockEntity core)
+                    || !core.isBeaconSonar()) {
+                return fail(source, "当前航段没有已加载的信标站");
+            }
+            if (!standNear(player, sonar, Vec3.atCenterOf(sonar), false, true)) {
+                return fail(source, "信标声呐旁没有可安全传送的空位");
+            }
+            line(source, Component.literal("已到信标声呐旁 #" + round.origin() + " → #" + round.destination()
+                    + "。可右键检查声呐，前往站内反应堆供电。"));
+            return 1;
+        }
+        if (round.phase() != RoundPhase.AT_NODE || state.map() == null) {
+            return fail(source, "请等战役进入可出航状态");
+        }
+        var current = state.node(state.currentNode());
+        var next = current.neighbors().stream()
+                .filter(id -> destination == null || destination.equals(id))
+                .filter(id -> eligibleBeacon(state.map().edge(current.id(), id)))
+                .findFirst();
+        if (next.isEmpty()) {
+            return fail(source, "本站没有符合条件的相邻未激活信标。请从海图到相邻航路点后再试。");
+        }
+        if (!CampaignManager.requestTravel(player, current.id(), next.get(), List.of())) return 0;
+        line(source, Component.literal("已请求出航至 #" + next.get()
+                + "。出现「全员已登船」后再执行 /barotrauma campaign tp beacon 进入信标站。"));
+        return 1;
+    }
+
+    private static boolean eligibleBeacon(GeneratedCampaignMap.Edge edge) {
+        return edge != null && edge.navigable() && !edge.beaconActive() && BeaconStation.supports(edge);
+    }
 
     static LiteralArgumentBuilder<CommandSourceStack> node() {
         var root = Commands.literal("verify").requires(source -> source.hasPermission(2))
@@ -40,6 +100,7 @@ final class CampaignAcceptanceCommand {
                 .then(Commands.literal("station")
                         .then(Commands.argument("node", IntegerArgumentType.integer(0))
                                 .executes(CampaignAcceptanceCommand::inspect)))
+                .then(Commands.literal("beacon").executes(CampaignAcceptanceCommand::beacon))
                 .then(Commands.literal("helm").executes(CampaignAcceptanceCommand::helm))
                 .then(Commands.literal("approach").executes(CampaignAcceptanceCommand::approach));
         var npc = Commands.literal("npc");
@@ -72,8 +133,13 @@ final class CampaignAcceptanceCommand {
             var neighbor = state.node(id);
             if (neighbor == null || !state.connects(current.id(), id)) continue;
             long count = offers.stream().filter(offer -> data.offerDestination(current.id(), offer) == id).count();
+            var edge = state.map() == null ? null : state.map().edge(current.id(), id);
+            String beacon = edge != null && edge.survey().beacon()
+                    ? "，信标 " + BeaconStation.selectTemplate(edge.seed(), edge.difficulty())
+                            + (edge.beaconActive() ? " 已激活" : " 未激活")
+                    : "，无信标";
             line(source, Component.literal("相邻 #" + id + " ").append(neighbor.displayName())
-                    .append(Component.literal(" [" + neighbor.locationType() + "] 可见报价 " + count)));
+                    .append(Component.literal(" [" + neighbor.locationType() + "] 可见报价 " + count + beacon)));
         }
         if (source.getEntity() instanceof ServerPlayer player) {
             for (Mission mission : data.activeMissions(player.getUUID())) {
@@ -82,6 +148,38 @@ final class CampaignAcceptanceCommand {
                         + "，起航装箱 " + mission.cargoTotal()));
             }
         }
+        return 1;
+    }
+
+    private static int beacon(CommandContext<CommandSourceStack> context) {
+        var source = context.getSource();
+        var deep = source.getServer().getLevel(ModDimensions.THE_DEEP);
+        if (deep == null) return fail(source, "深海维度未加载");
+        var state = CampaignState.get(deep);
+        var round = state.round();
+        var edge = state.map() == null ? null : state.map().edge(round.origin(), round.destination());
+        if (!round.isDiving() || edge == null || !edge.survey().beacon()) {
+            return fail(source, "当前航段无信标");
+        }
+        BlockPos position = round.beacon();
+        String detail = "信标 #" + round.origin() + " → #" + round.destination()
+                + "，模板 " + BeaconStation.selectTemplate(edge.seed(), edge.difficulty())
+                + "，战役已激活=" + edge.beaconActive()
+                + "，副目标=" + CampaignManager.hasBeaconObjective(state)
+                + "，曾上线=" + round.beaconObjectiveShown() + "，银行=" + state.credits();
+        if (position == null) {
+            detail += "，设施未加载";
+        } else if (deep.hasChunkAt(position)
+                && deep.getBlockEntity(position) instanceof com.opamb.barotrauma.blockentity.ShipCoreBlockEntity core) {
+            double voltage = core.state() == null ? 0 : core.operatingVoltage(deep, core.state(), false);
+            detail += "，声呐=" + position.toShortString() + "，瞬时传输=" + BeaconStation.working(deep, position)
+                    + "，模式=" + core.sonarCycle().mode() + "，耐久=" + Math.round(core.condition())
+                    + "，电压=" + Math.round(voltage * 100) + "%";
+        } else {
+            detail += "，声呐=" + position.toShortString() + "，声呐方块实体不可用";
+        }
+        com.opamb.barotrauma.BarotraumaMod.LOGGER.info("[beacon] {}", detail);
+        line(source, Component.literal(detail));
         return 1;
     }
 
@@ -151,6 +249,11 @@ final class CampaignAcceptanceCommand {
     }
 
     private static boolean standNear(ServerPlayer player, BlockPos center, Vec3 lookAt, boolean outpost) {
+        return standNear(player, center, lookAt, outpost, false);
+    }
+
+    private static boolean standNear(ServerPlayer player, BlockPos center, Vec3 lookAt, boolean outpost,
+                                     boolean beacon) {
         ServerLevel deep = player.serverLevel();
         for (int dy : new int[]{0, -1, 1}) {
             for (Direction direction : Direction.Plane.HORIZONTAL) {
@@ -158,11 +261,12 @@ final class CampaignAcceptanceCommand {
                 Vec3 position = Vec3.atBottomCenterOf(feet);
                 if (!deep.hasChunkAt(feet) || !deep.getBlockState(feet.below()).isSolid()
                         || (outpost && !OceanEnvironment.isInOutpostDryZone(deep, position))
-                        || OceanEnvironment.isSubmerged(deep, position.add(0, 1.62, 0))
+                        || (!beacon && OceanEnvironment.isSubmerged(deep, position.add(0, 1.62, 0)))
                         || !deep.noCollision(player, player.getBoundingBox().move(position.subtract(player.position())))) {
                     continue;
                 }
                 player.stopRiding();
+                if (beacon) CampaignManager.detachForBeaconTeleport(player);
                 player.teleportTo(deep, position.x, position.y, position.z, player.getYRot(), 0);
                 player.setDeltaMovement(Vec3.ZERO);
                 player.fallDistance = 0;

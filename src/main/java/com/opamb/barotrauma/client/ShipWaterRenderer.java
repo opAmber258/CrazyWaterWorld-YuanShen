@@ -110,14 +110,14 @@ public final class ShipWaterRenderer {
     private static float[] breachBoxes = new float[0];
 
     private static volatile boolean debug = DEBUG_DEFAULT;
-    private static volatile ShipWaterStatePacket state = ShipWaterStatePacket.empty();
+    private static final ShipWaterSnapshots snapshots = new ShipWaterSnapshots();
+    private static ClientLevel snapshotLevel;
     private static long packetCount;
     // 不要用 Long.MIN_VALUE 做初值：gameTime - Long.MIN_VALUE 会 long 溢出成负数，
     // 限频条件永远不成立。用 -100 让第一帧就输出一次。
     private static long lastDebugTick = -100L;
     private static long lastMatrixTick = -100L;
     private static long frameSequence;
-    private static boolean missingShipLogged;
     /** 客户端平滑后的水面高度，服务端以 10 Hz 同步。 */
     private static float[] smoothedBoxes = new float[0];
     private static long smoothedShipId = Long.MIN_VALUE;
@@ -134,8 +134,6 @@ public final class ShipWaterRenderer {
     /** 满水舱气泡减半发送用。 */
     /** 破口很多时轮转起点：每次从下一个洞开始发粒子，避免总是前几个洞喷。 */
     private static int breachRoundRobin;
-    /** 已经打过水盒快照日志的船 id（一次性诊断）。 */
-    private static long dumpedShipId = Long.MIN_VALUE;
 
     private ShipWaterRenderer() {
     }
@@ -154,12 +152,17 @@ public final class ShipWaterRenderer {
     public static void accept(ShipWaterStatePacket packet) {
         // 方块船水包是广播的：带源维度时，别的维度同坐标不能画水/做干湿判定。
         Minecraft minecraft = Minecraft.getInstance();
+        ClientLevel level = minecraft.level;
+        if (level == null) return;
         String dimension = packet.dimension();
-        if (dimension != null && !dimension.isEmpty() && minecraft.level != null
-                && !dimension.equals(minecraft.level.dimension().location().toString())) {
+        if (dimension != null && !dimension.isEmpty() && !dimension.equals(level.dimension().location().toString())) {
             return;
         }
-        state = packet;
+        if (snapshotLevel != level) {
+            snapshots.clear();
+            snapshotLevel = level;
+        }
+        boolean firstPacket = snapshots.accept(packet, level.getGameTime());
         if (++packetCount % 40L == 0L) {
             BarotraumaMod.LOGGER.info("[water] 收到水面包：physical={} ship={} boxes={} breaches={} streams={} sideFlows={} anchor=({},{},{})",
                     packet.physical(), packet.shipId(), packet.boxes().length / 7,
@@ -168,8 +171,7 @@ public final class ShipWaterRenderer {
                     packet.anchorX(), packet.anchorY(), packet.anchorZ());
         }
         // 一次性诊断：新船的第一包水盒结构。渲染再出问题时直接对照真实数据。
-        if (packet.shipId() != dumpedShipId && packet.boxes().length >= 7) {
-            dumpedShipId = packet.shipId();
+        if (firstPacket && packet.boxes().length >= 7) {
             float[] boxes = packet.boxes();
             int count = boxes.length / 7;
             java.util.TreeSet<Float> surfaces = new java.util.TreeSet<>();
@@ -196,18 +198,35 @@ public final class ShipWaterRenderer {
     /** 查水面包中的精确位置。船体包围盒内仍可能存在船外海水。 */
     @org.jetbrains.annotations.Nullable
     public static Boolean dryAt(Level level, Vec3 pos) {
-        ShipWaterStatePacket data = state;
-        if (data.physical()) {
-            return com.opamb.barotrauma.ship.vs.VsClientCompartments.dryAt(level, pos, data);
-        }
-        return com.opamb.barotrauma.ship.ShipWaterBoxes.dryAt(data.boxes(), pos.x, pos.y, pos.z);
+        if (snapshotLevel != level) return null;
+        Boolean physical = com.opamb.barotrauma.ship.vs.VsClientCompartments.dryAt(level, pos, snapshots.physical());
+        return physical == null ? snapshots.fixedDryAt(pos) : physical;
     }
 
     /** 物理船舱室判断供潜行防掉边使用。 */
     public static boolean isInsidePhysicalCompartment(Level level, Vec3 pos) {
-        ShipWaterStatePacket data = state;
-        return data.physical() && com.opamb.barotrauma.ship.vs.VsClientCompartments
-                .isInsideCompartment(level, pos, data);
+        return snapshotLevel == level && com.opamb.barotrauma.ship.vs.VsClientCompartments
+                .isInsideCompartment(level, pos, snapshots.physical());
+    }
+
+    private record RenderSource(ShipWaterStatePacket packet, ClientShip ship) {}
+
+    private static RenderSource renderSource(ClientLevel level, Vec3 camera) {
+        if (!RENDER_WATER || snapshotLevel != level) return new RenderSource(ShipWaterSnapshots.EMPTY, null);
+        var fixed = snapshots.nearestFixed(camera);
+        var physical = snapshots.physical();
+        ClientShip ship = physical.boxes().length >= BOX_STRIDE
+                ? org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(level)
+                        .getLoadedShips().getById(physical.shipId()) : null;
+        if (ship == null) return new RenderSource(fixed, null);
+        if (fixed.boxes().length < BOX_STRIDE) return new RenderSource(physical, ship);
+        if (com.opamb.barotrauma.ship.vs.VsClientCompartments.dryAt(level, camera, physical) != null) {
+            return new RenderSource(physical, ship);
+        }
+        var center = ship.getRenderTransform().getPositionInWorld();
+        double distance = camera.distanceToSqr(center.x(), center.y(), center.z());
+        return snapshots.fixedDryAt(camera) != null || ShipWaterSnapshots.distanceToFixed(fixed, camera) <= distance
+                ? new RenderSource(fixed, null) : new RenderSource(physical, ship);
     }
 
     /** F9 切换诊断；默认关闭，不需要重启客户端。 */
@@ -232,19 +251,12 @@ public final class ShipWaterRenderer {
         Minecraft mc = Minecraft.getInstance();
         boolean ocean = mc.level != null
                 && OceanEnvironment.isOceanDimension(mc.level);
-        if (mc.level == null || (!ocean
-                && (!RENDER_WATER || state.boxes().length < BOX_STRIDE))) {
+        if (mc.level == null || (!ocean && (!RENDER_WATER || snapshotLevel != mc.level))) {
             return;
         }
         // F7 原版模式：深海不画模组水体（水面与水下压暗都是 ship_water 后处理）。
         if (DeepBrightnessDebug.hidesWaterAndFog()
                 && mc.level.dimension().equals(ModDimensions.THE_DEEP)) {
-            return;
-        }
-        // 切维度后旧包还在 state 里：源维度对不上就不画（否则另一维度同坐标会出水）。
-        String dimension = state.dimension();
-        if (dimension != null && !dimension.isEmpty()
-                && !dimension.equals(mc.level.dimension().location().toString())) {
             return;
         }
         var stage = event.getStage();
@@ -275,19 +287,11 @@ public final class ShipWaterRenderer {
             lastFrameNanos = 0L;
             lastDebugTick = lastMatrixTick = level.getGameTime() - 100L;
         }
-        ShipWaterStatePacket data = state;
         Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
-
-        ClientShip ship = null;
-        if (RENDER_WATER && data.physical() && data.shipId() >= 0) {
-            ship = findClientShip(level, data.shipId());
-            if (ship == null && !missingShipLogged) {
-                BarotraumaMod.LOGGER.warn("[water] 客户端找不到船 id={}", data.shipId());
-            }
-        }
-        boolean shipReady = RENDER_WATER && (!data.physical() || ship != null);
-        missingShipLogged = RENDER_WATER && data.physical() && ship == null;
+        var source = renderSource(level, cameraPos);
+        ShipWaterStatePacket data = source.packet();
+        ClientShip ship = source.ship();
 
         float dx = 0.0F;
         float dy = 0.0F;
@@ -301,7 +305,7 @@ public final class ShipWaterRenderer {
         // 服务端 10 Hz 同步一次水面，这里插值到每一帧；波浪相位也按真实时间走，
         // 不再跟 20 TPS 的 gameTime 绑定，避免水面一跳一跳。
         float dt = frameDeltaSeconds();
-        float[] boxes = shipReady ? smoothWater(data, dt) : EMPTY_BOXES;
+        float[] boxes = RENDER_WATER ? smoothWater(data, dt) : EMPTY_BOXES;
         float seconds = (float) waveSeconds;
 
         // 运行日志降到 5 秒一条（原 1Hz）：长会话刷屏，日志体积和字符串分配都不划算。
@@ -324,7 +328,7 @@ public final class ShipWaterRenderer {
         RenderSystem.setProjectionMatrix(LEVEL_PROJECTION, VertexSorting.DISTANCE_TO_ORIGIN);
         try {
             WaterStats water = drawWater(event, level, data, boxes, dt, seconds, ship, cameraPos);
-            if (debug && shipReady) {
+            if (debug && RENDER_WATER) {
                 try {
                     MarkerStats markers = drawDiagnostics(camera, cameraPos);
                     if (level.getGameTime() - lastMatrixTick >= 20L) {
@@ -344,7 +348,8 @@ public final class ShipWaterRenderer {
 
     @SubscribeEvent
     public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
-        state = ShipWaterStatePacket.empty();
+        snapshots.clear();
+        snapshotLevel = null;
         capturedLevel = renderedLevel = null;
         particleLevel = null;
         openingParticleTick = Long.MIN_VALUE;
@@ -701,13 +706,14 @@ public final class ShipWaterRenderer {
 
     @SubscribeEvent
     public static void tickOpeningParticles(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || !RENDER_WATER) {
+        if (event.phase != TickEvent.Phase.END) {
             return;
         }
         Minecraft game = Minecraft.getInstance();
         ClientLevel level = game.level;
+        if (level != null && snapshotLevel == level) snapshots.expire(level.getGameTime());
         Camera camera = game.gameRenderer.getMainCamera();
-        if (game.isPaused() || level == null || game.player == null || !camera.isInitialized()) {
+        if (!RENDER_WATER || game.isPaused() || level == null || game.player == null || !camera.isInitialized()) {
             return;
         }
         long tick = level.getGameTime();
@@ -716,8 +722,10 @@ public final class ShipWaterRenderer {
         }
         particleLevel = level;
         openingParticleTick = tick;
-        ShipWaterStatePacket data = state;
-        ClientShip ship = data.physical() ? findClientShip(level, data.shipId()) : null;
+        Vec3 eye = camera.getPosition();
+        var source = renderSource(level, eye);
+        ShipWaterStatePacket data = source.packet();
+        ClientShip ship = source.ship();
         Vector3dc velocity = ship == null ? null : ship.getVelocity();
         if (velocity == null) {
             ShipBubbleParticle.setShipCarry(0, 0, 0);
@@ -735,7 +743,6 @@ public final class ShipWaterRenderer {
         if (budget == 0) {
             return;
         }
-        Vec3 eye = camera.getPosition();
         WaterPlacement placement = waterPlacement(data, ship == null ? null : ship.getTransform(), eye);
         budget = spawnStreamSplashes(level, placement, eye, data.streams(), budget);
         float[] sideFlows = sideFlowsAtOpenings(level, placement.offset(), data.sideFlows());

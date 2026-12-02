@@ -297,7 +297,11 @@ final class CampaignChart {
                 case BEACON -> edge.beaconActive() ? MINT : 0xFFE2C571;
                 default -> warning == 2 ? LOCKED : 0xFFE2C571;
             };
-            int detail = mark == Mark.PRESSURE ? warning : edge.beaconActive() ? 1 : 0;
+            int detail = switch (mark) {
+                case PRESSURE -> warning;
+                case BEACON -> edge.beaconActive() ? 1 : com.opamb.barotrauma.world.BeaconStation.supports(edge) ? 0 : 2;
+                default -> 0;
+            };
             drawMarker(g, new Marker(mark, point, -1, 5 * zoom, detail), color);
         }
     }

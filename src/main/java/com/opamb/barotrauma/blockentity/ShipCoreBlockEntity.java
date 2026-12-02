@@ -103,6 +103,25 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
     private long lastWaterSyncGameTime = Long.MIN_VALUE;
     /** 船壳耐久同步计时（受击/焊接时立即发，平时低频刷新）。 */
     private long lastHullSyncGameTime = Long.MIN_VALUE;
+    private double beaconSonarKw;
+
+    public void configureBeaconSonar(double powerKw, boolean active) {
+        beaconSonarKw = powerKw;
+        setSonarMode(active ? com.opamb.barotrauma.sonar.SonarScan.Mode.ACTIVE
+                : com.opamb.barotrauma.sonar.SonarScan.Mode.PASSIVE,
+                sonarCycle.range(), sonarCycle.direction());
+    }
+
+    public void setSonarMode(com.opamb.barotrauma.sonar.SonarScan.Mode mode, int range, Vec3 direction) {
+        if (beaconSonarKw > 0 && mode != com.opamb.barotrauma.sonar.SonarScan.Mode.PASSIVE) {
+            mode = com.opamb.barotrauma.sonar.SonarScan.Mode.ACTIVE;
+        }
+        sonarCycle.configure(mode, range, direction);
+        if (beaconSonarKw > 0) setChanged();
+    }
+
+    public boolean isBeaconSonar() { return beaconSonarKw > 0; }
+
     private SonarCycle sonarCycle = new SonarCycle();
 
     public SonarCycle sonarCycle() {
@@ -148,6 +167,7 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
 
     @Override
     public void damage(double points) {
+        if (isBeaconSonar() && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, worldPosition)) return;
         condition.damage(points);
         setChanged();
     }
@@ -157,6 +177,8 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
     @Override
     public double powerDemandKw() {
         if (condition.broken()) return 0.0D;
+        if (isBeaconSonar()) return beaconSonarKw
+                * (sonarCycle.mode() == com.opamb.barotrauma.sonar.SonarScan.Mode.PASSIVE ? 0.1D : 1.0D);
         double backlight = getBlockState().is(ModShipBlocks.NAVIGATION_TERMINAL.get()) ? NAV_TERMINAL_LIGHTS_KW : 0.0D;
         return STEERING_POWER_KW + backlight + sonarCycle.sonarPowerKw();
     }
@@ -219,7 +241,10 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
         ShipState runningShip = physical ? com.opamb.barotrauma.ship.vs.VsState.activeState() : be.state;
         boolean powered = level instanceof ServerLevel server && runningShip != null
                 && be.operatingVoltage(server, runningShip, physical) >= TERMINAL_MIN_VOLTAGE;
-        if (be.condition.tick(level, powered && !com.opamb.barotrauma.world.StarterSub.atFriendlyOutpost(level),
+        boolean beaconProtected = be.isBeaconSonar()
+                && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, pos);
+        if (be.condition.tick(level, powered && !beaconProtected
+                && !com.opamb.barotrauma.world.StarterSub.atFriendlyOutpost(level),
                 0.1D)) {
             be.setChanged();
         }
@@ -303,7 +328,7 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
                 be.lastWaterSyncGameTime = now;
                 com.opamb.barotrauma.network.ModNetwork.sendToAll(
                         com.opamb.barotrauma.ship.ShipWaterStateBuilder.build(
-                                be.state, -1L, false, 0.0F, 0.0F, 0.0F,
+                                be.state, pos.asLong(), false, 0.0F, 0.0F, 0.0F,
                                 cell -> level.getBlockState(cell)
                                         .isCollisionShapeFullBlock(level, cell),
                                 // 水包是广播的：带源维度，客户端在别的维度同坐标不画。
@@ -520,7 +545,8 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
             return;
         }
         lastHullSyncGameTime = now;
-        ModNetwork.sendToAll(ShipHullDamagePacket.build(state, -1L, false, 0.0F, 0.0F, 0.0F));
+        ModNetwork.sendToAll(ShipHullDamagePacket.build(state, worldPosition.asLong(), false, 0.0F, 0.0F, 0.0F,
+                level.dimension().location().toString()));
     }
 
     /** 直接接管一份船状态（推进时用平移后的状态，免重扫）。 */
@@ -875,6 +901,11 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
             tag.putLong("PowerBox", boundBox.asLong());
         }
         saveScanBounds(tag, worldPosition, scanBounds);
+        if (isBeaconSonar()) {
+            tag.putDouble("BeaconSonarKw", beaconSonarKw);
+            tag.putBoolean("BeaconSonarActive",
+                    sonarCycle.mode() != com.opamb.barotrauma.sonar.SonarScan.Mode.PASSIVE);
+        }
     }
 
     @Override
@@ -903,5 +934,12 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
         condition.load(tag, "Condition");
         boundBox = tag.contains("PowerBox") ? BlockPos.of(tag.getLong("PowerBox")) : null;
         scanBounds = loadScanBounds(tag, worldPosition);
+        beaconSonarKw = tag.getDouble("BeaconSonarKw");
+        if (isBeaconSonar()) {
+            sonarCycle.configure(tag.getBoolean("BeaconSonarActive")
+                            ? com.opamb.barotrauma.sonar.SonarScan.Mode.ACTIVE
+                            : com.opamb.barotrauma.sonar.SonarScan.Mode.PASSIVE,
+                    sonarCycle.range(), sonarCycle.direction());
+        }
     }
 }

@@ -26,6 +26,7 @@ public final class CampaignState extends SavedData {
     private int credits = INITIAL_CREDITS;
     private int roundsCompleted;
     private int worldSteps;
+    private final CampaignSettlement settlement = new CampaignSettlement();
     private long roundSerial;
     private java.util.List<String> selectedMissions = java.util.List.of();
     private final Set<Integer> visited = new LinkedHashSet<>();
@@ -80,6 +81,22 @@ public final class CampaignState extends SavedData {
     }
 
     public GeneratedCampaignMap map() { return map; }
+
+    boolean settleBeacon(int from, int to, boolean transmitting) {
+        if (!transmitting) return false;
+        var edge = map == null ? null : map.edge(from, to);
+        if (edge == null || !edge.survey().beacon() || edge.beaconActive()) return false;
+        map = map.activateBeacon(edge);
+        addCredits(1500);
+        return true;
+    }
+
+    void removeUnplacedBeacon(int from, int to) {
+        var edge = map == null ? null : map.edge(from, to);
+        if (edge == null || !edge.survey().beacon() || edge.beaconActive()) return;
+        map = map.removeBeacon(edge);
+        setDirty();
+    }
 
     public MapNode node(int node) {
         return map == null ? CampaignMap.node(node) : map.node(node);
@@ -144,8 +161,16 @@ public final class CampaignState extends SavedData {
 
     public int worldSteps() { return worldSteps; }
 
+    boolean wasSettled(int node) { return settlement.wasSettled(node); }
+
     void progressWorld(int steps) {
         if (steps <= 0) return;
+        if (map != null) {
+            for (int step = 0; step < steps; step++) {
+                map = settlement.progress(map, visited, currentNode, round.destination(),
+                        () -> java.util.concurrent.ThreadLocalRandom.current().nextDouble());
+            }
+        }
         worldSteps = saturatedAdd(worldSteps, steps);
         for (CampaignFaction faction : CampaignFaction.values()) {
             int value = reputation(faction);
@@ -305,6 +330,7 @@ public final class CampaignState extends SavedData {
         tag.putInt("credits", credits);
         tag.putInt("roundsCompleted", roundsCompleted);
         tag.putInt("worldSteps", worldSteps);
+        tag.put("settlement", settlement.save());
         tag.putLong("roundSerial", roundSerial);
         tag.putIntArray("visited", visited.stream().mapToInt(Integer::intValue).toArray());
         tag.putLongArray("passed", passed.stream().mapToLong(Long::longValue).toArray());
@@ -321,6 +347,7 @@ public final class CampaignState extends SavedData {
         credits = Math.max(0, tag.getInt("credits"));
         roundsCompleted = Math.max(0, tag.getInt("roundsCompleted"));
         worldSteps = tag.contains("worldSteps") ? Math.max(0, tag.getInt("worldSteps")) : roundsCompleted;
+        settlement.load(tag.getList("settlement", net.minecraft.nbt.Tag.TAG_COMPOUND));
         roundSerial = tag.getLong("roundSerial");
         visited.clear();
         for (int id : tag.getIntArray("visited")) {

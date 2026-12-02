@@ -2705,7 +2705,7 @@ public final class VsPilot {
         ModNetwork.sendToAll(packet);
         // 船壳耐久和水平同步：同一套 anchor/坐标空间，客户端用同一个 render 变换映射。
         ModNetwork.sendToAll(ShipHullDamagePacket.build(st, shipId, true,
-                (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z));
+                (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z, packet.dimension()));
         if (++waterStateLogCounter % 60L == 0L) {
             LOGGER.info("[vs] 水面同步：船 {}｜密闭舱 {}｜连海 {}｜连海水 {} 单位｜进水 {}%",
                     shipId, st.compartments().size(), st.geometry().openPockets().size(),
@@ -2721,7 +2721,8 @@ public final class VsPilot {
         }
         long shipId = ship != null ? ship.getId() : -1L;
         ModNetwork.sendToAll(ShipHullDamagePacket.build(st, shipId, true,
-                (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z));
+                (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z,
+                lastLevel == null ? "" : lastLevel.dimension().location().toString()));
     }
 
     /** 装船成功后登记到 {@link VsState}，让方块那一套知道要停手。 */
