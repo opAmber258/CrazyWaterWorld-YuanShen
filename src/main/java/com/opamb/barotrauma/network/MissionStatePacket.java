@@ -37,6 +37,16 @@ public record MissionStatePacket(int credits, long nowGameTime,
         }
         MissionSavedData data = MissionSavedData.get(serverLevel);
         List<Mission> active = data.activeMissions(player.getUUID());
+        if (serverLevel.dimension().equals(ModDimensions.THE_DEEP)) {
+            var campaign = CampaignState.wallet(serverLevel);
+            if (campaign.round().isDiving() && !campaign.selectedMissions().isEmpty()) {
+                active = data.missions().values().stream().filter(Mission::isTaken)
+                        .filter(mission -> campaign.selectedMissions().contains(Integer.toString(mission.id)))
+                        .sorted(java.util.Comparator.comparingInt(mission ->
+                                campaign.selectedMissions().indexOf(Integer.toString(mission.id))))
+                        .limit(MissionSavedData.MAX_ACTIVE).toList();
+            }
+        }
         int[] ids = new int[active.size()];
         int[] states = new int[active.size()];
         long[] deadlines = new long[active.size()];

@@ -46,6 +46,13 @@ public final class RoundState {
     private int stationNode = -1;
     private int resolvedHammerheadEvents;
     private long nextHammerheadEvent;
+    private net.minecraft.world.phys.Vec3 hammerheadSpawn;
+    private long encountersResumeAt;
+
+    net.minecraft.world.phys.Vec3 hammerheadSpawn() { return hammerheadSpawn; }
+    void setHammerheadSpawn(net.minecraft.world.phys.Vec3 position) { hammerheadSpawn = position; }
+    long encountersResumeAt() { return encountersResumeAt; }
+    void delayEncountersForAwayCrew(long until) { encountersResumeAt = until; }
 
     public boolean hammerheadEventResolved(int slot) {
         return (resolvedHammerheadEvents & (1 << slot)) != 0;
@@ -203,6 +210,8 @@ public final class RoundState {
         mineralHarvestRound = UUID.randomUUID();
         resolvedHammerheadEvents = 0;
         nextHammerheadEvent = 0;
+        hammerheadSpawn = null;
+        encountersResumeAt = 0;
         startHasOutpost = startOutpost;
         endHasOutpost = endOutpost;
     }
@@ -255,6 +264,14 @@ public final class RoundState {
         tag.putInt("stationNode", stationNode);
         tag.putInt("resolvedHammerheadEvents", resolvedHammerheadEvents);
         tag.putLong("nextHammerheadEvent", nextHammerheadEvent);
+        tag.putLong("encountersResumeAt", encountersResumeAt);
+        if (hammerheadSpawn != null) {
+            CompoundTag spawn = new CompoundTag();
+            spawn.putDouble("x", hammerheadSpawn.x);
+            spawn.putDouble("y", hammerheadSpawn.y);
+            spawn.putDouble("z", hammerheadSpawn.z);
+            tag.put("hammerheadSpawn", spawn);
+        }
         return tag;
     }
 
@@ -277,6 +294,10 @@ public final class RoundState {
         mineralHarvestRound = tag.hasUUID("mineralHarvestRound") ? tag.getUUID("mineralHarvestRound") : null;
         resolvedHammerheadEvents = tag.getInt("resolvedHammerheadEvents");
         nextHammerheadEvent = tag.getLong("nextHammerheadEvent");
+        encountersResumeAt = tag.getLong("encountersResumeAt");
+        CompoundTag spawn = tag.getCompound("hammerheadSpawn");
+        hammerheadSpawn = spawn.isEmpty() ? null : new net.minecraft.world.phys.Vec3(
+                spawn.getDouble("x"), spawn.getDouble("y"), spawn.getDouble("z"));
         instanceX = tag.contains("instanceX") ? tag.getInt("instanceX") : Integer.MIN_VALUE;
         instanceY = tag.contains("instanceY") ? tag.getInt("instanceY") : Integer.MIN_VALUE;
         instanceZ = tag.contains("instanceZ") ? tag.getInt("instanceZ") : Integer.MIN_VALUE;

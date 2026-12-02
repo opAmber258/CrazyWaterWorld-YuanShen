@@ -22,7 +22,13 @@ package com.opamb.barotrauma.mission;
 public record MissionSpec(String id, MissionKind kind, String text, String nameZh, String nameEn,
                           int reward, int difficulty, int minLevelDifficulty, int maxLevelDifficulty,
                           String spawnType, String fromType, String toType,
-                          String mineralItem, int mineralCount, double handover, ReputationReward reputation) {
+                          String mineralItem, int mineralCount, double handover, ReputationReward reputation,
+                          java.util.List<Mission.MineralRequirement> additionalMinerals) {
+
+    public void configureMinerals(Mission mission) {
+        mission.setMineral(mineralItem, mineralCount, handover);
+        additionalMinerals.forEach(mission::addMineral);
+    }
 
     public record ReputationReward(String faction, int amount, int opposing) {
         public com.opamb.barotrauma.campaign.CampaignFaction resolve(String originFaction) {

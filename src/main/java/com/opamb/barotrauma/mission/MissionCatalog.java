@@ -28,7 +28,9 @@ public final class MissionCatalog {
     /** 数字 ID 已写入历史存档和货箱。按首次发布时的绑定追加新项。 */
     private static final List<String> SAVED_TEMPLATE_IDS = List.of(
             "cargochemicals", "cargoconstructionminerals", "cargomeditems", "cargovolatilecompoundn",
-            "salvageartifactcave", "pyromorphitecollection", "quartzcollection", "uraniumcollection_small");
+            "salvageartifactcave", "pyromorphitecollection", "quartzcollection", "uraniumcollection_small",
+            "cargosecurityminerals", "diamondcollection", "galenacollection",
+            "uraniumcollection", "triphylitecollection", "langbeinitecollection", "ilmenitechamositecollection");
 
     private static final List<MissionSpec> SPECS = load();
     private static final List<MissionSpec> OFFERS = buildOffers();
@@ -90,13 +92,24 @@ public final class MissionCatalog {
                         integer(obj, "minLevelDifficulty"), integer(obj, "maxLevelDifficulty"),
                         string(obj, "spawnType"), string(obj, "fromType"), string(obj, "toType"),
                         string(obj, "mineralItem"), integer(obj, "mineralCount"),
-                        decimal(obj, "handover"), reputation(obj.getAsJsonObject("reputation"))));
+                        decimal(obj, "handover"), reputation(obj.getAsJsonObject("reputation")),
+                        additionalMinerals(obj.getAsJsonArray("additionalMinerals"))));
             }
             return List.copyOf(list);
         } catch (Exception e) {
             BarotraumaMod.LOGGER.error("[missions] 读取任务目录失败", e);
             return List.of();
         }
+    }
+
+    private static List<Mission.MineralRequirement> additionalMinerals(JsonArray entries) {
+        if (entries == null) return List.of();
+        List<Mission.MineralRequirement> requirements = new ArrayList<>();
+        for (JsonElement element : entries) {
+            JsonObject entry = element.getAsJsonObject();
+            requirements.add(new Mission.MineralRequirement(string(entry, "item"), integer(entry, "count")));
+        }
+        return List.copyOf(requirements);
     }
 
     private static MissionSpec.ReputationReward reputation(JsonObject obj) {

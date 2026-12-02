@@ -126,6 +126,36 @@ public final class MineralVeinGameTests {
                     "任务簇中的矿种应与委托一致");
         }
 
+        var reloadedDeposits = new MineralVeins.Deposits(data.save(new CompoundTag()));
+        var savedClusters = reloadedDeposits.clusters(key);
+        helper.assertTrue(savedClusters.size() == 1 && savedClusters.get(0).missionId() == mission.id
+                        && savedClusters.get(0).mineral() == type
+                        && savedClusters.get(0).blocks().equals(missionDeposits),
+                "任务簇应保存实例、矿种及实际生成的方块");
+        var campaign = CampaignState.get(deep);
+        var previousSelection = campaign.selectedMissions();
+        var previousState = mission.state();
+        try {
+            activeRound.load(testRound);
+            campaign.selectMissions(List.of(Integer.toString(mission.id)));
+            mission.setState(Mission.State.ACTIVE);
+            var expectedObjective = new MineralVeins.Objective(type, savedClusters.get(0).center());
+            helper.assertTrue(MineralVeins.missionObjectives(deep).equals(List.of(expectedObjective)),
+                    "在途只标记任务矿簇，普通矿物即便同种也不加入");
+            data.remove("clusters:" + key);
+            helper.assertTrue(MineralVeins.missionObjectives(deep).equals(List.of(expectedObjective)),
+                    "旧档的单矿种合同应从任务专用坐标恢复标记");
+            data.putClusters(key, savedClusters);
+            for (BlockPos pos : missionDeposits) deep.destroyBlock(pos, false);
+            helper.assertTrue(MineralVeins.missionObjectives(deep).isEmpty(), "切空任务簇后应撤去标记");
+            campaign.selectMissions(List.of());
+            helper.assertTrue(MineralVeins.missionObjectives(deep).isEmpty(), "空载航次不得显示任务标记");
+        } finally {
+            activeRound.load(originalRound);
+            campaign.selectMissions(previousSelection);
+            mission.setState(previousState);
+        }
+
         deep.setBlockAndUpdate(mined, Blocks.GOLD_BLOCK.defaultBlockState());
         MineralVeins.spawnForTravel(deep, route, start, List.of(), terrainSeed);
         helper.assertTrue(deep.getBlockState(mined).is(Blocks.GOLD_BLOCK), "刷新应保留玩家替换的方块");

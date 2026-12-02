@@ -203,9 +203,8 @@ public final class MissionNpc {
         MissionSavedData data = MissionSavedData.get(level);
         List<Integer> granted = java.util.List.of();
         if (data.beginVisit(node)) {
-            granted = data.grantStationEvents(node, destinationsFor(campaign, node),
-                    MissionSavedData.GRANTS_PER_VISIT,
-                    (mission, target) -> canPublishOn(mission, station, campaign.node(target)));
+            granted = ColdCavernsMissionEvents.publish(level, campaign, station, data,
+                    destinationsFor(campaign, node));
             if (!granted.isEmpty()) {
                 for (ServerPlayer crew : level.players()) {
                     if (crew != player) ModNetwork.sendToPlayer(crew, MissionStatePacket.build(crew, level));
@@ -342,9 +341,10 @@ public final class MissionNpc {
                     + mission.target.getZ() + "）";
             case RECON -> "前往目标点侦察";
             case DELIVERY, URGENT_DELIVERY -> "货运";
-            case MINERAL -> "采集 " + MissionProgress.mineralName(mission.mineralItem())
-                    + " ×" + mission.mineralCount() + "（靠泊目的站后结算，只上交 "
-                    + mission.mineralHandoverCount() + " 个）";
+            case MINERAL -> "采集 " + mission.minerals().stream().map(ore ->
+                    MissionProgress.mineralName(ore.item()) + " ×" + ore.count())
+                    .collect(java.util.stream.Collectors.joining("、")) + "（靠泊后交付实际收集量的 "
+                    + Math.round(mission.mineralHandover() * 100) + "%）";
         };
     }
 }

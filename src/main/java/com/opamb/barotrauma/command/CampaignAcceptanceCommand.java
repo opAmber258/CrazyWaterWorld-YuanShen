@@ -101,6 +101,7 @@ final class CampaignAcceptanceCommand {
                         .then(Commands.argument("node", IntegerArgumentType.integer(0))
                                 .executes(CampaignAcceptanceCommand::inspect)))
                 .then(Commands.literal("beacon").executes(CampaignAcceptanceCommand::beacon))
+                .then(Commands.literal("encounters").executes(CampaignAcceptanceCommand::encounters))
                 .then(Commands.literal("helm").executes(CampaignAcceptanceCommand::helm))
                 .then(Commands.literal("approach").executes(CampaignAcceptanceCommand::approach));
         var npc = Commands.literal("npc");
@@ -148,6 +149,18 @@ final class CampaignAcceptanceCommand {
                         + "，起航装箱 " + mission.cargoTotal()));
             }
         }
+        return 1;
+    }
+
+    private static int encounters(CommandContext<CommandSourceStack> context) {
+        var source = context.getSource();
+        var deep = source.getServer().getLevel(ModDimensions.THE_DEEP);
+        if (deep == null) return fail(source, "深海维度未加载");
+        var state = CampaignState.get(deep);
+        var round = state.round();
+        if (!round.isDiving()) return fail(source, "当前没有航次");
+        var edge = state.map() == null ? null : state.map().edge(round.origin(), round.destination());
+        line(source, Component.literal(com.opamb.barotrauma.campaign.HammerheadEncounters.describe(round, edge, deep.getGameTime())));
         return 1;
     }
 

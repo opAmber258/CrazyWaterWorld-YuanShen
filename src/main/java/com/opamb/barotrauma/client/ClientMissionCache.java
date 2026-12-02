@@ -41,6 +41,7 @@ public final class ClientMissionCache {
                                 packet.activeDest()[index]);
                         mission.setMineral(def.mineralItem(), def.mineralCount(),
                                 def.mineralHandover());
+                        def.minerals().stream().skip(1).forEach(mission::addMineral);
                         mission.setCargo(packet.activeCargoTotal()[index],
                                 packet.activeCargoPerCrate()[index]);
                         mine.add(mission);
@@ -58,6 +59,7 @@ public final class ClientMissionCache {
                                 state(packet.poolStates()[index]), packet.poolTaken()[index], 0L);
                         mission.setMineral(def.mineralItem(), def.mineralCount(),
                                 def.mineralHandover());
+                        def.minerals().stream().skip(1).forEach(mission::addMineral);
                         pool.add(mission);
                     });
         }

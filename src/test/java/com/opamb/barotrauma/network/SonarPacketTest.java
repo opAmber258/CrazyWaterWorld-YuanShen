@@ -3,6 +3,10 @@ package com.opamb.barotrauma.network;
 import com.opamb.barotrauma.sonar.SonarPulse;
 import com.opamb.barotrauma.ship.NavigationMode;
 import com.opamb.barotrauma.sonar.SonarScan;
+import com.opamb.barotrauma.world.MineralType;
+import com.opamb.barotrauma.world.MineralVeins;
+
+import java.util.List;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
@@ -18,7 +22,7 @@ class SonarPacketTest {
         SonarDataPacket reply = roundTrip(null);
         assertNull(reply.pulse());
         assertEquals(69, reply.menuId());
-        assertEquals(new BlockPos(105, -220, -80), reply.center());
+        assertEquals(new BlockPos(-594105, -220, -80), reply.center());
         assertEquals(4, reply.settingsRevision());
         assertEquals(59L, reply.serverTick());
         assertEquals(NavigationMode.HOLD, NavigationMode.byId(reply.autopilot()));
@@ -27,6 +31,8 @@ class SonarPacketTest {
         assertEquals(new Vec3(-3.5, 1.5, 2.5), reply.shipAnchor());
         assertEquals(357, reply.waypointDistance());
         assertEquals(0.25F, reply.distortion());
+        assertEquals(List.of(new MineralVeins.Objective(MineralType.URANIUMORE,
+                new Vec3(-593921.25, -289.75, -402.5))), reply.mineralObjectives());
         assertEquals(new Vec3(0.25, -0.375, 0.125), reply.hullOffset());
         assertEquals(new Quaternionf().rotationY(0.65F), reply.hullRotation());
     }
@@ -51,8 +57,10 @@ class SonarPacketTest {
         SonarDataPacket packet = new SonarDataPacket(96, new int[0], 100, 1, 0,
                 SonarScan.Mode.DIRECTIONAL.id(), 220, 4, 2, NavigationMode.HOLD.ordinal(), false, 0, 0, 0,
                 "", 0, -1, "", true, new Vec3(0.25, -0.375, 0.125), new Quaternionf().rotationY(0.65F),
-                false, 0, 0, 0, "", 69, new BlockPos(105, -220, -80), 59, true,
-                new Vec3(1, 0, 0), 4, pulse, 128L, new Vec3(-3.5, 1.5, 2.5), 357, 0.25F);
+                false, 0, 0, 0, "", 69, new BlockPos(-594105, -220, -80), 59, true,
+                new Vec3(1, 0, 0), 4, pulse, 128L, new Vec3(-3.5, 1.5, 2.5), 357, 0.25F,
+                List.of(new MineralVeins.Objective(MineralType.URANIUMORE,
+                        new Vec3(-593921.25, -289.75, -402.5))));
         FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             packet.encode(buffer);

@@ -413,6 +413,11 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
             drawHullOutline(graphics, cx, cy, frame, view, camera);
             drawWaypoint(graphics, cx, cy, view, camera, viewRange);
             drawBeaconObjective(graphics, cx, cy, view, camera, viewRange);
+            for (var objective : ClientSonarCache.mineralObjectives()) {
+                Vec3 offset = objective.position().subtract(Vec3.atCenterOf(ClientSonarCache.center())).subtract(renderDelta);
+                String label = Component.translatable("item.barotrauma." + objective.mineral().getSerializedName()).getString();
+                drawObjective(graphics, cx, cy, view, camera, viewRange, offset, label);
+            }
             drawTargetPreview(graphics, cx, cy, mouseX, mouseY, view, camera);
             drawTargetMarker(graphics, cx, cy, mouseX, mouseY, view, camera);
         }
@@ -579,12 +584,17 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
         BlockPos base = ClientSonarCache.center();
         if (campaign == null || campaign.beaconObjective() == null || campaign.beaconObjectiveShown() || base == null) return;
         Vec3 offset = Vec3.atLowerCornerOf(campaign.beaconObjective().subtract(base)).subtract(renderDelta);
+        drawObjective(graphics, cx, cy, view, camera, range, offset,
+                Component.translatable("campaign.barotrauma.beacon_waypoint").getString());
+    }
+
+    private void drawObjective(GuiGraphics graphics, int cx, int cy, float[] view, double camera,
+                               int range, Vec3 offset, String objective) {
         var marker = scope.stationMarker(offset, view, camera, range);
         int color = 0xFFE2C571;
         int x = cx + marker.x(), y = cy + marker.y();
         reticle(graphics, x, y, 4, color);
-        String label = Component.translatable("campaign.barotrauma.beacon_waypoint").getString() + " "
-                + (int) offset.length() + " m";
+        String label = objective + " " + (int) offset.length() + " m";
         int width = font.width(label) + 4, height = font.lineHeight + 2;
         var caption = scope.waypointLabel(marker, width, height);
         int left = cx + caption.x(), top = cy + caption.y();

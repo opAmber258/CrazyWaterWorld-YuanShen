@@ -8,6 +8,7 @@ import com.opamb.barotrauma.ship.vs.VsState;
 import com.opamb.barotrauma.sonar.SonarScan;
 import com.opamb.barotrauma.sonar.SonarPulse;
 import com.opamb.barotrauma.sonar.SonarCycle;
+import com.opamb.barotrauma.world.MineralVeins;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
@@ -16,6 +17,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.NetworkEvent;
 import org.joml.Quaternionf;
 
+import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -162,7 +164,8 @@ public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode
                     menuId, center, now, online, direction, settingsRevision, pulse,
                     shipId == null || shipAnchor == null ? -1L : shipId,
                     shipAnchor == null ? Vec3.ZERO : shipAnchor.add(0.5D, 0.5D, 0.5D),
-                    waypoint.distance(), distortion));
+                    waypoint.distance(), distortion,
+                    online && located ? MineralVeins.missionObjectives(level) : List.of()));
         });
         context.setPacketHandled(true);
     }

@@ -223,6 +223,22 @@ public final class CampaignGameTests {
 
         int creditsBefore = state.credits();
         int payout = cargo.cargoPayout();
+        helper.assertTrue(cargo.cargoUnits() > cargo.cargoTotal()
+                && MissionCargo.countDeliveryUnits(deep, null, cargo) == cargo.cargoUnits(),
+                "任务生成的内件没有按任务实例统计");
+        var shelf = MissionCargo.shelves(deep).stream().filter(container -> java.util.stream.IntStream
+                .range(0, container.getContainerSize()).anyMatch(slot -> MissionCargo.isCargo(container.getItem(slot), cargo)))
+                .findFirst().orElseThrow();
+        int slot = java.util.stream.IntStream.range(0, shelf.getContainerSize())
+                .filter(i -> MissionCargo.isCargo(shelf.getItem(i), cargo)).findFirst().orElseThrow();
+        var intact = shelf.getItem(slot).copy();
+        var emptied = intact.copy();
+        var crate = (com.opamb.barotrauma.item.CrateItem) emptied.getItem();
+        new com.opamb.barotrauma.equipment.CrateContainer(emptied, crate.capacity()).clearContent();
+        shelf.setItem(slot, emptied);
+        helper.assertTrue(!MissionCargo.checkDelivery(deep, null, null, cargo).completed(),
+                "箱子在船上但取空一整箱货物时仍判交付成功");
+        shelf.setItem(slot, intact);
         helper.assertTrue(MissionCargo.countDeliveredOffline(deep, cargo) == cargo.cargoTotal(),
                 "持单者离线后船上货物发生变化");
 
