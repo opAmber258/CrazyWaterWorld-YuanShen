@@ -189,6 +189,10 @@ public final class CampaignManager {
         com.opamb.barotrauma.station.StoreService.deliverPendingOnDeparture(deep, VsPilot.corePos(), players);
         if (!booked.isEmpty()) {
             com.opamb.barotrauma.mission.MissionNpc.accept(player, origin, destination, booked);
+            for (ServerPlayer online : deep.players()) {
+                if (online == player || online.connection == null) continue;
+                ModNetwork.sendToPlayer(online, com.opamb.barotrauma.network.MissionStatePacket.build(online, deep));
+            }
         }
         com.opamb.barotrauma.world.MineralVeins.spawnForTravel(
                 deep, level, connection.endpoint(level, connection.first()), booked, generator.terrainSeed(deep));
@@ -646,6 +650,7 @@ public final class CampaignManager {
         } else {
             abandonRouteMissions(deep, round.destination(), berth);
         }
+        if (round.connection()) com.opamb.barotrauma.world.MineralVeins.clearMissionDeposits(deep, round.instanceX());
         if (!atStation && VsPilot.state() != null && VsPilot.shipPosition() != null) {
             VsPilot.state().setHelm(0, 0, 0);
             VsPilot.state().holdAt(VsPilot.shipPosition());
@@ -778,32 +783,20 @@ public final class CampaignManager {
                 String detail;
                 boolean ok;
                 if (cargo) {
-                    int delivered = berth == null
-                            ? com.opamb.barotrauma.mission.MissionCargo.countDelivered(deep, player, mission)
-                            : com.opamb.barotrauma.mission.MissionCargo.countAtBerth(deep, berth, mission, true);
-                    ok = mission.cargoTotal() > 0
-                            && com.opamb.barotrauma.mission.MissionCargo.deliveredEnough(
-                            mission, delivered);
+                    var delivery = com.opamb.barotrauma.mission.MissionCargo.checkDelivery(deep, player, berth, mission);
+                    ok = delivery.completed();
                     payout = mission.cargoPayout();
-                    detail = "货物 " + delivered + "/" + mission.cargoTotal() + " 箱";
+                    detail = delivery.detail();
                 } else if (mission.type == com.opamb.barotrauma.mission.MissionType.SALVAGE) {
                     ok = consumeBlackBox(player);
                     payout = mission.reward;
                     detail = "黑匣子";
                 } else if (mission.type == com.opamb.barotrauma.mission.MissionType.MINERAL) {
-                    int have = com.opamb.barotrauma.mission.MissionProgress.countMineral(
-                            player, mission.mineralItem(), wallet.round().mineralHarvestRound());
-                    int need = mission.mineralCount();
-                    ok = need > 0 && have >= need;
+                    var delivery = com.opamb.barotrauma.mission.MissionProgress.settleVoyageMineral(
+                            deep, berth, mission, wallet.round().mineralHarvestRound());
+                    ok = delivery.completed();
                     payout = mission.reward;
-                    detail = com.opamb.barotrauma.mission.MissionProgress.mineralName(
-                            mission.mineralItem()) + " " + have + "/" + need;
-                    if (ok) {
-                        // 原作 resourceHandoverAmount：只上交 25%，剩下的自己留着。
-                        com.opamb.barotrauma.mission.MissionProgress.consumeMineral(
-                                player, mission.mineralItem(), mission.mineralHandoverCount(),
-                                wallet.round().mineralHarvestRound());
-                    }
+                    detail = delivery.detail();
                 } else {
                     // 侦察：途中到过目标点就是 READY。
                     ok = mission.state() == com.opamb.barotrauma.mission.Mission.State.READY;
@@ -811,6 +804,8 @@ public final class CampaignManager {
                     detail = "侦察点";
                 }
                 if (cargo) clearCargo(deep, player, mission, berth);
+                BarotraumaMod.LOGGER.info("[campaign] #{} → #{} 合同 #{} 结算={} · {} · 奖励 {}",
+                        mission.originNode(), arrivedNode, mission.id, ok, detail, ok ? payout : 0);
                 if (ok) {
                     wallet.addCredits(payout);
                     wallet.rewardMissionReputation(mission);
@@ -838,24 +833,21 @@ public final class CampaignManager {
         int payout;
         String detail;
         if (cargo) {
-            int delivered = berth == null
-                    ? com.opamb.barotrauma.mission.MissionCargo.countDeliveredOffline(deep, mission)
-                    : com.opamb.barotrauma.mission.MissionCargo.countAtBerth(deep, berth, mission, false);
-            ok = mission.cargoTotal() > 0
-                    && com.opamb.barotrauma.mission.MissionCargo.deliveredEnough(
-                    mission, delivered);
+            var delivery = com.opamb.barotrauma.mission.MissionCargo.checkDelivery(deep, null, berth, mission);
+            ok = delivery.completed();
             payout = mission.cargoPayout();
-            detail = "货物 " + delivered + "/" + mission.cargoTotal() + " 箱";
+            detail = delivery.detail();
             clearCargo(deep, null, mission, berth);
         } else if (mission.type == com.opamb.barotrauma.mission.MissionType.SALVAGE) {
             ok = false;
             payout = 0;
             detail = "黑匣子（持有者离线，无法核对）";
         } else if (mission.type == com.opamb.barotrauma.mission.MissionType.MINERAL) {
-            ok = false;
-            payout = 0;
-            detail = com.opamb.barotrauma.mission.MissionProgress.mineralName(
-                    mission.mineralItem()) + "（持有者离线，无法核对）";
+            var delivery = com.opamb.barotrauma.mission.MissionProgress.settleVoyageMineral(
+                    deep, berth, mission, wallet.round().mineralHarvestRound());
+            ok = delivery.completed();
+            payout = mission.reward;
+            detail = delivery.detail();
         } else {
             ok = mission.state() == com.opamb.barotrauma.mission.Mission.State.READY;
             payout = mission.reward;

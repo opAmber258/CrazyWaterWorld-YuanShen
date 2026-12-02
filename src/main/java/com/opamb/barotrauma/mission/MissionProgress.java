@@ -5,6 +5,7 @@ import com.opamb.barotrauma.block.MineralVeinBlock;
 import com.opamb.barotrauma.campaign.CampaignState;
 import com.opamb.barotrauma.data.MissionSavedData;
 import com.opamb.barotrauma.registry.ModItems;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -66,7 +67,9 @@ public final class MissionProgress {
             return;
         }
         MissionSavedData data = MissionSavedData.get(deep);
-        UUID mineralRound = CampaignState.get(deep).round().mineralHarvestRound();
+        var round = CampaignState.get(deep).round();
+        UUID mineralRound = round.mineralHarvestRound();
+        java.util.Map<String, Integer> harvested = new java.util.HashMap<>();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             boolean changed = false;
             for (Mission mission : data.activeMissions(player.getUUID())) {
@@ -85,9 +88,11 @@ public final class MissionProgress {
                     continue;
                 }
                 // 采矿任务已经 READY 后又把矿物交掉/丢掉：退回 ACTIVE，靠泊时不能按达成结算。
+                boolean mineralsReady = mission.type == MissionType.MINERAL && round.isDiving()
+                        && !mission.minerals().isEmpty() && mission.minerals().stream().allMatch(ore ->
+                        harvested.computeIfAbsent(ore.item(), id -> countVoyageMineral(deep, id, mineralRound)) >= ore.count());
                 if (mission.state() == Mission.State.READY && mission.type == MissionType.MINERAL
-                        && mission.mineralCount() > 0
-                        && countMineral(player, mission.mineralItem(), mineralRound) < mission.mineralCount()) {
+                        && !mineralsReady) {
                     data.markActive(mission);
                     changed = true;
                 }
@@ -99,8 +104,7 @@ public final class MissionProgress {
                             <= (double) mission.radius * mission.radius;
                     case SALVAGE -> countWithBag(player, ModItems.BLACK_BOX.get().asItem()) > 0;
                     // 采矿：背包里（含装备背包）采够指定矿物就 READY，靠泊后结算。
-                    case MINERAL -> mission.mineralCount() > 0
-                            && countMineral(player, mission.mineralItem(), mineralRound) >= mission.mineralCount();
+                    case MINERAL -> mineralsReady;
                     // 货运不在途中判定，靠泊时自动结算（CampaignManager.settleArrival）。
                     case DELIVERY, URGENT_DELIVERY -> false;
                 };
@@ -113,8 +117,11 @@ public final class MissionProgress {
                 }
             }
             if (changed) {
-                com.opamb.barotrauma.network.ModNetwork.sendToPlayer(player,
-                        com.opamb.barotrauma.network.MissionStatePacket.build(player, deep));
+                for (ServerPlayer recipient : round.isDiving() ? deep.players() : java.util.List.of(player)) {
+                    if (recipient.connection == null) continue;
+                    com.opamb.barotrauma.network.ModNetwork.sendToPlayer(recipient,
+                            com.opamb.barotrauma.network.MissionStatePacket.build(recipient, deep));
+                }
             }
         }
     }
@@ -144,6 +151,37 @@ public final class MissionProgress {
             }
         }
         return count;
+    }
+
+    private static int countVoyageMineral(ServerLevel level, String itemId, UUID round) {
+        Item item = itemById(itemId);
+        return item == null ? 0 : MissionShipInventory.of(level, null, true)
+                .count(stack -> stack.is(item) && MineralVeinBlock.isMined(stack, round));
+    }
+
+    public record MineralDelivery(boolean completed, String detail) {}
+
+    public static MineralDelivery settleVoyageMineral(ServerLevel level, BlockPos berth, Mission mission, UUID round) {
+        var inventory = MissionShipInventory.of(level, berth, true);
+        var collected = new java.util.LinkedHashMap<Mission.MineralRequirement, Integer>();
+        for (var ore : mission.minerals()) {
+            Item item = itemById(ore.item());
+            collected.put(ore, item == null ? 0 : inventory.count(stack -> stack.is(item) && MineralVeinBlock.isMined(stack, round)));
+        }
+        boolean completed = !collected.isEmpty() && collected.entrySet().stream()
+                .allMatch(entry -> entry.getValue() >= entry.getKey().count());
+        if (completed) collected.forEach((ore, count) -> {
+            Item item = itemById(ore.item());
+            inventory.take(stack -> stack.is(item) && MineralVeinBlock.isMined(stack, round),
+                    handoverCount(count, mission.mineralHandover()));
+        });
+        String detail = collected.entrySet().stream().map(entry -> mineralName(entry.getKey().item())
+                + " " + entry.getValue() + "/" + entry.getKey().count()).collect(java.util.stream.Collectors.joining("、"));
+        return new MineralDelivery(completed, detail);
+    }
+
+    static int handoverCount(int collected, double fraction) {
+        return (int) Math.rint(collected * (float) fraction);
     }
 
     private static int countMined(java.util.List<ItemStack> stacks, Item item, UUID round) {

@@ -66,7 +66,9 @@ public final class MissionSavedData extends SavedData {
                 Mission mission = missions.get(id);
                 if (mission != null && mission.isTaken() && mission.originNode() == origin) continue;
                 long key = offerKey(origin, id);
-                int left = remainingOfferSteps.getOrDefault(key, OFFER_LIFETIME) - steps;
+                int lifetime = remainingOfferSteps.getOrDefault(key, OFFER_LIFETIME);
+                if (lifetime == Integer.MAX_VALUE) continue;
+                int left = lifetime - steps;
                 if (left > 0) {
                     remainingOfferSteps.put(key, left);
                 } else {
@@ -235,6 +237,22 @@ public final class MissionSavedData extends SavedData {
     public List<Integer> grantStationEvents(int node, List<Integer> destinations, int limit,
                                             java.util.function.BiPredicate<Mission, Integer> allowed) {
         return grantBatch(node, destinations, limit, allowed, true);
+    }
+
+    /** Publish the specific template selected by a station event. */
+    public int publishStationOffer(int node, int templateId, int destination, boolean expires) {
+        Mission template = missions.get(templateId);
+        if (template == null || Mission.contractSerial(templateId) != 0) return -1;
+        Map<Integer, Integer> stationOffers = offers.computeIfAbsent(node, key -> new LinkedHashMap<>());
+        if (stationOffers.keySet().stream().anyMatch(id -> Mission.templateId(id) == templateId)) return -1;
+        int contractId = Mission.contractId(nextContractSerial++, templateId);
+        Mission offer = template.instantiate(contractId);
+        offer.bind(node, destination);
+        missions.put(contractId, offer);
+        stationOffers.put(contractId, destination);
+        remainingOfferSteps.put(offerKey(node, contractId), expires ? OFFER_LIFETIME : Integer.MAX_VALUE);
+        setDirty();
+        return contractId;
     }
 
     private List<Integer> grantBatch(int node, List<Integer> destinations, int limit,

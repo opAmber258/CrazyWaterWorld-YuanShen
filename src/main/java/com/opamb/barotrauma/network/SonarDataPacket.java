@@ -3,12 +3,15 @@ package com.opamb.barotrauma.network;
 import com.opamb.barotrauma.sonar.ClientSonarCache;
 import com.opamb.barotrauma.sonar.SonarPulse;
 import com.opamb.barotrauma.sonar.SonarScan;
+import com.opamb.barotrauma.world.MineralType;
+import com.opamb.barotrauma.world.MineralVeins;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.NetworkEvent;
 import org.joml.Quaternionf;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -23,7 +26,8 @@ public record SonarDataPacket(int range, int[] points, int power, int hx, int hz
                               boolean hasWaypoint, int waypointX, int waypointY, int waypointZ,
                               String waypointLabel, int menuId, BlockPos center, long serverTick,
                               boolean online, Vec3 direction, int settingsRevision, SonarPulse pulse,
-                              long shipId, Vec3 shipAnchor, int waypointDistance, float distortion) {
+                              long shipId, Vec3 shipAnchor, int waypointDistance, float distortion,
+                              List<MineralVeins.Objective> mineralObjectives) {
 
     public void encode(FriendlyByteBuf buf) {
         buf.writeVarInt(range);
@@ -69,6 +73,10 @@ public record SonarDataPacket(int range, int[] points, int power, int hx, int hz
         writeVector(buf, shipAnchor);
         buf.writeVarInt(waypointDistance);
         buf.writeFloat(distortion);
+        buf.writeCollection(mineralObjectives, (out, objective) -> {
+            out.writeEnum(objective.mineral());
+            writeVector(out, objective.position().subtract(Vec3.atCenterOf(center)));
+        });
         buf.writeBoolean(pulse != null);
         if (pulse != null) {
             buf.writeVarLong(pulse.tick());
@@ -128,6 +136,8 @@ public record SonarDataPacket(int range, int[] points, int power, int hx, int hz
         Vec3 shipAnchor = readVector(buf);
         int waypointDistance = buf.readVarInt();
         float distortion = buf.readFloat();
+        var mineralObjectives = buf.readList(in -> new MineralVeins.Objective(in.readEnum(MineralType.class),
+                readVector(in).add(Vec3.atCenterOf(center))));
         SonarPulse pulse = null;
         if (buf.readBoolean()) {
             pulse = new SonarPulse(buf.readVarLong(), buf.readBlockPos(), buf.readVarInt(),
@@ -140,7 +150,7 @@ public record SonarDataPacket(int range, int[] points, int power, int hx, int hz
                 dockState, dockDistance, dockLabel, physical, hullOffset, hullRotation,
                 hasWaypoint, waypointX, waypointY, waypointZ, waypointLabel,
                 menuId, center, serverTick, online, direction, settingsRevision, pulse,
-                shipId, shipAnchor, waypointDistance, distortion);
+                shipId, shipAnchor, waypointDistance, distortion, mineralObjectives);
     }
 
     private static void writeVector(FriendlyByteBuf buf, Vec3 vector) {
@@ -161,7 +171,7 @@ public record SonarDataPacket(int range, int[] points, int power, int hx, int hz
                 mode, depth, speedTenths, diveTenths, autopilot, hasTarget, tx, ty, tz, status,
                 dockState, dockDistance, dockLabel, physical, hullOffset, hullRotation,
                 hasWaypoint, waypointX, waypointY, waypointZ, waypointLabel,
-                shipId, shipAnchor, waypointDistance, distortion));
+                shipId, shipAnchor, waypointDistance, distortion, mineralObjectives));
         context.setPacketHandled(true);
     }
 }

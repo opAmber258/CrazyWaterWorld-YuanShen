@@ -729,7 +729,7 @@ public final class VsPilot {
      * <p>靠泊吸附会整体平移船，只有真在舱里的玩家/货物才跟着搬：站在哨站平台上、
      * 或者船外漂浮的箱子不能一起瞬移。</p>
      */
-    private static boolean isInsideInterior(Level level, Vec3 pos) {
+    public static boolean isInsideInterior(Level level, Vec3 pos) {
         if (ship == null || state == null || pos == null
                 || !(level instanceof ServerLevel)) {
             return false;
@@ -1193,13 +1193,9 @@ public final class VsPilot {
                 if (ap != null && vel != null && helmPowered(state)) {
                     Vec3 forward = forwardWorld();
                     ServerShip live = view(level);
-                    Vec3 coreVelocity = vel;
                     double yawRate = 0.0D;
                     if (live != null) {
-                        var angular = live.getAngularVelocity();
-                        Vec3 omega = new Vec3(angular.x(), angular.y(), angular.z());
-                        yawRate = omega.y;
-                        coreVelocity = vel.add(omega.cross(ap.subtract(now)));
+                        yawRate = live.getAngularVelocity().y();
                     }
                     ShipSimulation simulation = state.simulation();
                     ShipSimulation.EngineCapacity available = simulation.engineCapacity(state.power());
@@ -1209,7 +1205,9 @@ public final class VsPilot {
                             thruster == null ? simulation.engineForceRaw() : thruster.engineForceRaw(),
                             DEFAULT_HELM_SKILL, state.engineMultiplier());
                     double lift = VsThruster.verticalAcceleration(state.buoyancyWaterRatio(), vel.y);
-                    state.autopilotStep(ap, coreVelocity, forward == null ? new Vec3(1.0D, 0.0D, 0.0D) : forward,
+                    // Brake translational drift. The steering controller already damps yaw;
+                    // feeding the core's own rotational sweep back as drift can sustain a turn.
+                    state.autopilotStep(ap, vel, forward == null ? new Vec3(1.0D, 0.0D, 0.0D) : forward,
                             braking, available.throttle(), pushing, lift, yawRate);
                 } else {
                     state.pauseNavigation();

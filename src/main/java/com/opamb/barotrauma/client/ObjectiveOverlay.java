@@ -103,7 +103,8 @@ public final class ObjectiveOverlay {
                     ? CampaignClient.locationName(mission.destinationNode())
                     : "目的站";
             return "任务 #" + mission.id + "：采集 "
-                    + mineralName(mission.mineralItem()) + " ×" + mission.mineralCount()
+                    + mission.minerals().stream().map(ore -> mineralName(ore.item()) + " ×" + ore.count())
+                            .collect(java.util.stream.Collectors.joining("、"))
                     + "，送到 " + destination + "（靠泊后结算）" + deadline;
         }
         if (cargo) {

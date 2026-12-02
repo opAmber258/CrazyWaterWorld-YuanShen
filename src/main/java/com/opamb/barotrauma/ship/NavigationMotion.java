@@ -6,7 +6,8 @@ final class NavigationMotion {
 
     static final double HORIZONTAL_STOP = 0.65D;
     static final double VERTICAL_STOP = 0.45D;
-    private static final double HORIZONTAL_SETTLED_SPEED = 0.10D;
+    private static final double HORIZONTAL_SETTLED_SPEED = 0.15D;
+    private static final double DIRECTION_SWITCH = Math.sin(Math.toRadians(15.0D));
     private static final double VERTICAL_SETTLED_SPEED = 0.08D;
     private static final double ENGINE_RESPONSE = 0.35D;
     private static final double HOLD_LOOKAHEAD_SECONDS = 10.0D;
@@ -35,6 +36,13 @@ final class NavigationMotion {
     static PhysicalCommand physical(double dx, double dy, double dz, double vx, double vy, double vz,
                                     double forwardX, double forwardZ, double horizontalCap,
                                     double brakeAcceleration, double verticalAcceleration) {
+        return physical(dx, dy, dz, vx, vy, vz, forwardX, forwardZ, horizontalCap,
+                brakeAcceleration, verticalAcceleration, 0);
+    }
+
+    static PhysicalCommand physical(double dx, double dy, double dz, double vx, double vy, double vz,
+                                    double forwardX, double forwardZ, double horizontalCap,
+                                    double brakeAcceleration, double verticalAcceleration, int previousDirection) {
         double horizontal = Math.hypot(dx, dz);
         double speed = Math.hypot(vx, vz);
         // Original Steering uses 10 s of projected movement and a 500 cm full-command radius.
@@ -43,10 +51,10 @@ final class NavigationMotion {
                 dz - vz * HOLD_LOOKAHEAD_SECONDS);
         double vertical = projectedY / Math.max(HOLD_FULL_COMMAND_METERS,
                 Math.hypot(projectedHorizontal, projectedY));
-        if (horizontal <= HORIZONTAL_STOP && Math.abs(dy) <= VERTICAL_STOP
-                && speed <= HORIZONTAL_SETTLED_SPEED && Math.abs(vy) <= VERTICAL_SETTLED_SPEED
-                && Math.abs(verticalAcceleration) <= 0.06D) {
-            return new PhysicalCommand(0.0D, 0.0D, 0.0D, true);
+        if (horizontal <= HORIZONTAL_STOP && speed <= HORIZONTAL_SETTLED_SPEED) {
+            boolean stopped = Math.abs(dy) <= VERTICAL_STOP && Math.abs(vy) <= VERTICAL_SETTLED_SPEED
+                    && Math.abs(verticalAcceleration) <= 0.06D;
+            return new PhysicalCommand(0.0D, 0.0D, stopped ? 0.0D : vertical, stopped, previousDirection);
         }
 
         double distance = Math.max(0.0D, horizontal - HORIZONTAL_STOP * 0.5D);
@@ -64,15 +72,21 @@ final class NavigationMotion {
         double correctionZ = dz * scale - vz;
         double correction = Math.hypot(correctionX, correctionZ);
         if (brakeAcceleration <= 0.0D || correction < 0.04D) {
-            return new PhysicalCommand(0.0D, 0.0D, vertical, false);
+            return new PhysicalCommand(0.0D, 0.0D, vertical, false, previousDirection);
         }
         double along = correctionX * forwardX + correctionZ * forwardZ;
         double across = forwardZ * correctionX - forwardX * correctionZ;
-        double yaw = Math.atan2(along < 0.0D ? -across : across, Math.abs(along));
-        double alignment = Math.abs(along) / correction;
+        // Keep the same turn near broadside. Tiny changes in the correction vector
+        // must not alternate between turning the bow and turning the stern.
+        int direction = previousDirection;
+        if (direction == 0 || along * direction < -DIRECTION_SWITCH * correction) {
+            direction = along < 0.0D ? -1 : 1;
+        }
+        double yaw = Math.atan2(across * direction, along * direction);
+        double alignment = Math.max(0.0D, along * direction / correction);
         double forward = thrust(0.0D, -along, 1.0D / Math.max(0.18D, brakeAcceleration)) * alignment;
-        return new PhysicalCommand(forward, yaw, vertical, false);
+        return new PhysicalCommand(forward, yaw, vertical, false, direction);
     }
 
-    record PhysicalCommand(double forward, double yawError, double vertical, boolean stopped) {}
+    record PhysicalCommand(double forward, double yawError, double vertical, boolean stopped, int direction) {}
 }

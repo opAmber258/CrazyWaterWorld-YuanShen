@@ -9,6 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * 采矿任务的纯逻辑：采多少、上交多少（原作 {@code resourceHandoverAmount}）。
  */
 class MineralRulesTest {
+    @Test
+    void originalHandoverUsesAllCollectedUnitsAndRoundsTiesToEven() {
+        assertEquals(2, MissionProgress.handoverCount(10, 0.25));
+        assertEquals(4, MissionProgress.handoverCount(14, 0.25));
+        assertEquals(2, MissionProgress.handoverCount(6, 0.33));
+    }
 
     private static Mission mineral(int count, double handover) {
         Mission mission = new Mission(1, MissionType.MINERAL, BlockPos.ZERO, 0, 1200);

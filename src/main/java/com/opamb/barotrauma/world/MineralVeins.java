@@ -5,6 +5,7 @@ import com.opamb.barotrauma.block.MineralDepositBlock;
 import com.opamb.barotrauma.campaign.CampaignState;
 import com.opamb.barotrauma.data.MissionSavedData;
 import com.opamb.barotrauma.mission.Mission;
+import com.opamb.barotrauma.mission.MissionCatalog;
 import com.opamb.barotrauma.mission.MissionType;
 import com.opamb.barotrauma.registry.ModBlocks;
 import com.opamb.barotrauma.world.level.LevelParams;
@@ -12,6 +13,8 @@ import com.opamb.barotrauma.world.level.LevelSelector;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -38,6 +41,65 @@ public final class MineralVeins {
 
     private MineralVeins() {}
 
+    public record Objective(MineralType mineral, Vec3 position) {}
+
+    record MissionCluster(int missionId, MineralType mineral, List<BlockPos> blocks) {
+        Vec3 center() {
+            Vec3 sum = Vec3.ZERO;
+            for (BlockPos block : blocks) sum = sum.add(Vec3.atCenterOf(block));
+            return sum.scale(1.0 / blocks.size());
+        }
+    }
+
+    public static List<Objective> missionObjectives(ServerLevel level) {
+        if (!ModDimensions.THE_DEEP.equals(level.dimension())) return List.of();
+        var campaign = CampaignState.get(level);
+        var round = campaign.round();
+        if (!round.isDiving() || !round.connection() || campaign.selectedMissions().isEmpty()) return List.of();
+        String connection = Integer.toString(round.instanceX());
+        Deposits deposits = Deposits.get(level);
+        var missions = MissionSavedData.get(level).missions();
+        var mining = missions.values().stream()
+                .filter(m -> m.type == MissionType.MINERAL && campaign.selectedMissions().contains(Integer.toString(m.id)))
+                .filter(m -> m.state() == Mission.State.ACTIVE || m.state() == Mission.State.READY)
+                .toList();
+        if (mining.isEmpty()) return List.of();
+        List<MissionCluster> clusters = deposits.hasClusters(connection) ? deposits.clusters(connection)
+                : recoverLegacyClusters(level, deposits.positions("mission:" + connection), mining);
+        Set<Integer> ids = mining.stream().map(m -> m.id).collect(java.util.stream.Collectors.toSet());
+        return clusters.stream().filter(cluster -> ids.contains(cluster.missionId()))
+                .filter(cluster -> cluster.blocks().stream().anyMatch(pos -> {
+                    if (!level.hasChunkAt(pos)) return true;
+                    var block = level.getBlockState(pos);
+                    return block.is(ModBlocks.MINERAL_DEPOSIT.get()) && block.getValue(MineralDepositBlock.TYPE) == cluster.mineral();
+                }))
+                .map(cluster -> new Objective(cluster.mineral(), cluster.center())).toList();
+    }
+
+    /** Older voyages only saved the mission-only positions, without contract or ore IDs. */
+    private static List<MissionCluster> recoverLegacyClusters(ServerLevel level, List<BlockPos> positions,
+                                                               List<Mission> mining) {
+        List<MissionCluster> clusters = new ArrayList<>();
+        for (Mission mission : mining) {
+            for (var ore : mission.minerals()) {
+                var mineral = MineralType.byItemId(ore.item());
+                if (mineral == null || mining.stream().filter(other -> other.minerals().stream()
+                        .anyMatch(requirement -> requirement.item().equals(ore.item()))).count() != 1) continue;
+                // Each normal voyage currently has at most one cluster per contract and ore.
+                // For the single-ore legacy case, retain its center even outside loaded chunks.
+                boolean singleOre = mining.size() == 1 && mission.minerals().size() == 1;
+                var blocks = singleOre ? positions : positions.stream().filter(level::hasChunkAt)
+                        .filter(pos -> {
+                            var block = level.getBlockState(pos);
+                            return block.is(ModBlocks.MINERAL_DEPOSIT.get())
+                                    && block.getValue(MineralDepositBlock.TYPE) == mineral;
+                        }).toList();
+                if (!blocks.isEmpty()) clusters.add(new MissionCluster(mission.id, mineral, blocks));
+            }
+        }
+        return clusters;
+    }
+
     public static void spawnForTravel(ServerLevel level, MissionInstance.RouteLevel route,
                                       DockingBay.Site start, List<Integer> booked, long terrainSeed) {
         MissionInstance.Anchor end = CampaignLevels.anchor(route);
@@ -50,9 +112,22 @@ public final class MineralVeins {
         deposits.clearRoute(level, connection);
         Generation generation = new Generation(level, route, start, terrain, terrainSeed);
         generation.placeAmbient(path);
+        Set<BlockPos> missionPositions = new LinkedHashSet<>(generation.placed);
         generation.placeMissions(path, booked);
+        var missionOnly = new LinkedHashSet<>(generation.placed);
+        missionOnly.removeAll(missionPositions);
         deposits.put(connection, generation.placed);
+        deposits.put("mission:" + connection, missionOnly);
+        deposits.putClusters(connection, generation.missionClusters);
         BarotraumaMod.LOGGER.info("[mining] 航线 {} 放置 {} 个矿物标本", route.anchorX(), generation.placed.size());
+    }
+
+    public static void clearMissionDeposits(ServerLevel level, int routeAnchor) {
+        Deposits deposits = Deposits.get(level);
+        String key = "mission:" + routeAnchor;
+        deposits.clearRoute(level, key);
+        deposits.remove(key);
+        deposits.remove("clusters:" + routeAnchor);
     }
 
     public static UUID harvestRound(ServerLevel level, BlockPos pos) {
@@ -90,6 +165,7 @@ public final class MineralVeins {
         final LevelParams.Content config;
         final Random random;
         final Set<BlockPos> placed = new LinkedHashSet<>();
+        final List<MissionCluster> missionClusters = new ArrayList<>();
 
         Generation(ServerLevel level, MissionInstance.RouteLevel route, DockingBay.Site start,
                    RouteTerrain terrain, long terrainSeed) {
@@ -223,14 +299,17 @@ public final class MineralVeins {
             for (int id : booked) {
                 Mission mission = data.missions().get(id);
                 if (mission == null || mission.type != MissionType.MINERAL) continue;
-                MineralType mineral = MineralType.byItemId(mission.mineralItem());
-                if (mineral == null || mission.mineralCount() <= 0) continue;
-                int required = mission.mineralCount();
-                List<Surface> edge = missionEdge(missionTarget(path), required);
-                int placedCount = place(edge, mineral, required);
-                if (placedCount < required) {
-                    BarotraumaMod.LOGGER.warn("[mining] 任务 {} 的岩壁只能放置 {}/{} 个 {}",
-                            id, placedCount, required, mineral);
+                var spec = MissionCatalog.offer(id);
+                ResourcePoint target = missionTarget(path, spec != null && spec.spawnType().equals("cave"));
+                for (var ore : mission.minerals()) {
+                    MineralType mineral = MineralType.byItemId(ore.item());
+                    if (mineral == null || ore.count() <= 0) continue;
+                    List<Surface> edge = missionEdge(target, ore.count());
+                    int placedCount = place(edge, mineral, ore.count());
+                    var blocks = edge.stream().map(Surface::air).filter(placed::contains).toList();
+                    if (!blocks.isEmpty()) missionClusters.add(new MissionCluster(id, mineral, blocks));
+                    BarotraumaMod.LOGGER.info("[mining] 任务 #{} 岩壁 {}，放置 {}/{} 个 {} at {}",
+                            id, target.zone(), placedCount, ore.count(), mineral, target.position());
                 }
             }
         }
@@ -245,10 +324,30 @@ public final class MineralVeins {
             return edge;
         }
 
-        ResourcePoint missionTarget(RoutePath path) {
-            // The three published Cold Caverns mining missions all specify MainPath.
-            return new ResourcePoint(position(path.pointAt(0.25 + random.nextDouble() * 0.5)),
-                    PASSAGE, true, scaled(config.resourceIntervalMax()));
+        ResourcePoint missionTarget(RoutePath path, boolean cave) {
+            if (cave) {
+                List<Vec3> positions = new ArrayList<>();
+                for (RoutePath.Chamber chamber : path.chambers()) {
+                    positions.add(new Vec3(chamber.x(), chamber.y(), chamber.z()));
+                }
+                int caveBranches = Math.min(path.branches().size(),
+                        Math.max(0, route.type().params().shape().caveCount() - path.chambers().size()));
+                for (int i = 0; i < caveBranches; i++) {
+                    RoutePath.Point[] points = path.branches().get(i).points();
+                    positions.add(position(points[points.length - 1]));
+                }
+                if (!positions.isEmpty()) {
+                    return new ResourcePoint(positions.get(random.nextInt(positions.size())), CAVE,
+                            true, scaled(config.caveResourceIntervalMax()));
+                }
+                if (!path.branches().isEmpty()) {
+                    RoutePath.Point[] points = path.branches().get(random.nextInt(path.branches().size())).points();
+                    return new ResourcePoint(position(points[points.length / 2]), PASSAGE,
+                            true, scaled(config.resourceIntervalMax()));
+                }
+            }
+            return new ResourcePoint(position(path.pointAt(0.25 + random.nextDouble() * 0.5)), PASSAGE,
+                    true, scaled(config.resourceIntervalMax()));
         }
 
         List<Surface> candidates(ResourcePoint point) {
@@ -420,6 +519,35 @@ public final class MineralVeins {
             return java.util.Arrays.stream(routes.getLongArray(key)).mapToObj(BlockPos::of).toList();
         }
 
+        boolean hasClusters(String connection) {
+            return routes.contains("clusters:" + connection, Tag.TAG_LIST);
+        }
+
+        List<MissionCluster> clusters(String connection) {
+            List<MissionCluster> clusters = new ArrayList<>();
+            ListTag list = routes.getList("clusters:" + connection, Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag tag = list.getCompound(i);
+                var mineral = MineralType.byItemId("barotrauma:" + tag.getString("mineral"));
+                var blocks = java.util.Arrays.stream(tag.getLongArray("blocks")).mapToObj(BlockPos::of).toList();
+                if (mineral != null && !blocks.isEmpty()) clusters.add(new MissionCluster(tag.getInt("mission"), mineral, blocks));
+            }
+            return clusters;
+        }
+
+        void putClusters(String connection, List<MissionCluster> clusters) {
+            ListTag list = new ListTag();
+            for (MissionCluster cluster : clusters) {
+                CompoundTag tag = new CompoundTag();
+                tag.putInt("mission", cluster.missionId());
+                tag.putString("mineral", cluster.mineral().getSerializedName());
+                tag.putLongArray("blocks", cluster.blocks().stream().mapToLong(BlockPos::asLong).toArray());
+                list.add(tag);
+            }
+            routes.put("clusters:" + connection, list);
+            setDirty();
+        }
+
         void clearRoute(ServerLevel level, String key) {
             for (BlockPos pos : positions(key)) {
                 if (level.getBlockState(pos).is(ModBlocks.MINERAL_DEPOSIT.get())) {
@@ -430,6 +558,12 @@ public final class MineralVeins {
 
         void put(String key, Set<BlockPos> positions) {
             routes.putLongArray(key, positions.stream().mapToLong(BlockPos::asLong).toArray());
+            setDirty();
+        }
+
+        void remove(String key) {
+            if (!routes.contains(key)) return;
+            routes.remove(key);
             setDirty();
         }
 

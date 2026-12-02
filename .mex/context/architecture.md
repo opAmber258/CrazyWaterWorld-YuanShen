@@ -15,7 +15,7 @@ edges:
   - target: context/tools.md
     condition: when changing texture generation, GameTest templates, or the AsmDump helper
 grounds_to: []
-last_updated: 2026-12-01
+last_updated: 2026-12-02
 mex:
   id: mx_01M6FTBTA32ESJGHB433FWZZZ3
   type: architecture
@@ -50,6 +50,8 @@ mex:
 6. `ShipWaterRenderer` 逐帧插值 10 Hz 水面包。`ShipWaterMesh` 按格列合并湿区，分别更新各甲板的涟漪。`ShipWaterFlowMesh` 沿舱壁或空旷落差画连续水面，水珠和气泡跟随客户端世界刻。`ShipWaterMaterial` 只在有光学厚度的水界面折射。水中直视地板和设备按水程着色。`UnderwaterMovement` 读取服务端的可游水深和原版疾跑绑定。`HullDamageRenderer` 显示受损方块的耐久条、裂痕和渗漏粒子。
 
 ## Key Components
+
+- **战役任务与自然事件，协议 65**。`ColdCavernsMissionEvents` 为新生成的寒冷深穴站点抽取对话发布分支，`MissionSavedData` 为选中的可用模板保存独立实例和绑定航线。`MissionCargo` 以合同编号和本次承接 UUID 识别货物，结算遍历艇内储物、散件和在艇船员。采矿沿用航段收集标记，派生合同可要求多种矿物。`HammerheadEncounters` 处理与合同独立的自然候选，`RoundState` 保存处理槽位和待生成位置。原作差距及操作见 [第 5 轮](../../docs/ROUND_5_COLD_CAVERNS.md)。
 
 - **`BarotraumaMod`** — 唯一 `@Mod` 入口，构造器里挂 8 个 `DeferredRegister` 和 `ModNetwork.register()`；注册必须全部在构造阶段完成。
 - **`registry/`** — 方块、物品、方块实体、菜单、实体、维度生成器和船体方块的注册表；`ModShipBlocks.isShipBlock()` 是判断“这格属于船”的唯一入口。
