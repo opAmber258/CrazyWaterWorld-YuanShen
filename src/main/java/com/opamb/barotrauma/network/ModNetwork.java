@@ -51,7 +51,9 @@ public final class ModNetwork {
     // 52：新增 CorpseDragPacket，玩家按键请求抓住或松开尸体。
     // 53–55：新增旁观状态/动作包（CrewSpectatorState/Action），状态包带本地化死亡原因。
     // 64：方块船水面和船壳耐久以核心坐标标识来源，船壳包附源维度。
-    private static final String PROTOCOL = "67";
+    // 69：背包中按住拖动转移燃料或氧气。
+    // 70：生存物品栏增加随身货箱槽位，开箱响应指定同一个宿主槽。
+    private static final String PROTOCOL = "70";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
@@ -120,9 +122,15 @@ public final class ModNetwork {
         CHANNEL.messageBuilder(ItemSubSlotPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(ItemSubSlotPacket::encode).decoder(ItemSubSlotPacket::decode)
                 .consumerNetworkThread(ItemSubSlotPacket::handle).add();
+        CHANNEL.messageBuilder(TankDragPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
+                .encoder(TankDragPacket::encode).decoder(TankDragPacket::decode)
+                .consumerNetworkThread(TankDragPacket::handle).add();
         CHANNEL.messageBuilder(OpenCratePacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(OpenCratePacket::encode).decoder(OpenCratePacket::decode)
                 .consumerNetworkThread(OpenCratePacket::handle).add();
+        CHANNEL.messageBuilder(OpenCrateInventoryPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(OpenCrateInventoryPacket::encode).decoder(OpenCrateInventoryPacket::decode)
+                .consumerNetworkThread(OpenCrateInventoryPacket::handle).add();
         CHANNEL.messageBuilder(CrateSlotPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(CrateSlotPacket::encode).decoder(CrateSlotPacket::decode)
                 .consumerNetworkThread(CrateSlotPacket::handle).add();

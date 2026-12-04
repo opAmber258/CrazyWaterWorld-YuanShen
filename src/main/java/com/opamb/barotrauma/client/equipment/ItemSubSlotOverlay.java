@@ -5,10 +5,13 @@ import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+
+import java.util.List;
 
 /**
  * 悬停子格：鼠标放在潜水服/焊接工具上时，<b>正上方</b>弹出一个 18×18 的小格，
@@ -81,6 +84,11 @@ public final class ItemSubSlotOverlay {
             return;
         }
 
+        if (!menu.getCarried().isEmpty() && !ItemSubSlot.accepts(slot.getItem(), menu.getCarried())) {
+            reset();
+            return;
+        }
+
         int[] open = openPosition(slot, left, top);
         int startX = Mth.clamp(left + slot.x, 1, Math.max(1, screenWidth() - SIZE - 1));
         int startY = top + slot.y - 2;
@@ -129,7 +137,14 @@ public final class ItemSubSlotOverlay {
                     (alpha << 24) | HINT, false);
         } else {
             graphics.renderItem(contained, x, y);
-            graphics.renderItemDecorations(Minecraft.getInstance().font, contained, x, y);
+            Font font = Minecraft.getInstance().font;
+            graphics.renderItemDecorations(font, contained, x, y);
+            if (menu.getCarried().isEmpty() && isOverPopup(menu, mouseX, mouseY)) {
+                graphics.renderComponentTooltip(font, List.of(contained.getHoverName(),
+                                Component.translatable("gui.barotrauma.consumable_remaining",
+                                        contained.getMaxDamage() - contained.getDamageValue(), contained.getMaxDamage())),
+                        mouseX, mouseY);
+            }
         }
     }
 
@@ -149,7 +164,9 @@ public final class ItemSubSlotOverlay {
     public static boolean isOverPopup(AbstractContainerMenu menu, double mouseX, double mouseY) {
         return menu == pinnedMenu && pinnedScreen == Minecraft.getInstance().screen
                 && pinnedSlot >= 0 && pinnedSlot < menu.slots.size() && progress >= 0.55F
-                && inside(drawnX - 1, drawnY - 1, mouseX, mouseY, SIZE);
+                && inside(drawnX - 1, drawnY - 1, mouseX, mouseY, SIZE)
+                && (menu.getCarried().isEmpty()
+                    || ItemSubSlot.accepts(menu.slots.get(pinnedSlot).getItem(), menu.getCarried()));
     }
 
     private static void reset() {

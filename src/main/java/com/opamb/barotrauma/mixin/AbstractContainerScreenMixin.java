@@ -1,7 +1,13 @@
 package com.opamb.barotrauma.mixin;
 
 import com.opamb.barotrauma.equipment.HandsSlot;
+import com.opamb.barotrauma.equipment.CarriedCrateSlots;
+import com.opamb.barotrauma.client.equipment.CarriedCratePanel;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.Slot;
@@ -9,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -25,7 +32,65 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * 判定），所以背包界面还要靠 {@code InventoryScreenMixin} 里同样的注入。</p>
  */
 @Mixin(AbstractContainerScreen.class)
-public abstract class AbstractContainerScreenMixin {
+public abstract class AbstractContainerScreenMixin extends Screen {
+
+    protected AbstractContainerScreenMixin(Component title) {
+        super(title);
+    }
+
+    @Inject(method = "render", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;pushPose()V",
+            ordinal = 0))
+    private void barotrauma$drawCrateAboveWidgets(GuiGraphics graphics, int x, int y, float partialTick, CallbackInfo ci) {
+        if ((Object) this instanceof InventoryScreen screen && (Object) this instanceof CarriedCratePanel.Host host) {
+            host.barotrauma$cratePanel().render(graphics, screen);
+        }
+    }
+
+    @Redirect(method = "render", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/screens/inventory/AbstractContainerScreen;renderSlotHighlight(Lnet/minecraft/client/gui/GuiGraphics;IIII)V",
+            remap = false))
+    private void barotrauma$renderLayeredHighlight(GuiGraphics graphics, int x, int y, int z, int color) {
+        Slot slot = ((AbstractContainerScreen<?>) (Object) this).getSlotUnderMouse();
+        if (slot instanceof CarriedCrateSlots.Cell) {
+            AbstractContainerScreen.renderSlotHighlight(graphics, x, y, CarriedCratePanel.DEPTH + 1, color);
+        } else if (slot != null && (Object) this instanceof InventoryScreen screen
+                && (Object) this instanceof CarriedCratePanel.Host host) {
+            host.barotrauma$cratePanel().drawBehind(graphics, screen, slot,
+                    () -> AbstractContainerScreen.renderSlotHighlight(graphics, x, y, z, color));
+        } else {
+            AbstractContainerScreen.renderSlotHighlight(graphics, x, y, z, color);
+        }
+    }
+
+    @Redirect(method = "mouseClicked", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/screens/Screen;mouseClicked(DDI)Z"))
+    private boolean barotrauma$widgetsBehindCrate(Screen screen, double x, double y, int button) {
+        if ((Object) this instanceof CarriedCratePanel.Host host && host.barotrauma$cratePanel().contains(x, y)) {
+            return false;
+        }
+        return super.mouseClicked(x, y, button);
+    }
+
+    @Inject(method = "isHovering(Lnet/minecraft/world/inventory/Slot;DD)Z", at = @At("HEAD"), cancellable = true)
+    private void barotrauma$crateHover(Slot slot, double x, double y, CallbackInfoReturnable<Boolean> cir) {
+        if ((Object) this instanceof CarriedCratePanel.Host host
+                && !(slot instanceof CarriedCrateSlots.Cell) && host.barotrauma$cratePanel().contains(x, y)) {
+            cir.setReturnValue(false);
+        }
+    }
+
+    @Redirect(method = "render", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/screens/inventory/AbstractContainerScreen;renderSlot(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/world/inventory/Slot;)V"))
+    private void barotrauma$renderLayeredSlot(AbstractContainerScreen<?> container, GuiGraphics graphics, Slot slot) {
+        AbstractContainerScreenAccessor renderer = (AbstractContainerScreenAccessor) container;
+        if (container instanceof InventoryScreen screen && container instanceof CarriedCratePanel.Host host
+                && !(slot instanceof CarriedCrateSlots.Cell)) {
+            host.barotrauma$cratePanel().drawBehind(graphics, screen, slot,
+                    () -> renderer.barotrauma$renderSlot(graphics, slot));
+        } else {
+            renderer.barotrauma$renderSlot(graphics, slot);
+        }
+    }
 
     @Inject(method = "mouseReleased", at = @At("HEAD"), cancellable = true)
     private void barotrauma$releasePopupClick(double mouseX, double mouseY, int button,
