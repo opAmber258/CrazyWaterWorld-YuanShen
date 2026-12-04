@@ -38,18 +38,23 @@ public final class NpcDialogueScreen extends ScaledScreen {
     private long waitingSince;
 
     private NpcDialogueScreen(NpcDialoguePacket packet) {
-        super(Component.translatable("entity.barotrauma.npc"), PANEL_W, PANEL_H);
+        super(Component.translatable(packet.border() ? "dialogue.barotrauma.border.title" : "entity.barotrauma.npc"),
+                PANEL_W, PANEL_H);
         this.packet = packet;
     }
 
     /** 服务端包处理器调用（客户端主线程）。 */
     public static void receive(NpcDialoguePacket packet) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen instanceof NpcDialogueScreen screen) {
+        if (packet.border()) {
+            com.opamb.barotrauma.BarotraumaMod.LOGGER.info("[border] client dialogue station={} phase={}",
+                    packet.node(), packet.phase());
+        }
+        if (minecraft.screen instanceof NpcDialogueScreen screen && packet.border() == screen.packet.border()) {
             screen.packet = packet;
             screen.waiting = false;
             screen.rebuildWidgets();
-        } else if (packet.phase() == NpcDialoguePacket.GREETING) {
+        } else if (packet.phase() == NpcDialoguePacket.GREETING || packet.border()) {
             // 只有打招呼能新开对话；玩家已经关掉对话后的迟到应答直接丢弃。
             minecraft.setScreen(new NpcDialogueScreen(packet));
         }
@@ -65,6 +70,29 @@ public final class NpcDialogueScreen extends ScaledScreen {
         int left = 0;
         int top = 0;
         int buttonY = top + PANEL_H - 28;
+        if (packet.border()) {
+            if (packet.phase() == NpcDialoguePacket.BORDER_OFFER) {
+                primary = addRenderableWidget(PanelStyle.button(borderText("pay"), button -> {
+                    button.active = false;
+                    waiting = true;
+                    waitingSince = System.currentTimeMillis();
+                    ModNetwork.CHANNEL.sendToServer(new NpcTalkPacket(NpcTalkPacket.PAY_BORDER));
+                }).bounds(PANEL_W - 212, buttonY, 126, 20));
+                primary.active = !waiting;
+                var decline = addRenderableWidget(PanelStyle.button(borderText("decline"), button -> {
+                    waiting = true;
+                    waitingSince = System.currentTimeMillis();
+                    button.active = false;
+                    primary.active = false;
+                    ModNetwork.CHANNEL.sendToServer(new NpcTalkPacket(NpcTalkPacket.DECLINE_BORDER));
+                }).bounds(PANEL_W - 80, buttonY, 70, 20));
+                decline.active = !waiting;
+            } else {
+                addRenderableWidget(PanelStyle.button(tr("leave"), button -> onClose())
+                        .bounds(PANEL_W - 80, buttonY, 70, 20));
+            }
+            return;
+        }
         boolean asked = packet.phase() != NpcDialoguePacket.GREETING;
         if (asked) {
             primary = addRenderableWidget(PanelStyle.button(tr("open_map"),
@@ -86,6 +114,24 @@ public final class NpcDialogueScreen extends ScaledScreen {
         }
     }
 
+    private static Component borderText(String key) {
+        return Component.translatable("dialogue.barotrauma.border." + key);
+    }
+
+    private Component borderLine() {
+        var state = CampaignClient.state();
+        var station = state == null ? null : state.node(packet.node());
+        String faction = station != null && "separatists".equals(station.faction()) ? "separatists" : "coalition";
+        return borderText(switch (packet.phase()) {
+            case NpcDialoguePacket.BORDER_OFFER -> faction + ".offer";
+            case NpcDialoguePacket.BORDER_REPUTATION -> faction + ".free";
+            case NpcDialoguePacket.BORDER_PAID -> "paid";
+            case NpcDialoguePacket.BORDER_INSUFFICIENT -> "insufficient";
+            case NpcDialoguePacket.BORDER_DECLINED -> "declined";
+            default -> "unavailable";
+        });
+    }
+
     @Override
     protected void renderDesign(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         int left = 0;
@@ -97,7 +143,7 @@ public final class NpcDialogueScreen extends ScaledScreen {
         int x = left + 12;
         int y = top + 31;
         int maxWidth = PANEL_W - 24;
-        String line = switch (packet.phase()) {
+        String line = packet.border() ? borderLine().getString() : switch (packet.phase()) {
             case NpcDialoguePacket.GRANTED -> tr("granted").getString();
             case NpcDialoguePacket.ALREADY -> tr("already").getString();
             case NpcDialoguePacket.NO_MISSIONS -> tr("none").getString();
@@ -109,7 +155,7 @@ public final class NpcDialogueScreen extends ScaledScreen {
         }
         y += 4;
 
-        if (packet.phase() != NpcDialoguePacket.GREETING) {
+        if (!packet.border() && packet.phase() != NpcDialoguePacket.GREETING) {
             for (Mission mission : missions()) {
                 String dest = missionDestination(mission);
                 String row = CampaignMapScreen.missionName(mission)

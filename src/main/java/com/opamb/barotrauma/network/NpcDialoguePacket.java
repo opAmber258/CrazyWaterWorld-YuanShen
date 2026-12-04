@@ -25,6 +25,17 @@ public record NpcDialoguePacket(int phase, int node, int[] missionIds) {
     /** 站里没有可接的活儿。 */
     public static final int NO_MISSIONS = 3;
 
+    public static final int BORDER_OFFER = 4;
+    public static final int BORDER_REPUTATION = 5;
+    public static final int BORDER_PAID = 6;
+    public static final int BORDER_INSUFFICIENT = 7;
+    public static final int BORDER_UNAVAILABLE = 8;
+    public static final int BORDER_DECLINED = 9;
+
+    public boolean border() {
+        return phase >= BORDER_OFFER && phase <= BORDER_DECLINED;
+    }
+
     public void encode(FriendlyByteBuf buf) {
         buf.writeVarInt(phase);
         buf.writeInt(node);

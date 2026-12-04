@@ -15,6 +15,39 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class GeneratedCampaignGameTests {
     @GameTest(batch = "generated_campaign_passages", template = "empty_16x8x16", timeoutTicks = 400)
+    public static void ridgeTransitionGeneratesActualRoute(GameTestHelper helper) {
+        ServerLevel deep = helper.getLevel().getServer().getLevel(ModDimensions.THE_DEEP);
+        var saved = CampaignState.get(deep).map();
+        var map = GeneratedCampaignMap.generate("20261130");
+        CampaignLevels.setServerMap(map);
+        try {
+            var gate = map.edges().stream().filter(edge -> edge.type() == LevelType.COLD_CAVERNS_TRANSITION)
+                    .findFirst().orElseThrow();
+            int index = map.edges().indexOf(gate);
+            var connection = CampaignLevels.generatedConnection(gate, index);
+            var route = connection.level(0);
+            var start = connection.endpoint(route, connection.first());
+            var end = connection.endpoint(route, connection.second());
+            for (var site : java.util.List.of(start, end)) {
+                MissionInstance.preloadNear(deep, site.at(0, MissionInstance.ANCHOR_Y, 0), 1);
+            }
+            helper.assertTrue(gate.locked() && !gate.navigable(), "关口初始封锁失效");
+            helper.assertTrue(CampaignLevels.regionConnection(start.x(), start.z()).level(0).equals(route),
+                    "关口封锁期间的区块没有使用实际跨区关卡");
+            var near = map.node(gate.first()).zone() == 1 ? start : end;
+            helper.assertTrue(DockingBay.hasBerth(deep, near), "跨界关浅端没有泊位");
+            var path = RoutePath.build(route.type().params(), route.seed(),
+                    start.x(), start.z(), end.x(), end.z(), route.terrain());
+            var middle = path.pointAt(0.5);
+            helper.assertTrue(deep.getBlockState(BlockPos.containing(middle.x(), middle.y(), middle.z())).isAir(),
+                    "跨界段主航道中心被岩层堵住");
+            helper.succeed();
+        } finally {
+            CampaignLevels.setServerMap(saved);
+        }
+    }
+
+    @GameTest(batch = "generated_campaign_passages", template = "empty_16x8x16", timeoutTicks = 400)
     public static void seededMazeUsesGeneratedBerthsAndTerrain(GameTestHelper helper) {
         ServerLevel deep = helper.getLevel().getServer().getLevel(ModDimensions.THE_DEEP);
         var saved = CampaignState.get(deep).map();

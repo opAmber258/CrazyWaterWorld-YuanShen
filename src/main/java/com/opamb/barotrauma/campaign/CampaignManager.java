@@ -37,6 +37,8 @@ public final class CampaignManager {
     private record PendingDeparture(ServerLevel level, UUID requester, int origin, int destination,
                                     List<String> missions, long earliest, long expires) {}
     private static PendingDeparture pendingDeparture;
+    private record PendingBorderJump(ServerLevel level, int destination, long earliest, long expires) {}
+    private static PendingBorderJump pendingBorderJump;
     private record BoardingCheck(UUID voyage, long tick, long expires) {}
     private static final Map<UUID, BoardingCheck> boardingChecks = new HashMap<>();
     private CampaignManager() {}
@@ -62,11 +64,19 @@ public final class CampaignManager {
         ServerLevel deep = player.server.getLevel(ModDimensions.THE_DEEP);
         if (deep == null) return false;
         CampaignState state = CampaignState.wallet(deep);
+        var requestedEdge = state.map() == null ? null : state.map().edge(origin, destination);
+        if (requestedEdge != null && requestedEdge.locked() && state.currentNode() == origin) {
+            BarotraumaMod.LOGGER.info("[border] blocked departure player={} origin={} destination={}",
+                    player.getGameProfile().getName(), origin, destination);
+            player.sendSystemMessage(Component.translatable("campaign.barotrauma.chart.locked_info"));
+            sync(player);
+            return false;
+        }
         // 海图勾选的任务 id（字符串）；格式不对、报价已被接取或超出出航上限时拒绝。
         java.util.List<Integer> booked = missionIds(ids);
         if (player.serverLevel() != deep || !player.isAlive() || player.isSpectator()
                 || state.round().phase() != RoundPhase.AT_NODE
-                || pendingDeparture != null
+                || pendingDeparture != null || pendingBorderJump != null
                 || state.currentNode() != origin
                 || !state.connects(origin, destination)
                 || booked == null
@@ -198,6 +208,11 @@ public final class CampaignManager {
                 deep, level, connection.endpoint(level, connection.first()), booked, generator.terrainSeed(deep));
         BarotraumaMod.LOGGER.info("[campaign] 离港 {} → {}，关卡 {}，种子 {}，难度 {}，泊位 {} → {}",
                 origin, destination, level.type().id(), level.seed(), level.difficulty(), start, end);
+        if (level.type() == com.opamb.barotrauma.world.level.LevelType.COLD_CAVERNS_TRANSITION) {
+            BarotraumaMod.LOGGER.info("[border] loaded biome=europanridge type=LocationConnection preset={} seed={} hash={} width={} ship={} voyage={} crew={}",
+                    level.type().id(), connection.edge().seed(), level.seed(), connection.edge().width(), target,
+                    state.round().voyageId(), players.stream().map(p -> p.getGameProfile().getName() + "@" + p.position()).toList());
+        }
         CampaignSpectating.nextRound(deep);
         if (hasBeaconObjective(state)) announceBeacon(deep, "campaign.barotrauma.beacon_objective");
         syncAll(player.server);
@@ -476,6 +491,7 @@ public final class CampaignManager {
     public static void tick(MinecraftServer server) {
         ServerLevel deep = server.getLevel(ModDimensions.THE_DEEP);
         if (deep == null) return;
+        continueBorderJump(deep);
         continueDeparture(deep);
         CampaignState state = CampaignState.wallet(deep);
         RoundState round = state.round();
@@ -536,6 +552,7 @@ public final class CampaignManager {
 
     static void clearPendingDeparture() {
         pendingDeparture = null;
+        pendingBorderJump = null;
         boardingChecks.clear();
     }
 
@@ -548,6 +565,68 @@ public final class CampaignManager {
             ModNetwork.sendToPlayer(player, new com.opamb.barotrauma.network.SwimStatePacket(
                     false, false, com.opamb.barotrauma.network.SwimStatePacket.DETACH_FOR_DOCK));
         }
+    }
+
+    /** Shortcut for a fresh OP test campaign. Uses the actual ship and station berth. */
+    public static String requestBorderJump(ServerPlayer player, int destination) {
+        ServerLevel deep = player.serverLevel();
+        if (!deep.dimension().equals(ModDimensions.THE_DEEP) || !player.isAlive() || player.isSpectator()) {
+            return "请在深海起始站以存活船员身份执行";
+        }
+        var state = CampaignState.wallet(deep);
+        var target = state.node(destination);
+        if (pendingDeparture != null || pendingBorderJump != null || VsState.active()
+                || state.round().phase() != RoundPhase.AT_NODE || state.currentNode() != CampaignMap.START_NODE
+                || state.roundsCompleted() != 0 || !state.selectedMissions().isEmpty()) {
+            return "请从尚未出航、未选择合同的新测试档执行";
+        }
+        if (!CampaignBorder.hasLockedExit(state.map(), target)) return "目标不是仍封锁的寒冷深穴边境站";
+        var station = CampaignLevels.station(destination);
+        MissionInstance.preloadNear(deep, station.at(0, -72, 0), 2);
+        if (!DockingBay.hasBerth(deep, station)) return "目标站泊位未生成";
+
+        var origin = CampaignLevels.station(CampaignMap.START_NODE);
+        DockingBay.setHatchOpen(deep, origin, false);
+        String result = launchStarter(deep, origin);
+        if (!VsState.active()) {
+            DockingBay.setHatchOpen(deep, origin, true);
+            return result;
+        }
+        long now = deep.getGameTime();
+        pendingBorderJump = new PendingBorderJump(deep, destination, now + 5, now + 200);
+        return null;
+    }
+
+    private static void continueBorderJump(ServerLevel deep) {
+        var jump = pendingBorderJump;
+        long now = deep.getGameTime();
+        if (jump == null || jump.level() != deep || now < jump.earliest()) return;
+        boolean ready = VsPilot.coreYardPos() != null;
+        if (!ready && now < jump.expires()) return;
+        pendingBorderJump = null;
+        var target = CampaignLevels.station(jump.destination());
+        String result = ready ? VsPilot.dockAtCampaignEntrance(deep, target) : "潜艇装配超时";
+        if (!ready || VsPilot.hasShip()) {
+            var origin = CampaignLevels.station(CampaignMap.START_NODE);
+            if (VsPilot.hasShip()) VsPilot.dockAtCampaignEntrance(deep, origin);
+            for (ServerPlayer player : crew(deep)) departureFailed(player, result);
+            return;
+        }
+
+        var state = CampaignState.wallet(deep);
+        state.finishTravel(jump.destination(), true);
+        restoreRoute(state.round());
+        for (ServerPlayer player : crew(deep)) {
+            rejoinScene(player, deep, true);
+            player.sendSystemMessage(Component.literal("快捷验收已抵达边境站 #" + jump.destination()
+                    + "。请上站与边境官员交谈。"));
+        }
+        com.opamb.barotrauma.mission.MissionNpc.ensureStations(deep);
+        saveCampaign(deep);
+        if (CampaignCheckpoint.enabled(deep.getServer())) CampaignCheckpoint.captureSavedWorld(deep.getServer());
+        syncAll(deep.getServer());
+        BarotraumaMod.LOGGER.info("[border] acceptance shortcut docked at station={} bank={} faction={}",
+                jump.destination(), state.credits(), state.node(jump.destination()).faction());
     }
 
     private static void continueDeparture(ServerLevel deep) {

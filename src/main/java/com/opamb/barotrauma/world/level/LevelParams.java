@@ -243,6 +243,7 @@ public record LevelParams(
                 case BASIC -> basic();
                 case ADVANCED -> advanced();
                 case MAZE -> maze();
+                case COLD_CAVERNS_TRANSITION -> coldCavernsTransition();
                 case OUTPOST -> outpost();
                 default -> throw new IllegalArgumentException("尚无三维地形参数：" + type.id());
             };
@@ -321,6 +322,24 @@ public record LevelParams(
                         3, 4, 0.3D, 0.5D,
                         0, 0, 0, 0.0D),
                 new Route(0.1D, 0.1D, 0.9D, 0.5D, true));
+    }
+
+    /** EuropanRidge.xml 1.15.33.2, the first connection entering Europan Ridge. */
+    private static LevelParams coldCavernsTransition() {
+        return new LevelParams(
+                LevelType.COLD_CAVERNS_TRANSITION, 100, 13, 100,
+                new Dimensions(blocks(140000), blocks(160000), heightBlocks(70000), blocks(8500)),
+                new TerrainShape(
+                        1, 2, blocks(2000), blocks(6000), 2,
+                        blocks(2000), blocks(1200),
+                        600 / 200.0D, 0.22D, 0.25D,
+                        blocks(10000), blocks(30000), 0.5D),
+                new Content(
+                        450, 6000, 80,
+                        blocks(19200), blocks(38400), blocks(9600), blocks(19200),
+                        3, 4, 0.4D, 0.5D,
+                        0, 1, 0, 0.0D),
+                new Route(0.1D, 0.1D, 0.9D, 0.7D, true));
     }
 
     /** outpost：宽高 400、主隧道 25000（大空腔）、无洞穴/资源物品、更少岩柱。 */

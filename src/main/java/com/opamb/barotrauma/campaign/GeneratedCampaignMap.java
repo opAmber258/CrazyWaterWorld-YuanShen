@@ -57,6 +57,18 @@ public final class GeneratedCampaignMap {
     public MapNode node(int id) { return byId.get(id); }
     public Edge edge(int from, int to) { return byPair.get(CampaignMap.edgeKey(from, to)); }
 
+    GeneratedCampaignMap unlockAt(MapNode station) {
+        var updated = new ArrayList<>(edges);
+        for (int i = 0; i < edges.size(); i++) {
+            var edge = edges.get(i);
+            if (edge.locked() && (edge.first() == station.id() || edge.second() == station.id())) {
+                updated.set(i, new Edge(edge.first(), edge.second(), edge.difficulty(), edge.seed(),
+                        edge.type(), false, edge.width(), edge.survey(), edge.beaconActive()));
+            }
+        }
+        return new GeneratedCampaignMap(seed, nodes, updated);
+    }
+
     GeneratedCampaignMap activateBeacon(Edge target) {
         if (target.beaconActive() || !target.survey().beacon()) return this;
         return updateBeacon(target, target.survey(), true);

@@ -44,6 +44,7 @@ public class NpcEntity extends PathfinderMob {
     }
 
     /** 站务员（发任务）。 */
+    public static final String ROLE_BORDER = "border";
     public static final String ROLE_MISSION = "mission";
     /** 商人（商店）。 */
     public static final String ROLE_MERCHANT = "merchant";
@@ -112,7 +113,7 @@ public class NpcEntity extends PathfinderMob {
     }
 
     private static String normalizeRole(String role) {
-        if (ROLE_ARMORY.equals(role)) return ROLE_ARMORY;
+        if (ROLE_ARMORY.equals(role) || ROLE_BORDER.equals(role)) return role;
         if (ROLE_MERCHANT.equals(role)) {
             return ROLE_MERCHANT;
         }
@@ -124,6 +125,7 @@ public class NpcEntity extends PathfinderMob {
 
     private void applyRoleName(String role) {
         Component name = switch (normalizeRole(role)) {
+            case ROLE_BORDER -> Component.translatable("dialogue.barotrauma.border.title");
             case ROLE_ARMORY -> Component.translatable("entity.barotrauma.npc.armory")
                     .withStyle(ChatFormatting.GOLD);
             case ROLE_MERCHANT -> Component.translatable("entity.barotrauma.npc.merchant")
@@ -190,6 +192,7 @@ public class NpcEntity extends PathfinderMob {
             switch (role()) {
                 case ROLE_MERCHANT, ROLE_ARMORY -> StoreService.open(serverPlayer, this);
                 case ROLE_DOCTOR -> MedicalClinicService.open(serverPlayer, this);
+                case ROLE_BORDER -> com.opamb.barotrauma.campaign.CampaignBorder.talk(serverPlayer, this);
                 default -> MissionNpc.talk(serverPlayer, this);
             }
         }
