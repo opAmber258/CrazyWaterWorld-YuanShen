@@ -2,6 +2,7 @@ package com.opamb.barotrauma.blockentity;
 
 import com.opamb.barotrauma.registry.ModBlockEntities;
 import com.opamb.barotrauma.ship.ConditionComponent;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.PowerConsumer;
 import com.opamb.barotrauma.ship.PowerGrid;
 import com.opamb.barotrauma.ship.RepairTarget;
@@ -57,6 +58,8 @@ public class EngineBlockEntity extends BlockEntity
             new ConditionComponent(100.0D, 0.125D, 120, 300, 0.0D, 0.8D);
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
+    private final DeviceConditionSmoke smoke = new DeviceConditionSmoke(DeviceConditionSmoke.Mount.ENGINE);
+
     public EngineBlockEntity(BlockPos pos, BlockState state) {
         this(ModBlockEntities.ENGINE.get(), pos, state);
     }
@@ -99,6 +102,7 @@ public class EngineBlockEntity extends BlockEntity
         if (!(level instanceof ServerLevel server) || be.isRemoved()) {
             return;
         }
+        be.smoke.tick(server, pos, state, be.conditionFraction());
         boolean physical = VsState.isPhysical(server, pos);
         ShipState ship = be.ship(server);
         if (ship == null) {

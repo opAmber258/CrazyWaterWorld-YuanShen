@@ -2,6 +2,7 @@ package com.opamb.barotrauma.blockentity;
 
 import com.opamb.barotrauma.block.BatteryBlock;
 import com.opamb.barotrauma.registry.ModBlockEntities;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.PowerStorage;
 import com.opamb.barotrauma.ship.RepairTarget;
 import com.opamb.barotrauma.ship.ShipCores;
@@ -92,6 +93,8 @@ public class BatteryBlockEntity extends BlockEntity
     private double cellChargeCarry;
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
+    private final DeviceConditionSmoke smoke = new DeviceConditionSmoke(DeviceConditionSmoke.Mount.BATTERY);
+
     public BatteryBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.BATTERY.get(), pos, state);
     }
@@ -101,6 +104,7 @@ public class BatteryBlockEntity extends BlockEntity
         if (!(level instanceof ServerLevel server) || be.isRemoved()) {
             return;
         }
+        be.smoke.tick(server, pos, state, be.conditionFraction());
         be.reportedGrid = null;
         be.reportedCell = null;
         ShipState ship = be.resolveShip(server, pos);

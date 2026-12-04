@@ -2,6 +2,9 @@ package com.opamb.barotrauma.client.gui;
 
 import com.opamb.barotrauma.menu.DeviceMenu;
 import com.opamb.barotrauma.menu.RepairMenu;
+import com.opamb.barotrauma.menu.RepairSession;
+import com.opamb.barotrauma.registry.ModItems;
+import com.opamb.barotrauma.ship.RepairTarget;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -214,6 +217,20 @@ public abstract class ScaledContainerScreen<T extends AbstractContainerMenu>
 
     private int repairY() {
         return menu instanceof RepairMenu ? 0 : imageHeight + DeviceRepairPanel.GAP;
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        // 原版槽位上的丢弃照常处理。无槽处可用同一按键把正在使用的主手扳手丢下。
+        if (menu instanceof DeviceMenu device && hoveredSlot == null && minecraft.player != null
+                && minecraft.options.keyDrop.matches(keyCode, scanCode)
+                && minecraft.player.getMainHandItem().is(ModItems.WRENCH.get())
+                && device.repair().data().get(RepairSession.TOOL) == RepairTarget.Tool.WRENCH.ordinal()
+                && device.repair().data().get(RepairSession.ACTIVE) != 0) {
+            minecraft.player.drop(hasControlDown());
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override

@@ -8,6 +8,7 @@ import com.opamb.barotrauma.medical.affliction.Limb;
 import com.opamb.barotrauma.reactor.ReactorFuel;
 import com.opamb.barotrauma.reactor.ReactorState;
 import com.opamb.barotrauma.registry.ModBlockEntities;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.PowerConnection;
 import com.opamb.barotrauma.registry.ModSounds;
 import com.opamb.barotrauma.ship.ConditionComponent;
@@ -97,6 +98,8 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
             new ConditionComponent(100.0D, 0.125D, 120, 720, 10.0D, 0.5D);
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
+    private final DeviceConditionSmoke smoke = new DeviceConditionSmoke(DeviceConditionSmoke.Mount.REACTOR);
+
     public ReactorBlockEntity(BlockPos pos, BlockState state) {
         this(ModBlockEntities.REACTOR.get(), pos, state);
     }
@@ -145,6 +148,7 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
         if (!(level instanceof ServerLevel server) || be.isRemoved()) {
             return;
         }
+        be.smoke.tick(server, pos, blockState, be.conditionFraction());
         ShipState ship = DrainPumpBlockEntity.resolveShip(server, pos);
         BlockPos cell = null;
         double load = 0.0D;

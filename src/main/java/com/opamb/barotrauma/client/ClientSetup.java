@@ -107,6 +107,18 @@ public final class ClientSetup {
         event.registerSpriteSet(ModParticles.SHIP_BUBBLE.get(), ShipBubbleParticle.Provider::new);
         event.registerSpriteSet(ModParticles.SHIP_SPRAY.get(), ShipSprayParticle.Provider::new);
         event.registerSpriteSet(ModParticles.MARINE_SNOW.get(), MarineSnowParticle.Provider::new);
+        event.registerSpriteSet(ModParticles.DEVICE_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.NORMAL));
+        event.registerSpriteSet(ModParticles.DEVICE_HEAVY_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.PUMP_HEAVY));
+        event.registerSpriteSet(ModParticles.DEVICE_WIDE_HEAVY_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.HEAVY));
+        event.registerSpriteSet(ModParticles.DEVICE_DARK_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.DARK));
+        event.registerSpriteSet(ModParticles.DEVICE_MIST_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.MIST));
+        event.registerSpriteSet(ModParticles.DEVICE_FLESH_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.FLESH));
         event.registerSpriteSet(ModParticles.TURRET_TRACER.get(), TurretTracerParticle.Provider::new);
         event.registerSpriteSet(ModParticles.TURRET_BUBBLE.get(), TurretBubbleParticle.Provider::new);
         event.registerSpriteSet(ModParticles.TURRET_SEDIMENT.get(), TurretSedimentParticle.Provider::new);

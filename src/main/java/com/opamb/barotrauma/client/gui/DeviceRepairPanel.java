@@ -4,9 +4,11 @@ import com.opamb.barotrauma.menu.DeviceMenu;
 import com.opamb.barotrauma.menu.RepairSession;
 import com.opamb.barotrauma.network.ModNetwork;
 import com.opamb.barotrauma.network.RepairActionPacket;
+import com.opamb.barotrauma.ship.RepairTarget;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.ContainerData;
 
@@ -53,17 +55,20 @@ final class DeviceRepairPanel {
             g.drawCenteredString(font, text("failed"), buttonStart + 44, y + 32, 0xFFE69378);
         }
         int barWidth = buttonStart - inner - 7;
-        int color = result > 0 ? 0xFFBCE391 : result < 0 ? 0xFFAA5645 : 0xFF55917B;
+        int color = result > 0 ? 0xFFBCE391 : result < 0 ? 0xFFAA5645 : conditionColor();
         PanelStyle.meter(g, inner, y + 46, barWidth, 15, condition, color, 0);
         if (active) {
             int marker = inner + 2 + Mth.floor((barWidth - 4) * pointer);
-            g.fill(marker, y + 46, marker + 1, y + 61, 0xFFF2EAD5);
+            g.fill(marker, y + 46, marker + 1, y + 61,
+                    pointer <= condition ? 0xFFBCE391 : 0xFFF2EAD5);
         }
         g.drawCenteredString(font, Math.round(data.get(RepairSession.CONDITION) / 10.0F) + "%",
                 inner + barWidth / 2, y + 49, PanelStyle.TEXT);
         PanelStyle.control(g, buttonStart, y + 44, 88, 16, enabled,
                 enabled && mouseX >= buttonStart && mouseX < right - 9 && mouseY >= y + 44 && mouseY < y + 60);
-        String label = font.plainSubstrByWidth(text(active ? "repairing" : "button").getString(), 82);
+        String label = text(active ? "repairing" : "button").getString();
+        if (active) label += ".".repeat(1 + (int) (System.nanoTime() / 500_000_000L % 3));
+        label = font.plainSubstrByWidth(label, 82);
         g.drawCenteredString(font, label, buttonStart + 44, y + 48, enabled ? PanelStyle.TEXT : PanelStyle.DIM);
     }
 
@@ -84,8 +89,9 @@ final class DeviceRepairPanel {
 
     private boolean visible(boolean standalone) {
         ContainerData data = menu.repair().data();
-        return standalone || data.get(RepairSession.HAS_TOOL) != 0
-                && (data.get(RepairSession.ELIGIBLE) != 0 || data.get(RepairSession.ACTIVE) != 0);
+        return standalone || data.get(RepairSession.ACTIVE) != 0
+                || data.get(RepairSession.ELIGIBLE) != 0 && (data.get(RepairSession.HAS_TOOL) != 0
+                    || data.get(RepairSession.TOOL) == RepairTarget.Tool.WRENCH.ordinal());
     }
 
     private boolean enabled() {
@@ -101,6 +107,11 @@ final class DeviceRepairPanel {
         double target = data.get(RepairSession.POINTER) / 1000.0D;
         pointer = !active || target > pointer ? target : Mth.lerp(amount, pointer, target);
         lastFrame = now;
+    }
+
+    private int conditionColor() {
+        if (condition < 0.5D) return FastColor.ARGB32.lerp((float) (condition * 2), 0xFFC45E43, PanelStyle.AMBER);
+        return FastColor.ARGB32.lerp((float) (condition * 2 - 1), PanelStyle.AMBER, 0xFF6CBF94);
     }
 
     private static Component text(String key) {
