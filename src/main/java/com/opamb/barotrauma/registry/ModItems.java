@@ -100,8 +100,14 @@ public final class ModItems {
             blockItem("square_white_panel_wall", ModBlocks.SQUARE_WHITE_PANEL_WALL);
 
     /** 平滑水泥墙：装饰方块物品，进模组"潜渊症"页签。 */
-    public static final RegistryObject<Item> SMOOTH_CEMENT_WALL =
-            blockItem("smooth_cement_wall", ModBlocks.SMOOTH_CEMENT_WALL);
+    public static final RegistryObject<Item> WHITE_SMOOTH_CEMENT_WALL =
+            blockItem("smooth_cement_wall", ModBlocks.WHITE_SMOOTH_CEMENT_WALL);
+    public static final RegistryObject<Item> GRAY_SMOOTH_CEMENT_WALL =
+            blockItem("gray_smooth_cement_wall", ModBlocks.GRAY_SMOOTH_CEMENT_WALL);
+    public static final RegistryObject<Item> CEMENT_WALL =
+            blockItem("cement_wall", ModBlocks.CEMENT_WALL);
+    public static final RegistryObject<Item> WHITE_CEMENT_WALL =
+            blockItem("white_cement_wall", ModBlocks.WHITE_CEMENT_WALL);
 
     // ---- M3 潜艇方块 ----
     public static final RegistryObject<Item> HULL_GLASS = blockItem("hull_glass", ModShipBlocks.HULL_GLASS);

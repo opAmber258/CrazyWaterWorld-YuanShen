@@ -40,7 +40,10 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.DARK_GREEN_MOSAIC_TILE_WALL.get());
                         output.accept(ModItems.SQUARE_WHITE_PANEL_WALL.get());
                         // 平滑水泥墙：只进本页签（用户要求 2026-11-29）
-                        output.accept(ModItems.SMOOTH_CEMENT_WALL.get());
+                        output.accept(ModItems.CEMENT_WALL.get());
+                        output.accept(ModItems.WHITE_CEMENT_WALL.get());
+                        output.accept(ModItems.GRAY_SMOOTH_CEMENT_WALL.get());
+                        output.accept(ModItems.WHITE_SMOOTH_CEMENT_WALL.get());
                         output.accept(ModItems.HULL_GLASS.get());
                         output.accept(ModItems.TEST_HULL.get());
                         output.accept(ModItems.SONAR.get());
