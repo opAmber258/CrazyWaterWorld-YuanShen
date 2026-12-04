@@ -3,6 +3,7 @@ package com.opamb.barotrauma.blockentity;
 import com.opamb.barotrauma.registry.ModBlockEntities;
 import com.opamb.barotrauma.registry.ModItems;
 import com.opamb.barotrauma.ship.ConditionComponent;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.PowerConsumer;
 import com.opamb.barotrauma.world.StarterOutpost;
 import com.opamb.barotrauma.world.StarterSub;
@@ -71,6 +72,8 @@ public class OxygenGeneratorBlockEntity extends BlockEntity
     private double lastFlow;
     private double lastVoltage;
 
+    private final DeviceConditionSmoke smoke = new DeviceConditionSmoke(DeviceConditionSmoke.Mount.OXYGEN_GENERATOR);
+
     public OxygenGeneratorBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.OXYGEN_GENERATOR.get(), pos, state);
     }
@@ -82,6 +85,7 @@ public class OxygenGeneratorBlockEntity extends BlockEntity
         if (!(level instanceof ServerLevel server) || be.isRemoved()) {
             return;
         }
+        be.smoke.tick(server, pos, state, be.conditionFraction());
         ShipState ship = be.resolveShip(server, pos);
         BlockPos cell = assemblyPos(pos);
         if (ship == null || !ship.tracksHullBlock(cell)) {
@@ -232,6 +236,12 @@ public class OxygenGeneratorBlockEntity extends BlockEntity
     @Override
     public void applyRepair(double points) {
         condition.repair(points);
+        setChanged();
+    }
+
+    @Override
+    public void damage(double points) {
+        condition.damage(points);
         setChanged();
     }
 

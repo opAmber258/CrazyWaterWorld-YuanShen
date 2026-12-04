@@ -26,6 +26,17 @@ public class PumpScreen extends ScaledContainerScreen<PumpMenu> {
         imageHeight = HEIGHT;
     }
 
+    @Override
+    protected int designLeftGutter() {
+        // Keep the pump under the player's crosshair in view beside the operation and repair frames.
+        return WIDTH + 26;
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics graphics) {
+        graphics.fill(0, 0, width, height, 0x18000000);
+    }
+
     private boolean flag(int index) {
         return menu.data().get(index) != 0;
     }

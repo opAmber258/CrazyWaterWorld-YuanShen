@@ -5,6 +5,7 @@ import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.block.BulkheadDoorBlock;
 import com.opamb.barotrauma.block.HatchBlock;
 import com.opamb.barotrauma.blockentity.BulkheadDoorBlockEntity;
+import com.opamb.barotrauma.blockentity.DrainPumpBlockEntity;
 import com.opamb.barotrauma.blockentity.HatchBlockEntity;
 import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import com.opamb.barotrauma.blockentity.TurretBlockEntity;
@@ -12,6 +13,8 @@ import com.opamb.barotrauma.equipment.ItemSubSlot;
 import com.opamb.barotrauma.equipment.CarriedCrateSlots;
 import com.opamb.barotrauma.equipment.CrateContainer;
 import com.opamb.barotrauma.menu.SonarMenu;
+import com.opamb.barotrauma.menu.PumpMenu;
+import com.opamb.barotrauma.menu.RepairSession;
 import com.opamb.barotrauma.network.ItemSubSlotPacket;
 import com.opamb.barotrauma.network.TankDragPacket;
 import com.opamb.barotrauma.registry.ModBlocks;
@@ -45,6 +48,56 @@ import java.util.UUID;
 public final class ShipInteractionGameTests {
 
     private ShipInteractionGameTests() {
+    }
+
+    @GameTest(template = "empty_16x8x16", templateNamespace = BarotraumaMod.MOD_ID)
+    public static void pumpRepairStopsOnlyWhenLastWrenchIsLost(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var cell = new BlockPos(3, 2, 3);
+        helper.setBlock(cell, ModBlocks.SMALL_PUMP.get());
+        var pos = helper.absolutePos(cell);
+        var pump = (DrainPumpBlockEntity) level.getBlockEntity(pos);
+        pump.damage(65);
+        pump.setEnabled(false);
+        var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "pump-repair"));
+        player.setPos(pos.getX() + 1.5D, pos.getY(), pos.getZ() + 0.5D);
+        var first = new PumpMenu(1, player.getInventory(), pos);
+        player.containerMenu = first;
+        first.repair().start();
+        first.repair().tick();
+        helper.assertTrue(pump.condition() == 35 && first.repair().data().get(RepairSession.ACTIVE) == 0,
+                "A missing wrench must not start repair");
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.WRENCH.get()));
+        player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(ModItems.WRENCH.get()));
+        startPumpRepair(first.repair());
+        double before = pump.condition();
+        player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        first.repair().tick();
+        double stoppedAt = pump.condition();
+        helper.assertTrue(before > 35 && stoppedAt > before && player.containerMenu == first,
+                "An offhand wrench must keep repair active after losing the main hand wrench");
+        player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+        first.repair().tick();
+        helper.assertTrue(pump.condition() == stoppedAt && player.containerMenu == player.inventoryMenu,
+                "Losing both wrenches must close the menu and retain exact condition");
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.WRENCH.get()));
+        var next = new PumpMenu(2, player.getInventory(), pos);
+        player.containerMenu = next;
+        next.repair().tick();
+        helper.assertTrue(pump.condition() == stoppedAt, "Equipping a wrench must not restart repair");
+        startPumpRepair(next.repair());
+        helper.assertTrue(pump.condition() > stoppedAt, "Starting again must continue from retained condition");
+        helper.succeed();
+    }
+
+    private static void startPumpRepair(RepairSession session) {
+        // Mechanical repair can fail its initial skill roll. Wait out the stun and retry as a player can.
+        for (int tick = 0; tick < 1_000; tick++) {
+            session.start();
+            session.tick();
+            if (session.data().get(RepairSession.ACTIVE) != 0) return;
+        }
+        throw new AssertionError("Repair never became active");
     }
 
     @GameTest(template = "empty_16x8x16", templateNamespace = BarotraumaMod.MOD_ID)

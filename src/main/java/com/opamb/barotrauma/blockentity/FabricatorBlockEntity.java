@@ -4,6 +4,7 @@ import com.opamb.barotrauma.fabricator.FabricatorCatalog;
 import com.opamb.barotrauma.fabricator.FabricatorData;
 import com.opamb.barotrauma.registry.ModBlockEntities;
 import com.opamb.barotrauma.ship.ConditionComponent;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.PowerConsumer;
 import com.opamb.barotrauma.world.StarterOutpost;
 import com.opamb.barotrauma.ship.RepairTarget;
@@ -76,6 +77,8 @@ public class FabricatorBlockEntity extends BlockEntity
     private int shipCacheTicks;
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
+    private final DeviceConditionSmoke smoke = new DeviceConditionSmoke(DeviceConditionSmoke.Mount.FABRICATOR);
+
     public FabricatorBlockEntity(BlockPos pos, BlockState state) {
         this(ModBlockEntities.FABRICATOR.get(), pos, state);
     }
@@ -91,6 +94,7 @@ public class FabricatorBlockEntity extends BlockEntity
         if (!(level instanceof ServerLevel server) || be.isRemoved()) {
             return;
         }
+        be.smoke.tick(server, pos, state, be.conditionFraction());
         ShipState ship = be.resolveShip(server, pos);
         BlockPos cell = assemblyPos(server, pos);
         if (ship != null && ship.tracksHullBlock(cell)) {

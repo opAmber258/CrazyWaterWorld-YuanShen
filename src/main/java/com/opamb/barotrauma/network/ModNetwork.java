@@ -53,7 +53,7 @@ public final class ModNetwork {
     // 64：方块船水面和船壳耐久以核心坐标标识来源，船壳包附源维度。
     // 69：背包中按住拖动转移燃料或氧气。
     // 70：生存物品栏增加随身货箱槽位，开箱响应指定同一个宿主槽。
-    private static final String PROTOCOL = "70";
+    private static final String PROTOCOL = "72";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

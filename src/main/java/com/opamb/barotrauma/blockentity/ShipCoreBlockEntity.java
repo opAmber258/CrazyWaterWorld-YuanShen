@@ -6,8 +6,9 @@ import com.opamb.barotrauma.network.ModNetwork;
 import com.opamb.barotrauma.network.ShipHullDamagePacket;
 import com.opamb.barotrauma.registry.ModBlockEntities;
 import com.opamb.barotrauma.registry.ModShipBlocks;
-import com.opamb.barotrauma.ship.HullDamage;
 import com.opamb.barotrauma.ship.ConditionComponent;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
+import com.opamb.barotrauma.ship.HullDamage;
 import com.opamb.barotrauma.ship.RepairTarget;
 import com.opamb.barotrauma.ship.MachineCount;
 import com.opamb.barotrauma.ship.ShipGeometry;
@@ -62,6 +63,7 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
 
     @Nullable
     private ShipState state;
+    private final DeviceConditionSmoke smoke;
     /** 导航终端/声纳台的耐久：原作 command 0.125/s，延迟 180–720s，阈值 80%。 */
     private final ConditionComponent condition =
             new ConditionComponent(100.0D, 0.125D, 180, 720, 0.0D, 0.8D);
@@ -142,6 +144,8 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
     protected ShipCoreBlockEntity(net.minecraft.world.level.block.entity.BlockEntityType<?> type,
                                   BlockPos pos, BlockState blockState) {
         super(type, pos, blockState);
+        smoke = new DeviceConditionSmoke(type == ModBlockEntities.NAVIGATION_TERMINAL.get()
+                ? DeviceConditionSmoke.Mount.NAVIGATION_TERMINAL : DeviceConditionSmoke.Mount.SONAR);
     }
 
     @Override
@@ -234,6 +238,9 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
             return;
         }
         be.lastTickGameTime = now;
+        if (level instanceof ServerLevel server) {
+            be.smoke.tick(server, pos, blockState, be.conditionFraction(), 2);
+        }
         // 导航/声纳核心耐久：船在运行时缓慢劣化；0 时只影响终端，不阻断船体模拟。
         // 定时状态包不能替代存档标脏：自然劣化也要 setChanged。
         boolean physical = level instanceof ServerLevel server
