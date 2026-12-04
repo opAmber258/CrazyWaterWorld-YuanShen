@@ -1,6 +1,12 @@
 package com.opamb.barotrauma.client;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.block.CabinetBlock;
+import com.opamb.barotrauma.blockentity.CabinetBlockEntity;
+import com.opamb.barotrauma.event.ItemPickupEvents;
+import com.opamb.barotrauma.ship.vs.VsBlockHit;
+import com.opamb.barotrauma.item.TwoHanded;
+import com.opamb.barotrauma.registry.ModBlocks;
 import com.opamb.barotrauma.medical.affliction.AfflictionContainer;
 import com.opamb.barotrauma.medical.affliction.AfflictionType;
 import net.minecraft.client.Minecraft;
@@ -8,7 +14,11 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderGuiEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -116,6 +126,38 @@ public final class BaroHud {
         drawPortrait(graphics, minecraft, width, height, s);
         drawBar(graphics, minecraft, width, height, s, vitality);
         drawStatusIcons(graphics, minecraft, snapshot, width, height, s);
+        drawCrateShelfHint(graphics, minecraft);
+    }
+
+    private static void drawCrateShelfHint(GuiGraphics graphics, Minecraft minecraft) {
+        if (minecraft.screen != null || !(minecraft.hitResult instanceof BlockHitResult hit)
+                || hit.getType() != HitResult.Type.BLOCK) return;
+        var state = minecraft.level.getBlockState(hit.getBlockPos());
+        if (!state.is(ModBlocks.CRATE_SHELF.get())) return;
+        var master = CabinetBlock.masterPos(hit.getBlockPos(), state);
+        if (!(minecraft.level.getBlockEntity(master) instanceof CabinetBlockEntity rack)) return;
+        var player = minecraft.player;
+        var key = minecraft.options.keyUse.getTranslatedKeyMessage();
+        Component hint;
+        Vec3 local = VsBlockHit.localLocation(minecraft.level, hit);
+        if (local == null) return;
+        int tier = CabinetBlock.crateTier(master, local);
+        var dropped = ItemPickupEvents.rightClickTarget(player, hit);
+        if (dropped != null) {
+            hint = Component.translatable("hud.barotrauma.crate_shelf.pickup_drop", key, dropped.getItem().getHoverName());
+        } else if (TwoHanded.isCarrying(player)) {
+            hint = rack.getItem(tier).isEmpty()
+                    ? Component.translatable("hud.barotrauma.crate_shelf.place", key, tier + 1)
+                    : Component.translatable("message.barotrauma.crate_shelf.occupied");
+        } else {
+            int slot = rack.cratePickupSlot(tier, player.isShiftKeyDown());
+            if (slot < 0) return;
+            hint = player.getOffhandItem().isEmpty()
+                    ? Component.translatable("hud.barotrauma.crate_shelf.take", key, rack.getItem(slot).getHoverName())
+                    : Component.translatable("message.barotrauma.crate_shelf.hands_busy");
+        }
+        graphics.drawCenteredString(minecraft.font, hint, graphics.guiWidth() / 2,
+                graphics.guiHeight() / 2 + 13, 0xFFFFFF);
     }
 
     /** 退出登录时清掉动画状态，下一局从满血、站立取景开始。 */

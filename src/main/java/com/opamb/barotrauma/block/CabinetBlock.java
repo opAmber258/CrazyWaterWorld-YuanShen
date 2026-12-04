@@ -1,5 +1,6 @@
 package com.opamb.barotrauma.block;
 
+import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.blockentity.CabinetBlockEntity;
 import com.opamb.barotrauma.item.TwoHanded;
 import com.opamb.barotrauma.ship.ShipCores;
@@ -32,6 +33,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -379,7 +381,7 @@ public class CabinetBlock extends Block implements EntityBlock {
 
     /**
      * 箱子货架：不打开 GUI，直接把双手抱着的货运箱放进准星对着的那一层；
-     * 空手右键取回对着的那一层，潜行右键一次全取。
+     * 未抱箱时右键取准星层或最近的有货层，潜行从顶层取一箱。
      */
     private InteractionResult useCrateShelf(BlockState state, Level level, BlockPos pos,
                                             Player player, BlockHitResult hit) {
@@ -394,7 +396,7 @@ public class CabinetBlock extends Block implements EntityBlock {
             return InteractionResult.PASS;
         }
         // 准星点在货架上的高度决定层号（模型 y=0 是主方块底面，单位像素）。
-        int tier = CabinetBlockEntity.crateTierAt((hit.getLocation().y - master.getY()) * 16.0D);
+        int tier = crateTier(master, hit.getLocation());
         ItemStack held = TwoHanded.heldBy(player);
         if (!held.isEmpty()) {
             if (!cabinet.getItem(tier).isEmpty()) {
@@ -414,45 +416,28 @@ public class CabinetBlock extends Block implements EntityBlock {
             remaining.shrink(1);
             setHeldCrate(player, remaining);
             cabinet.setItem(tier, placed);
+            BarotraumaMod.LOGGER.debug("[crate-shelf] place {} rack={} tier={}", placed, master, tier + 1);
             level.playSound(null, master, SoundEvents.IRON_TRAPDOOR_CLOSE,
                     SoundSource.BLOCKS, 0.7F, 0.8F);
             return InteractionResult.CONSUME;
         }
-        boolean any;
-        if (player.isShiftKeyDown()) {
-            any = false;
-            for (int slot = cabinet.getContainerSize() - 1; slot >= 0; slot--) {
-                any |= takeCrate(cabinet, slot, player);
-            }
+        int slot = cabinet.cratePickupSlot(tier, player.isShiftKeyDown());
+        if (slot < 0) {
+            player.displayClientMessage(Component.translatable("message.barotrauma.crate_shelf.empty"), true);
+        } else if (!player.getOffhandItem().isEmpty()) {
+            player.displayClientMessage(Component.translatable("message.barotrauma.crate_shelf.hands_busy"), true);
         } else {
-            any = takeCrate(cabinet, tier, player);
-        }
-        if (any) {
+            ItemStack crate = cabinet.removeItem(slot, 1);
+            player.setItemInHand(InteractionHand.OFF_HAND, crate);
+            BarotraumaMod.LOGGER.debug("[crate-shelf] take {} rack={} tier={}", crate, master, slot + 1);
             level.playSound(null, master, SoundEvents.IRON_TRAPDOOR_OPEN,
                     SoundSource.BLOCKS, 0.7F, 0.9F);
-            return InteractionResult.CONSUME;
         }
-        return InteractionResult.PASS;
+        return InteractionResult.CONSUME;
     }
 
-    /**
-     * 把某一层上的箱子塞回玩家背包，返回是否真的取到了。
-     * 双手都占着时（放不进背包）把箱子放回原层——不能丢到地上，否则点一下货架
-     * 就会把箱子甩出去。
-     */
-    private static boolean takeCrate(CabinetBlockEntity cabinet, int slot, Player player) {
-        ItemStack stack = cabinet.getItem(slot);
-        if (stack.isEmpty()) {
-            return false;
-        }
-        ItemStack taken = cabinet.removeItem(slot, stack.getCount());
-        if (!player.getInventory().add(taken)) {
-            if (!taken.isEmpty()) {
-                cabinet.setItem(slot, taken);
-            }
-            return false;
-        }
-        return true;
+    public static int crateTier(BlockPos master, Vec3 localHit) {
+        return CabinetBlockEntity.crateTierAt((localHit.y - master.getY()) * 16.0D);
     }
 
     /** 把玩家手上抱着的那份箱子写回去（副手，或创造模式热键栏选中格）。 */
