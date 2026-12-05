@@ -1,8 +1,12 @@
 package com.opamb.barotrauma.world.shipyard;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.blockentity.JunctionBoxBlockEntity;
 import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
+import com.opamb.barotrauma.blockentity.TurretStationBlockEntity;
+import com.opamb.barotrauma.network.ShipyardInteractPacket;
 import com.opamb.barotrauma.registry.ModShipBlocks;
+import com.opamb.barotrauma.ship.PowerConsumer;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -11,6 +15,7 @@ import com.opamb.barotrauma.ship.ShipCores;
 import com.opamb.barotrauma.ship.ShipGeometry;
 import com.opamb.barotrauma.world.ModDimensions;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
@@ -19,8 +24,14 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoorHingeSide;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.block.state.properties.SlabType;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -44,7 +55,83 @@ public final class ShipyardServer {
     private static final int UNDO_CELL_LIMIT = 8192;
     private static final Map<UUID, Deque<Batch>> UNDO = new HashMap<>();
     private static final Map<UUID, Deque<Batch>> REDO = new HashMap<>();
+    private static final Map<UUID, Integer> PLAYER_UNDO_LIMIT = new HashMap<>();
+    private static final Map<UUID, Integer> STEP_SEQ = new HashMap<>();
+    private static final Map<UUID, PlaceToken> LAST_PLACE_TOKEN = new HashMap<>();
+    private static final Map<UUID, Long> LAST_UNDO_STEP_MS = new HashMap<>();
+    /** 构建日志全量重发的最短间隔：一次 C2S 小包能触发 ~50KB 的 S2C 日志，必须限流。 */
+    private static final Map<UUID, Long> LAST_LOG_REQUEST_MS = new HashMap<>();
+    private static final Set<UUID> LOG_SUBSCRIBED = new HashSet<>();
     private static final Map<UUID, PendingValidation> PENDING = new HashMap<>();
+    private static final Map<Integer, DirtyCoreRegion> DIRTY_CORES = new HashMap<>();
+    private static final Map<UUID, TokenBucket> RATE_LIMITS = new HashMap<>();
+
+    private static final class TokenBucket {
+        double tokens = 120.0D;
+        long lastNs = System.nanoTime();
+        long lastWarnMs;
+
+        boolean consume(double cost) {
+            long now = System.nanoTime();
+            double elapsed = Math.max(0.0D, (now - lastNs) / 1_000_000_000.0D);
+            lastNs = now;
+            tokens = Math.min(120.0D, tokens + elapsed * 40.0D);
+            if (tokens < cost) {
+                return false;
+            }
+            tokens -= cost;
+            return true;
+        }
+    }
+
+    public static boolean consumeEditBudget(ServerPlayer player, double cost) {
+        if (player == null) {
+            return true;
+        }
+        TokenBucket bucket = RATE_LIMITS.computeIfAbsent(player.getUUID(), k -> new TokenBucket());
+        if (bucket.consume(cost)) {
+            return true;
+        }
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - bucket.lastWarnMs > 1000L) {
+            bucket.lastWarnMs = nowMs;
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal("编辑过快，请稍候"), true);
+        }
+        return false;
+    }
+
+    private record PlaceToken(int stepNo, long timeMs) {
+    }
+
+    private static final class DirtyCoreRegion {
+        final ServerLevel level;
+        final ShipyardSavedData.Plot plot;
+        int minX, minY, minZ, maxX, maxY, maxZ;
+
+        DirtyCoreRegion(ServerLevel level, ShipyardSavedData.Plot plot, BlockPos minPos, BlockPos maxPos) {
+            this.level = level;
+            this.plot = plot;
+            this.minX = minPos.getX();
+            this.minY = minPos.getY();
+            this.minZ = minPos.getZ();
+            this.maxX = maxPos.getX();
+            this.maxY = maxPos.getY();
+            this.maxZ = maxPos.getZ();
+        }
+
+        void expand(BlockPos minPos, BlockPos maxPos) {
+            minX = Math.min(minX, minPos.getX());
+            minY = Math.min(minY, minPos.getY());
+            minZ = Math.min(minZ, minPos.getZ());
+            maxX = Math.max(maxX, maxPos.getX());
+            maxY = Math.max(maxY, maxPos.getY());
+            maxZ = Math.max(maxZ, maxPos.getZ());
+        }
+    }
+
+    public static String statsReport() {
+        return ShipyardMetrics.formatStatsReport(PLOT_CLEAR_QUEUE.size(), PENDING.size(), DIRTY_CORES.size());
+    }
     private static final Map<Integer, Set<BlockPos>> SCAFFOLDS = new HashMap<>();
     private static final int SYNC_SCAN_LIMIT = 65_536;
     private static final int PLOT_CLEAR_BUDGET = 8192;
@@ -230,7 +317,9 @@ public final class ShipyardServer {
     }
 
     public static boolean isScaffold(BlockState state) {
-        return state != null && state.is(Blocks.YELLOW_STAINED_GLASS);
+        return state != null && (state.is(Blocks.YELLOW_STAINED_GLASS)
+                || state.is(Blocks.WHITE_STAINED_GLASS)
+                || state.is(Blocks.ORANGE_CONCRETE));
     }
 
     public static void clearPlotScaffolds(int plotIndex) {
@@ -240,8 +329,8 @@ public final class ShipyardServer {
     private record PendingValidation(ServerLevel level, ShipyardSavedData.Plot plot, int ticks) {
     }
 
-    /** 一次用户操作（单块、填充、状态恢复）对应一个撤销单元。 */
-    private record Batch(List<Change> changes) {
+    /** 一次用户操作（单块、连续绘制、填充、状态恢复）对应一个撤销单元。 */
+    private record Batch(int stepNo, String action, boolean mirrored, int plotIndex, int projectEpoch, List<Change> changes) {
     }
 
     private record Change(BlockPos pos, BlockState oldState, CompoundTag oldBe,
@@ -266,20 +355,79 @@ public final class ShipyardServer {
             return;
         }
         ShipyardSavedData data = ShipyardSavedData.get(level);
-        ShipyardSavedData.Plot plot = data.plot(player.getUUID());
-        if (action == 3) {
-            undo(level, player);
+        ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
+        if (action == 3 || action == 4) {
+            long nowMs = System.currentTimeMillis();
+            Long prev = LAST_UNDO_STEP_MS.get(player.getUUID());
+            if (prev != null && nowMs - prev < 250L) {
+                return;
+            }
+            LAST_UNDO_STEP_MS.put(player.getUUID(), nowMs);
+            if (action == 3) {
+                undo(level, player);
+            } else {
+                redo(level, player);
+            }
             return;
         }
-        if (action == 4) {
-            redo(level, player);
+        if (action == 5) {
+            if (plot == null || !plot.canEdit(player.getUUID())) {
+                reject(player, "no edit permission or plot write-locked");
+                return;
+            }
+            int limit = Math.max(16, Math.min(512, mirrorCoord));
+            Integer prevLimit = PLAYER_UNDO_LIMIT.put(player.getUUID(), limit);
+            if (prevLimit != null && prevLimit.intValue() == limit) {
+                return;
+            }
+            trimUndo(player.getUUID(), limit);
+            requestBuildLog(player);
+            return;
+        }
+        if (action == 7) {
+            long nowMs = System.currentTimeMillis();
+            Long prev = LAST_UNDO_STEP_MS.get(player.getUUID());
+            if (prev != null && nowMs - prev < 250L) {
+                return;
+            }
+            LAST_UNDO_STEP_MS.put(player.getUUID(), nowMs);
+            undoToStep(level, player, mirrorCoord);
+            return;
+        }
+        if (action == 8) {
+            if (mirrorCoord != 0) {
+                boolean newlySubscribed = LOG_SUBSCRIBED.add(player.getUUID());
+                if (newlySubscribed) {
+                    // 首次订阅必须立刻回一次全量日志，不能被刚发过的日志刷新限流吞掉。
+                    LAST_LOG_REQUEST_MS.remove(player.getUUID());
+                }
+                requestBuildLog(player, true);
+            } else {
+                LOG_SUBSCRIBED.remove(player.getUUID());
+            }
+            return;
+        }
+        if (action == 9) {
+            if (plot != null) {
+                plot.onboarded = true;
+                data.setDirty();
+                com.opamb.barotrauma.network.ModNetwork.sendToPlayer(player,
+                        com.opamb.barotrauma.network.ShipyardStatePacket.of(plot));
+            }
             return;
         }
         if (plot == null || !insidePlot(plot, pos)) {
             reject(player, "outside plot " + pos.toShortString());
             return;
         }
-        if (action == 1) {
+        if (plot == null || !plot.canEdit(player.getUUID())) {
+            reject(player, "no edit permission or plot write-locked");
+            return;
+        }
+        if ((action == 1 || action == 2 || action == 6) && !consumeEditBudget(player, 1.0D)) {
+            return;
+        }
+        if (action == 1 || action == 6) {
             BlockState state;
             try {
                 state = NbtUtils.readBlockState(level.holderLookup(Registries.BLOCK), stateTag);
@@ -303,19 +451,25 @@ public final class ShipyardServer {
                 return;
             }
             List<Change> allChanges = new ArrayList<>(placed);
+            boolean mirrored = false;
             if (mirrorAxis == ShipyardShapes.MIRROR_X || mirrorAxis == ShipyardShapes.MIRROR_Z) {
                 BlockPos mPos = ShipyardShapes.mirrorPos(pos, mirrorAxis, mirrorCoord);
                 if (!mPos.equals(pos) && insidePlot(plot, mPos)
                         && level.getBlockState(mPos).canBeReplaced()) {
                     BlockState mState = ShipyardShapes.mirrorState(state, mirrorAxis);
-                    List<Change> mirrored = placeWithParts(level, player, plot, mPos, mState);
-                    if (mirrored != null) {
-                        allChanges.addAll(mirrored);
+                    List<Change> mirroredChanges = placeWithParts(level, player, plot, mPos, mState);
+                    if (mirroredChanges != null) {
+                        allChanges.addAll(mirroredChanges);
+                        mirrored = true;
                     }
                 }
             }
-            push(player, allChanges);
-            BarotraumaMod.LOGGER.info("[shipyard] place {} at {}", state, pos.toShortString());
+            if (action == 6) {
+                appendToLastBatch(player, "连续绘制", mirrored, allChanges);
+            } else {
+                push(player, "单块放置", mirrored, allChanges);
+            }
+            BarotraumaMod.LOGGER.debug("[shipyard] place {} at {}", state, pos.toShortString());
             trackChanges(level, plot, allChanges);
         } else if (action == 2) {
             BlockState current = level.getBlockState(pos);
@@ -326,6 +480,7 @@ public final class ShipyardServer {
             }
             Set<BlockPos> targets = new LinkedHashSet<>();
             collectRemovalTargets(level, pos, current, targets);
+            boolean mirrored = false;
             if (mirrorAxis == ShipyardShapes.MIRROR_X || mirrorAxis == ShipyardShapes.MIRROR_Z) {
                 BlockPos mPos = ShipyardShapes.mirrorPos(pos, mirrorAxis, mirrorCoord);
                 if (!mPos.equals(pos) && insidePlot(plot, mPos)) {
@@ -333,6 +488,7 @@ public final class ShipyardServer {
                     if (ModShipBlocks.isShipBlock(mCurrent) || ModShipBlocks.isEquipment(mCurrent)
                             || isScaffold(mCurrent)) {
                         collectRemovalTargets(level, mPos, mCurrent, targets);
+                        mirrored = true;
                     }
                 }
             }
@@ -340,7 +496,7 @@ public final class ShipyardServer {
             if (removed.isEmpty()) {
                 return;
             }
-            push(player, removed);
+            push(player, "单块删除", mirrored, removed);
             trackChanges(level, plot, removed);
             BarotraumaMod.LOGGER.info("[shipyard] remove at {}", pos.toShortString());
         } else {
@@ -387,13 +543,13 @@ public final class ShipyardServer {
     public static boolean insidePlot(ShipyardSavedData.Plot plot, BlockPos pos) {
         return Math.abs(pos.getX() - plot.originX()) <= PLOT_RADIUS
                 && Math.abs(pos.getZ() - plot.originZ()) <= PLOT_RADIUS
-                && pos.getY() >= plot.originY() - 8
+                && pos.getY() >= plot.originY()
                 && pos.getY() <= plot.originY() + PLOT_RADIUS;
     }
 
     public static ShipGeometry.Bounds plotBounds(ShipyardSavedData.Plot plot) {
         return new ShipGeometry.Bounds(
-                plot.originX() - PLOT_RADIUS, plot.originY() - 8, plot.originZ() - PLOT_RADIUS,
+                plot.originX() - PLOT_RADIUS, plot.originY(), plot.originZ() - PLOT_RADIUS,
                 plot.originX() + PLOT_RADIUS, plot.originY() + PLOT_RADIUS, plot.originZ() + PLOT_RADIUS);
     }
 
@@ -418,8 +574,15 @@ public final class ShipyardServer {
             return;
         }
         ShipyardSavedData data = ShipyardSavedData.get(level);
-        ShipyardSavedData.Plot plot = data.plot(player.getUUID());
-        if (plot == null || !insidePlot(plot, a) || !insidePlot(plot, b)) {
+        ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
+        if (plot == null || !plot.canEdit(player.getUUID())) {
+            reject(player, "no edit permission or plot write-locked");
+            return;
+        }
+        if (!consumeEditBudget(player, 8.0D)) {
+            return;
+        }
+        if (!insidePlot(plot, a) || !insidePlot(plot, b)) {
             reject(player, "fill outside plot");
             return;
         }
@@ -504,7 +667,7 @@ public final class ShipyardServer {
             if (removed.isEmpty()) {
                 return;
             }
-            push(player, removed);
+            push(player, "框选删除", hasMirror, removed);
             trackChanges(level, plot, removed);
             data.setDirty(player.getUUID(), true);
             data.setDirty();
@@ -600,7 +763,7 @@ public final class ShipyardServer {
             if (changes.isEmpty()) {
                 return;
             }
-            push(player, changes);
+            push(player, "材质替换", hasMirror, changes);
             trackChanges(level, plot, changes);
             data.setDirty(player.getUUID(), true);
             data.setDirty();
@@ -610,17 +773,28 @@ public final class ShipyardServer {
             return;
         }
         Map<BlockPos, BlockState> planned = new LinkedHashMap<>();
-        for (BlockPos cell : cells) {
+        boolean scaffoldLine = mode == ShipyardShapes.MODE_LINE && state.is(Blocks.YELLOW_STAINED_GLASS);
+        BlockState scaffoldAlt = Blocks.WHITE_STAINED_GLASS.defaultBlockState();
+        BlockState scaffoldMark = Blocks.ORANGE_CONCRETE.defaultBlockState();
+        for (int i = 0; i < cells.size(); i++) {
+            BlockPos cell = cells.get(i);
             if (insidePlot(plot, cell)) {
-                planned.put(cell, state);
+                BlockState cellState = !scaffoldLine ? state
+                        : (i > 0 && (i + 1) % 5 == 0) ? scaffoldMark
+                        : (i % 2 == 1) ? scaffoldAlt : state;
+                planned.put(cell, cellState);
             }
         }
         if (hasMirror) {
             BlockState mirroredState = ShipyardShapes.mirrorState(state, mirrorAxis);
-            for (BlockPos cell : cells) {
+            for (int i = 0; i < cells.size(); i++) {
+                BlockPos cell = cells.get(i);
                 BlockPos mCell = ShipyardShapes.mirrorPos(cell, mirrorAxis, mirrorCoord);
                 if (!planned.containsKey(mCell) && insidePlot(plot, mCell)) {
-                    planned.put(mCell, mirroredState);
+                    BlockState mCellState = !scaffoldLine ? mirroredState
+                            : (i > 0 && (i + 1) % 5 == 0) ? scaffoldMark
+                            : (i % 2 == 1) ? scaffoldAlt : mirroredState;
+                    planned.put(mCell, mCellState);
                 }
             }
         }
@@ -642,7 +816,7 @@ public final class ShipyardServer {
             return;
         }
         // 整个 fill 是一个撤销单元，而不是每格一条历史。
-        push(player, changes);
+        push(player, fillActionLabel(mode, scaffoldLine), hasMirror, changes);
         trackChanges(level, plot, changes);
         data.setDirty(player.getUUID(), true);
         data.setDirty();
@@ -663,8 +837,15 @@ public final class ShipyardServer {
             return;
         }
         ShipyardSavedData data = ShipyardSavedData.get(level);
-        ShipyardSavedData.Plot plot = data.plot(player.getUUID());
+        ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
         if (plot == null || entries == null || entries.isEmpty()) {
+            return;
+        }
+        if (!plot.canEdit(player.getUUID())) {
+            reject(player, "no edit permission or plot write-locked");
+            return;
+        }
+        if (!consumeEditBudget(player, 8.0D)) {
             return;
         }
         if (entries.size() > ShipyardShapes.MAX_VOLUME) {
@@ -767,7 +948,9 @@ public final class ShipyardServer {
         if (placed == 0) {
             return;
         }
-        push(player, changes);
+        push(player, "粘贴选区",
+                mirrorAxis == ShipyardShapes.MIRROR_X || mirrorAxis == ShipyardShapes.MIRROR_Z,
+                changes);
         trackChanges(level, plot, changes);
         data.setDirty(player.getUUID(), true);
         data.setDirty();
@@ -786,6 +969,7 @@ public final class ShipyardServer {
         if (changes.isEmpty()) {
             return;
         }
+        ShipyardChunkTickets.touch(level, plot);
         int minX = Integer.MAX_VALUE;
         int minY = Integer.MAX_VALUE;
         int minZ = Integer.MAX_VALUE;
@@ -857,7 +1041,7 @@ public final class ShipyardServer {
             player.displayClientMessage(net.minecraft.network.chat.Component.literal("当前地块没有临时脚手架"), true);
             return;
         }
-        push(player, removed);
+        push(player, "清除脚手架", false, removed);
         ShipyardSavedData data = ShipyardSavedData.get(level);
         data.setDirty(player.getUUID(), true);
         data.setDirty();
@@ -1036,21 +1220,41 @@ public final class ShipyardServer {
     private static List<Change> placeWithParts(ServerLevel level, ServerPlayer player,
                                                 ShipyardSavedData.Plot plot, BlockPos pos,
                                                 BlockState state) {
-        int radius = hasPartProperty(state) ? 4 : 0;
         if (!level.getBlockState(pos).canBeReplaced()) {
             return null;
         }
         Map<BlockPos, BlockState> before = new HashMap<>();
         Map<BlockPos, CompoundTag> beforeBe = new HashMap<>();
-        for (BlockPos cursor : BlockPos.betweenClosed(
-                pos.offset(-radius, -radius, -radius), pos.offset(radius, radius, radius))) {
-            BlockPos immutable = cursor.immutable();
-            before.put(immutable, level.getBlockState(immutable));
-            CompoundTag tag = blockEntityTag(level, immutable);
+        if (hasPartProperty(state)) {
+            List<BlockPos> fp = ShipyardShapes.footprintOffsets(state);
+            if (fp.size() > 1) {
+                for (BlockPos off : fp) {
+                    BlockPos p = pos.offset(off);
+                    before.put(p, level.getBlockState(p));
+                    CompoundTag tag = blockEntityTag(level, p);
+                    if (tag != null) {
+                        beforeBe.put(p, tag);
+                    }
+                }
+            } else {
+                for (BlockPos cursor : BlockPos.betweenClosed(
+                        pos.offset(-1, -1, -1), pos.offset(1, 1, 1))) {
+                    BlockPos immutable = cursor.immutable();
+                    before.put(immutable, level.getBlockState(immutable));
+                    CompoundTag tag = blockEntityTag(level, immutable);
+                    if (tag != null) {
+                        beforeBe.put(immutable, tag);
+                    }
+                }
+            }
+        } else {
+            before.put(pos, level.getBlockState(pos));
+            CompoundTag tag = blockEntityTag(level, pos);
             if (tag != null) {
-                beforeBe.put(immutable, tag);
+                beforeBe.put(pos, tag);
             }
         }
+        ShipyardMetrics.SNAPSHOT_CELLS.addAndGet(before.size());
         level.setBlockAndUpdate(pos, state);
         Block block = state.getBlock();
         block.setPlacedBy(level, pos, state, player, new ItemStack(block.asItem()));
@@ -1093,6 +1297,36 @@ public final class ShipyardServer {
         }
     }
 
+    public static void applyRepairBatch(ServerLevel level, ServerPlayer player,
+                                        ShipyardSavedData.Plot plot,
+                                        List<BlockPos> cells, BlockState material) {
+        if (level == null || player == null || plot == null || cells == null || cells.isEmpty()) {
+            return;
+        }
+        BlockState clean = normalizeMasterPart(material);
+        List<Change> changes = new ArrayList<>(cells.size());
+        for (BlockPos pos : cells) {
+            if (!insidePlot(plot, pos) || !level.hasChunkAt(pos)) {
+                continue;
+            }
+            BlockState old = level.getBlockState(pos);
+            if (!old.canBeReplaced()) {
+                continue;
+            }
+            CompoundTag oldBe = blockEntityTag(level, pos);
+            level.setBlockAndUpdate(pos, clean);
+            changes.add(new Change(pos.immutable(), old, oldBe, clean, blockEntityTag(level, pos)));
+        }
+        if (changes.isEmpty()) {
+            return;
+        }
+        push(player, "诊断修复", false, changes);
+        trackChanges(level, plot, changes);
+        schedule(player, level, plot);
+        player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                "已放置 " + changes.size() + " 格诊断修复方块（Ctrl+Z 可一次撤销）"), true);
+    }
+
     public static void schedule(ServerPlayer player, ServerLevel level, ShipyardSavedData.Plot plot) {
         int area = Math.max(1, plot.maxX - plot.minX + 1) * Math.max(1, plot.maxZ - plot.minZ + 1);
         int delay = area > 2500 ? 16 : 10;
@@ -1103,13 +1337,30 @@ public final class ShipyardServer {
     public static void clearPlayer(UUID player) {
         UNDO.remove(player);
         REDO.remove(player);
+        PLAYER_UNDO_LIMIT.remove(player);
+        STEP_SEQ.remove(player);
+        LAST_PLACE_TOKEN.remove(player);
+        LAST_UNDO_STEP_MS.remove(player);
+        LAST_LOG_REQUEST_MS.remove(player);
+        LOG_SUBSCRIBED.remove(player);
+        com.opamb.barotrauma.network.ShipyardRequestPacket.clearPlayer(player);
+        RATE_LIMITS.remove(player);
         PENDING.remove(player);
     }
 
     public static void clearAllSessions() {
         UNDO.clear();
         REDO.clear();
+        PLAYER_UNDO_LIMIT.clear();
+        STEP_SEQ.clear();
+        LAST_PLACE_TOKEN.clear();
+        LAST_UNDO_STEP_MS.clear();
+        LAST_LOG_REQUEST_MS.clear();
+        LOG_SUBSCRIBED.clear();
+        RATE_LIMITS.clear();
         PENDING.clear();
+        DIRTY_CORES.clear();
+        ShipyardChunkTickets.clearAll();
         SCAFFOLDS.clear();
         PLOT_CLEAR_QUEUE.clear();
         PLOT_GENERATION.clear();
@@ -1126,6 +1377,8 @@ public final class ShipyardServer {
         if (event.phase != TickEvent.Phase.END) {
             return;
         }
+        flushDirtyCoresNow();
+        ShipyardChunkTickets.tickExpire();
         ShipyardTestService.tickCleanup();
         tickPlotClears();
         if (PENDING.isEmpty()) {
@@ -1158,16 +1411,184 @@ public final class ShipyardServer {
         return be == null ? null : be.saveWithoutMetadata();
     }
 
-    private static void push(ServerPlayer player, List<Change> changes) {
+    private static String fillActionLabel(byte mode, boolean scaffoldLine) {
+        if (scaffoldLine) {
+            return "脚手架";
+        }
+        return switch (mode) {
+            case ShipyardShapes.MODE_FILL_SOLID -> "框选填充";
+            case ShipyardShapes.MODE_FILL_HOLLOW -> "方壳";
+            case ShipyardShapes.MODE_FILL_WALLS -> "舱壁";
+            case ShipyardShapes.MODE_LINE -> "直线";
+            case ShipyardShapes.MODE_ELLIPSOID -> "艇壳椭球";
+            default -> "批量编辑";
+        };
+    }
+
+    private static void push(ServerPlayer player, String action, boolean mirrored, List<Change> changes) {
         if (changes.isEmpty()) {
             return;
         }
-        Deque<Batch> undo = UNDO.computeIfAbsent(player.getUUID(), key -> new ArrayDeque<>());
-        undo.addFirst(new Batch(List.copyOf(changes)));
-        while (undo.size() > 1 && (undo.size() > UNDO_LIMIT || cellCount(undo) > UNDO_CELL_LIMIT)) {
+        UUID uuid = player.getUUID();
+        ShipyardSavedData.Plot active = ShipyardSavedData.get(player.serverLevel()).activePlot(uuid);
+        int plotIdx = active != null ? active.index : -1;
+        int epoch = active != null ? active.projectEpoch : 0;
+        int stepNo = STEP_SEQ.merge(uuid, 1, Integer::sum);
+        Deque<Batch> undo = UNDO.computeIfAbsent(uuid, key -> new ArrayDeque<>());
+        undo.addFirst(new Batch(stepNo, action, mirrored, plotIdx, epoch, new ArrayList<>(changes)));
+        if ("单块放置".equals(action) || "连续绘制".equals(action)) {
+            LAST_PLACE_TOKEN.put(uuid, new PlaceToken(stepNo, System.currentTimeMillis()));
+        } else {
+            LAST_PLACE_TOKEN.remove(uuid);
+        }
+        trimUndo(uuid, undoLimitFor(uuid));
+        REDO.remove(uuid);
+        sendBuildLog(player);
+    }
+
+    private static void appendToLastBatch(ServerPlayer player, String action, boolean mirrored, List<Change> changes) {
+        if (changes.isEmpty()) {
+            return;
+        }
+        UUID uuid = player.getUUID();
+        Deque<Batch> undo = UNDO.get(uuid);
+        PlaceToken token = LAST_PLACE_TOKEN.get(uuid);
+        long nowMs = System.currentTimeMillis();
+        int limit = undoLimitFor(uuid);
+        int cellLimit = Math.min(4096, Math.max(UNDO_CELL_LIMIT, limit * 128));
+        ShipyardSavedData.Plot active = ShipyardSavedData.get(player.serverLevel()).activePlot(uuid);
+        int plotIdx = active != null ? active.index : -1;
+        int epoch = active != null ? active.projectEpoch : 0;
+        if (undo == null || undo.isEmpty() || token == null) {
+            push(player, action, mirrored, changes);
+            return;
+        }
+        Batch top = undo.peekFirst();
+        if (top.stepNo() != token.stepNo()
+                || top.plotIndex() != plotIdx
+                || top.projectEpoch() != epoch
+                || (nowMs - token.timeMs()) > 2000L) {
+            push(player, action, mirrored, changes);
+            return;
+        }
+        if (top.changes().size() + changes.size() > cellLimit) {
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                    "单批已达上限，已开启新撤销批"), true);
+            push(player, action, mirrored, changes);
+            return;
+        }
+        top.changes().addAll(changes);
+        ShipyardMetrics.BATCH_COPIES.addAndGet(changes.size());
+        if (!action.equals(top.action()) || (!top.mirrored() && mirrored)) {
+            undo.removeFirst();
+            undo.addFirst(new Batch(top.stepNo(), action, top.mirrored() || mirrored, top.plotIndex(), top.projectEpoch(), top.changes()));
+        }
+        LAST_PLACE_TOKEN.put(uuid, new PlaceToken(top.stepNo(), nowMs));
+        trimUndo(uuid, limit);
+        REDO.remove(uuid);
+        sendBuildLog(player);
+    }
+
+    public static void sendBuildLog(ServerPlayer player) {
+        sendBuildLog(player, false);
+    }
+
+    /** 客户端显式请求日志全量刷新：250ms 内只回应一次，避免刷包造成下行放大。 */
+    private static void requestBuildLog(ServerPlayer player) {
+        requestBuildLog(player, false);
+    }
+
+    private static void requestBuildLog(ServerPlayer player, boolean force) {
+        if (player == null) {
+            return;
+        }
+        UUID uuid = player.getUUID();
+        // 未订阅时 sendBuildLog 本来就不会发包，不要占用限流窗口，否则紧接着的订阅请求会被吞掉。
+        if (!force && !LOG_SUBSCRIBED.contains(uuid)) {
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        Long prev = LAST_LOG_REQUEST_MS.get(uuid);
+        if (prev != null && nowMs - prev < 250L) {
+            return;
+        }
+        LAST_LOG_REQUEST_MS.put(uuid, nowMs);
+        sendBuildLog(player, force);
+    }
+
+    public static void sendBuildLog(ServerPlayer player, boolean force) {
+        if (player == null) {
+            return;
+        }
+        UUID uuid = player.getUUID();
+        if (!force && !LOG_SUBSCRIBED.contains(uuid)) {
+            return;
+        }
+        ShipyardMetrics.LOG_PACKETS_SENT.incrementAndGet();
+        int limit = undoLimitFor(uuid);
+        List<com.opamb.barotrauma.network.ShipyardLogPacket.Entry> entries = new ArrayList<>();
+        Deque<Batch> redo = REDO.get(uuid);
+        if (redo != null) {
+            List<Batch> redoList = new ArrayList<>(redo);
+            for (int i = redoList.size() - 1; i >= 0; i--) {
+                entries.add(toLogEntry(redoList.get(i), true));
+            }
+        }
+        Deque<Batch> undo = UNDO.get(uuid);
+        if (undo != null) {
+            for (Batch batch : undo) {
+                entries.add(toLogEntry(batch, false));
+            }
+        }
+        com.opamb.barotrauma.network.ModNetwork.sendToPlayer(player,
+                new com.opamb.barotrauma.network.ShipyardLogPacket(limit, entries));
+    }
+
+    private static com.opamb.barotrauma.network.ShipyardLogPacket.Entry toLogEntry(Batch batch, boolean undone) {
+        List<Change> changes = batch.changes();
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        Set<net.minecraft.world.level.block.Block> blocks = new LinkedHashSet<>();
+        for (Change c : changes) {
+            BlockPos p = c.pos();
+            if (p.getX() < minX) minX = p.getX();
+            if (p.getY() < minY) minY = p.getY();
+            if (p.getZ() < minZ) minZ = p.getZ();
+            if (p.getX() > maxX) maxX = p.getX();
+            if (p.getY() > maxY) maxY = p.getY();
+            if (p.getZ() > maxZ) maxZ = p.getZ();
+            BlockState primary = c.newState().isAir() ? c.oldState() : c.newState();
+            if (!primary.isAir()) {
+                blocks.add(primary.getBlock());
+            }
+        }
+        String blockId = "";
+        if (!blocks.isEmpty()) {
+            net.minecraft.resources.ResourceLocation key = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(blocks.iterator().next());
+            if (key != null) {
+                blockId = key.toString();
+            }
+        }
+        BlockPos minPos = minX == Integer.MAX_VALUE ? BlockPos.ZERO : new BlockPos(minX, minY, minZ);
+        BlockPos maxPos = maxX == Integer.MIN_VALUE ? BlockPos.ZERO : new BlockPos(maxX, maxY, maxZ);
+        return new com.opamb.barotrauma.network.ShipyardLogPacket.Entry(
+                batch.stepNo(), batch.action(), blockId, blocks.size(), changes.size(),
+                minPos, maxPos, undone, batch.mirrored());
+    }
+
+    private static int undoLimitFor(UUID uuid) {
+        return PLAYER_UNDO_LIMIT.getOrDefault(uuid, UNDO_LIMIT);
+    }
+
+    private static void trimUndo(UUID uuid, int limit) {
+        Deque<Batch> undo = UNDO.get(uuid);
+        if (undo == null) {
+            return;
+        }
+        int cellLimit = Math.max(UNDO_CELL_LIMIT, limit * 128);
+        while (undo.size() > 1 && (undo.size() > limit || cellCount(undo) > cellLimit)) {
             undo.removeLast();
         }
-        REDO.remove(player.getUUID());
     }
 
     private static int cellCount(Deque<Batch> batches) {
@@ -1178,43 +1599,135 @@ public final class ShipyardServer {
         return count;
     }
 
-    private static void undo(ServerLevel level, ServerPlayer player) {
+    private static void undoToStep(ServerLevel level, ServerPlayer player, int targetStep) {
+        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
+        if (plot == null || !plot.canEdit(player.getUUID())) {
+            reject(player, "no edit permission or plot write-locked");
+            return;
+        }
         Deque<Batch> undo = UNDO.get(player.getUUID());
         if (undo == null || undo.isEmpty()) {
-            player.displayClientMessage(net.minecraft.network.chat.Component.literal("没有可撤销的编辑"), true);
             return;
+        }
+        int totalCells = 0;
+        boolean found = false;
+        for (Batch b : undo) {
+            if (b.plotIndex() != plot.index || b.projectEpoch() != plot.projectEpoch) {
+                break;
+            }
+            totalCells += b.changes().size();
+            if (b.stepNo() == targetStep) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return;
+        }
+        if (!consumeEditBudget(player, Math.max(1.0D, totalCells / 256.0D))) {
+            return;
+        }
+        List<Change> allChanges = new ArrayList<>();
+        int steps = 0;
+        while (!undo.isEmpty() && undo.peekFirst().stepNo() >= targetStep && steps < 512) {
+            List<Change> stepChanges = undoOne(level, player, false, true);
+            if (stepChanges == null) {
+                break;
+            }
+            allChanges.addAll(stepChanges);
+            steps++;
+        }
+        if (!allChanges.isEmpty()) {
+            refresh(player, level, allChanges, false);
+            sendBuildLog(player);
+        }
+    }
+
+    private static void undo(ServerLevel level, ServerPlayer player) {
+        undoOne(level, player, true, false);
+    }
+
+    private static List<Change> undoOne(ServerLevel level, ServerPlayer player, boolean notify, boolean budgetChecked) {
+        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
+        if (plot == null || !plot.canEdit(player.getUUID())) {
+            if (notify) {
+                reject(player, "no edit permission or plot write-locked");
+            }
+            return null;
+        }
+        Deque<Batch> undo = UNDO.get(player.getUUID());
+        if (undo == null || undo.isEmpty()) {
+            if (notify) {
+                player.displayClientMessage(net.minecraft.network.chat.Component.literal("没有可撤销的编辑"), true);
+            }
+            return null;
+        }
+        Batch peek = undo.peekFirst();
+        if (peek.plotIndex() != plot.index || peek.projectEpoch() != plot.projectEpoch) {
+            undo.clear();
+            REDO.remove(player.getUUID());
+            sendBuildLog(player);
+            if (notify) {
+                player.displayClientMessage(net.minecraft.network.chat.Component.literal("当前工程已切换，旧撤销记录已失效"), true);
+            }
+            return null;
+        }
+        if (!budgetChecked && !consumeEditBudget(player, Math.max(1.0D, peek.changes().size() / 256.0D))) {
+            return null;
         }
         Batch batch = undo.removeFirst();
         List<Change> changes = batch.changes();
-        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).plot(player.getUUID());
         for (int i = changes.size() - 1; i >= 0; i--) {
             Change c = changes.get(i);
+            if (!insidePlot(plot, c.pos())) {
+                continue;
+            }
             apply(level, c, false);
             syncScaffoldTracking(plot, c.pos(), c.oldState());
         }
         REDO.computeIfAbsent(player.getUUID(), key -> new ArrayDeque<>()).addFirst(batch);
-        refresh(player, level, changes, false);
+        if (notify) {
+            refresh(player, level, changes, false);
+            sendBuildLog(player);
+        }
+        return changes;
     }
 
     private static void redo(ServerLevel level, ServerPlayer player) {
+        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
+        if (plot == null || !plot.canEdit(player.getUUID())) {
+            reject(player, "no edit permission or plot write-locked");
+            return;
+        }
         Deque<Batch> redo = REDO.get(player.getUUID());
         if (redo == null || redo.isEmpty()) {
             player.displayClientMessage(net.minecraft.network.chat.Component.literal("没有可重做的编辑"), true);
             return;
         }
+        Batch peek = redo.peekFirst();
+        if (peek.plotIndex() != plot.index || peek.projectEpoch() != plot.projectEpoch) {
+            redo.clear();
+            sendBuildLog(player);
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal("当前工程已切换，旧重做记录已失效"), true);
+            return;
+        }
+        if (!consumeEditBudget(player, Math.max(1.0D, peek.changes().size() / 256.0D))) {
+            return;
+        }
         Batch batch = redo.removeFirst();
         List<Change> changes = batch.changes();
-        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).plot(player.getUUID());
         for (Change change : changes) {
+            if (!insidePlot(plot, change.pos())) {
+                continue;
+            }
             apply(level, change, true);
             syncScaffoldTracking(plot, change.pos(), change.newState());
         }
         Deque<Batch> undo = UNDO.computeIfAbsent(player.getUUID(), key -> new ArrayDeque<>());
         undo.addFirst(batch);
-        while (undo.size() > 1 && (undo.size() > UNDO_LIMIT || cellCount(undo) > UNDO_CELL_LIMIT)) {
-            undo.removeLast();
-        }
+        trimUndo(player.getUUID(), undoLimitFor(player.getUUID()));
         refresh(player, level, changes, true);
+        sendBuildLog(player);
     }
 
     private static void syncScaffoldTracking(ShipyardSavedData.Plot plot, BlockPos pos, BlockState resulting) {
@@ -1250,7 +1763,7 @@ public final class ShipyardServer {
 
     private static void refresh(ServerPlayer player, ServerLevel level, List<Change> changes, boolean forward) {
         ShipyardSavedData data = ShipyardSavedData.get(level);
-        ShipyardSavedData.Plot plot = data.plot(player.getUUID());
+        ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
         if (plot != null) {
             trackChanges(level, plot, changes, forward);
             data.setDirty(player.getUUID(), true);
@@ -1269,34 +1782,422 @@ public final class ShipyardServer {
         refreshCore(level, plot, pos, pos);
     }
 
-    /** 用编辑影响范围（多方块副段/批量填充）一次性扩展核心扫描范围后重扫。 */
+    /** 用编辑影响范围（多方块副段/批量填充）登记脏核心，在 tick 末尾合并后统一重扫。 */
     public static void refreshCore(ServerLevel level, ShipyardSavedData.Plot plot,
                                    BlockPos minPos, BlockPos maxPos) {
-        List<ShipCoreBlockEntity> cores = ShipCores.coresNear(level, minPos, 96.0D);
-        if (cores.isEmpty()) {
-            cores = ShipCores.coresNear(level,
-                    new BlockPos(plot.originX(), plot.originY(), plot.originZ()), 256.0D);
+        if (level == null || plot == null) {
+            return;
         }
-        for (ShipCoreBlockEntity core : cores) {
-            ShipGeometry.Bounds current = core.scanBounds();
-            ShipGeometry.Bounds base = current != null ? current : new ShipGeometry.Bounds(
-                    core.getBlockPos().getX() - 24, core.getBlockPos().getY() - 24,
-                    core.getBlockPos().getZ() - 24,
-                    core.getBlockPos().getX() + 24, core.getBlockPos().getY() + 24,
-                    core.getBlockPos().getZ() + 24);
-            // 多包一格，保证新方块的相邻船壳也在洪水填充范围内。
-            int minX = Math.min(base.minX(), minPos.getX() - 1);
-            int minY = Math.min(base.minY(), minPos.getY() - 1);
-            int minZ = Math.min(base.minZ(), minPos.getZ() - 1);
-            int maxX = Math.max(base.maxX(), maxPos.getX() + 1);
-            int maxY = Math.max(base.maxY(), maxPos.getY() + 1);
-            int maxZ = Math.max(base.maxZ(), maxPos.getZ() + 1);
-            ShipGeometry.Bounds expanded = new ShipGeometry.Bounds(minX, minY, minZ, maxX, maxY, maxZ);
-            if (!expanded.equals(current)) {
-                core.setScanBounds(expanded);
+        DIRTY_CORES.compute(plot.index, (idx, existing) -> {
+            if (existing == null || existing.level != level) {
+                return new DirtyCoreRegion(level, plot, minPos, maxPos);
             }
-            core.rescan(level);
+            existing.expand(minPos, maxPos);
+            return existing;
+        });
+    }
+
+    /** 立即冲刷全部脏核心并合并重扫（供 tick 末尾、试航起航、保存蓝图及单测调用）。 */
+    public static void flushDirtyCoresNow() {
+        if (DIRTY_CORES.isEmpty()) {
+            return;
         }
+        List<DirtyCoreRegion> regions = new ArrayList<>(DIRTY_CORES.values());
+        DIRTY_CORES.clear();
+        for (DirtyCoreRegion region : regions) {
+            long t0 = System.nanoTime();
+            ServerLevel level = region.level;
+            ShipyardSavedData.Plot plot = region.plot;
+            ShipyardChunkTickets.touch(level, plot);
+            BlockPos minPos = new BlockPos(region.minX, region.minY, region.minZ);
+            BlockPos maxPos = new BlockPos(region.maxX, region.maxY, region.maxZ);
+            List<ShipCoreBlockEntity> cores = ShipCores.coresNear(level, minPos, 96.0D);
+            if (cores.isEmpty()) {
+                cores = ShipCores.coresNear(level,
+                        new BlockPos(plot.originX(), plot.originY(), plot.originZ()), 256.0D);
+            }
+            for (ShipCoreBlockEntity core : cores) {
+                ShipGeometry.Bounds current = core.scanBounds();
+                ShipGeometry.Bounds base = current != null ? current : new ShipGeometry.Bounds(
+                        core.getBlockPos().getX() - 24, core.getBlockPos().getY() - 24,
+                        core.getBlockPos().getZ() - 24,
+                        core.getBlockPos().getX() + 24, core.getBlockPos().getY() + 24,
+                        core.getBlockPos().getZ() + 24);
+                int minX = Math.min(base.minX(), minPos.getX() - 1);
+                int minY = Math.min(base.minY(), minPos.getY() - 1);
+                int minZ = Math.min(base.minZ(), minPos.getZ() - 1);
+                int maxX = Math.max(base.maxX(), maxPos.getX() + 1);
+                int maxY = Math.max(base.maxY(), maxPos.getY() + 1);
+                int maxZ = Math.max(base.maxZ(), maxPos.getZ() + 1);
+                ShipGeometry.Bounds expanded = new ShipGeometry.Bounds(minX, minY, minZ, maxX, maxY, maxZ);
+                if (!expanded.equals(current)) {
+                    core.setScanBounds(expanded);
+                }
+                core.rescan(level);
+                ShipyardMetrics.RESCAN_CALLS.incrementAndGet();
+            }
+            ShipyardMetrics.RESCAN.record(System.nanoTime() - t0);
+        }
+    }
+
+    public static void interact(ServerPlayer player, ShipyardInteractPacket pkt) {
+        if (player == null || pkt == null || !(player.level() instanceof ServerLevel level)
+                || !level.dimension().equals(ModDimensions.SHIPYARD)) {
+            return;
+        }
+        if (!player.isCreative() && !player.hasPermissions(2)) {
+            reject(player, "no permission");
+            return;
+        }
+        if (!consumeEditBudget(player, 1.0D)) {
+            reject(player, "edit rate limited");
+            return;
+        }
+        ShipyardSavedData data = ShipyardSavedData.get(level);
+        ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
+        BlockPos pos = pkt.pos();
+        if (plot == null || !insidePlot(plot, pos)) {
+            reject(player, "outside plot " + pos.toShortString());
+            return;
+        }
+        if (!plot.canEdit(player.getUUID())) {
+            reject(player, "no edit permission or plot write-locked");
+            return;
+        }
+        if (!level.hasChunkAt(pos)) {
+            return;
+        }
+        ShipyardChunkTickets.touch(level, plot);
+        BlockState current = level.getBlockState(pos);
+        if (current.isAir()) {
+            return;
+        }
+
+        if (pkt.action() == ShipyardInteractPacket.ACTION_CLEAR_WIRES) {
+            clearWiresAt(player, level, data, plot, pos);
+            return;
+        }
+
+        if (pkt.action() == ShipyardInteractPacket.ACTION_ROTATE_CW
+                || pkt.action() == ShipyardInteractPacket.ACTION_ROTATE_CCW) {
+            boolean cw = pkt.action() == ShipyardInteractPacket.ACTION_ROTATE_CW;
+            rotateAt(player, level, data, plot, pos, current, cw);
+            return;
+        }
+
+        BlockState next = switch (pkt.action()) {
+            case ShipyardInteractPacket.ACTION_FLIP_PROP -> flipBlockState(current);
+            case ShipyardInteractPacket.ACTION_SET_PROPERTY ->
+                    applySafeProperty(current, pkt.propName(), pkt.propValue());
+            case ShipyardInteractPacket.ACTION_APPLY_CONFIG ->
+                    applyConfigPayload(current, pkt.payload());
+            default -> current;
+        };
+
+        boolean beChanged = false;
+        CompoundTag oldBe = blockEntityTag(level, pos);
+        if (next != current) {
+            level.setBlock(pos, next, Block.UPDATE_ALL);
+        }
+        if (pkt.action() == ShipyardInteractPacket.ACTION_APPLY_CONFIG && pkt.payload() != null) {
+            beChanged = applyPowerBoxFromPayload(level, plot, pos, pkt.payload());
+        }
+        if (next == current && !beChanged) {
+            if (pkt.action() == ShipyardInteractPacket.ACTION_FLIP_PROP) {
+                player.displayClientMessage(net.minecraft.network.chat.Component.literal("该方块没有可翻转的属性"), true);
+            }
+            return;
+        }
+        CompoundTag newBe = blockEntityTag(level, pos);
+        List<Change> changes = List.of(new Change(pos.immutable(), current, oldBe, level.getBlockState(pos), newBe));
+        String label = switch (pkt.action()) {
+            case ShipyardInteractPacket.ACTION_FLIP_PROP -> "属性翻转";
+            case ShipyardInteractPacket.ACTION_SET_PROPERTY -> "属性调节";
+            case ShipyardInteractPacket.ACTION_APPLY_CONFIG -> "属性涂刷";
+            default -> "交互调节";
+        };
+        push(player, label, false, changes);
+        trackChanges(level, plot, changes);
+        data.setDirty(player.getUUID(), true);
+        data.setDirty();
+        schedule(player, level, plot);
+        player.displayClientMessage(net.minecraft.network.chat.Component.literal("已应用" + label), true);
+    }
+
+    private static void rotateAt(ServerPlayer player, ServerLevel level, ShipyardSavedData data,
+                                 ShipyardSavedData.Plot plot, BlockPos pos, BlockState current, boolean clockwise) {
+        if (!hasPartProperty(current)) {
+            BlockState rotated = rotateBlockState(current, clockwise);
+            if (rotated == current) {
+                player.displayClientMessage(net.minecraft.network.chat.Component.literal("该方块不支持旋转"), true);
+                return;
+            }
+            CompoundTag oldBe = blockEntityTag(level, pos);
+            level.setBlock(pos, rotated, Block.UPDATE_ALL);
+            CompoundTag newBe = blockEntityTag(level, pos);
+            List<Change> changes = List.of(new Change(pos.immutable(), current, oldBe, rotated, newBe));
+            push(player, clockwise ? "顺时针旋转" : "逆时针旋转", false, changes);
+            trackChanges(level, plot, changes);
+            data.setDirty(player.getUUID(), true);
+            data.setDirty();
+            schedule(player, level, plot);
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                    clockwise ? "已顺时针旋转 90°" : "已逆时针旋转 90°"), true);
+            return;
+        }
+
+        // 多方块设备旋转：先定位主段并快照全部关联分片，失败则原子回滚
+        Set<BlockPos> group = new LinkedHashSet<>();
+        collectRemovalTargets(level, pos, current, group);
+        BlockPos masterPos = null;
+        BlockState masterState = null;
+        for (BlockPos gp : group) {
+            BlockState gs = level.getBlockState(gp);
+            if (gs.equals(normalizeMasterPart(gs))) {
+                masterPos = gp.immutable();
+                masterState = gs;
+                break;
+            }
+        }
+        if (masterPos == null || masterState == null) {
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal("未找到多方块设备主段"), true);
+            return;
+        }
+        BlockState rotatedMaster = rotateBlockState(masterState, clockwise);
+        if (rotatedMaster == masterState) {
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal("该设备不支持旋转"), true);
+            return;
+        }
+
+        Map<BlockPos, BlockState> before = new LinkedHashMap<>();
+        Map<BlockPos, CompoundTag> beforeBe = new LinkedHashMap<>();
+        for (BlockPos gp : group) {
+            before.put(gp.immutable(), level.getBlockState(gp));
+            CompoundTag tag = blockEntityTag(level, gp);
+            if (tag != null) {
+                beforeBe.put(gp.immutable(), tag);
+            }
+        }
+        CompoundTag oldMasterBe = beforeBe.get(masterPos);
+
+        removeTargets(level, group);
+        List<Change> placed = placeWithParts(level, player, plot, masterPos, rotatedMaster);
+        if (placed == null || placed.isEmpty()) {
+            restore(level, before, beforeBe);
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal("旋转受阻：周围空间不足"), true);
+            return;
+        }
+
+        // 完整恢复主方块实体状态（容器物品、反应堆燃料、long 编码的 PowerBox/TurretPos 等）
+        if (oldMasterBe != null) {
+            BlockEntity newBe = level.getBlockEntity(masterPos);
+            if (newBe != null) {
+                CompoundTag restored = oldMasterBe.copy();
+                restored.putInt("x", masterPos.getX());
+                restored.putInt("y", masterPos.getY());
+                restored.putInt("z", masterPos.getZ());
+                newBe.load(restored);
+                newBe.setChanged();
+                BlockState curMaster = level.getBlockState(masterPos);
+                level.sendBlockUpdated(masterPos, curMaster, curMaster, 3);
+            }
+        }
+
+        Set<BlockPos> allPos = new LinkedHashSet<>(before.keySet());
+        for (Change c : placed) {
+            allPos.add(c.pos());
+        }
+        List<Change> changes = new ArrayList<>(allPos.size());
+        for (BlockPos p : allPos) {
+            BlockState oldS = before.getOrDefault(p, Blocks.AIR.defaultBlockState());
+            CompoundTag oldT = beforeBe.get(p);
+            BlockState newS = level.getBlockState(p);
+            CompoundTag newT = blockEntityTag(level, p);
+            if (oldS != newS || !java.util.Objects.equals(oldT, newT)) {
+                changes.add(new Change(p.immutable(), oldS, oldT, newS, newT));
+            }
+        }
+        if (!changes.isEmpty()) {
+            push(player, clockwise ? "设备顺时针旋转" : "设备逆时针旋转", false, changes);
+            trackChanges(level, plot, changes);
+            data.setDirty(player.getUUID(), true);
+            data.setDirty();
+            schedule(player, level, plot);
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                    clockwise ? "设备已顺时针旋转 90°" : "设备已逆时针旋转 90°"), true);
+        }
+    }
+
+    private static void clearWiresAt(ServerPlayer player, ServerLevel level, ShipyardSavedData data,
+                                     ShipyardSavedData.Plot plot, BlockPos pos) {
+        List<Change> changes = new ArrayList<>();
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be != null) {
+            BlockState s = level.getBlockState(pos);
+            CompoundTag before = blockEntityTag(level, pos);
+            boolean modified = false;
+            if (be instanceof PowerConsumer consumer && consumer.powerBox() != null) {
+                consumer.setPowerBox(null);
+                be.setChanged();
+                modified = true;
+            }
+            if (be instanceof TurretStationBlockEntity station && station.turretPos() != null) {
+                station.clearBinding();
+                modified = true;
+            }
+            if (modified) {
+                changes.add(new Change(pos.immutable(), s, before, s, blockEntityTag(level, pos)));
+            }
+        }
+        if (be instanceof JunctionBoxBlockEntity) {
+            for (int cx = plot.minX >> 4; cx <= plot.maxX >> 4; cx++) {
+                for (int cz = plot.minZ >> 4; cz <= plot.maxZ >> 4; cz++) {
+                    if (!level.hasChunk(cx, cz)) {
+                        continue;
+                    }
+                    var chunk = level.getChunk(cx, cz);
+                    for (BlockEntity candidate : chunk.getBlockEntities().values()) {
+                        if (candidate instanceof PowerConsumer consumer
+                                && pos.equals(consumer.powerBox())
+                                && insidePlot(plot, candidate.getBlockPos())) {
+                            BlockPos cp = candidate.getBlockPos().immutable();
+                            BlockState cs = level.getBlockState(cp);
+                            CompoundTag before = blockEntityTag(level, cp);
+                            consumer.setPowerBox(null);
+                            candidate.setChanged();
+                            changes.add(new Change(cp, cs, before, cs, blockEntityTag(level, cp)));
+                        }
+                    }
+                }
+            }
+        }
+        if (!changes.isEmpty()) {
+            push(player, "清空连线", false, changes);
+            data.setDirty(player.getUUID(), true);
+            data.setDirty();
+            schedule(player, level, plot);
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                    "已清空 " + changes.size() + " 条设备连线"), true);
+        } else {
+            player.displayClientMessage(net.minecraft.network.chat.Component.literal("该设备当前没有可清空的连线"), true);
+        }
+    }
+
+    private static BlockState applyConfigPayload(BlockState current, CompoundTag payload) {
+        if (payload == null || !payload.contains("Props")) {
+            return current;
+        }
+        CompoundTag props = payload.getCompound("Props");
+        BlockState next = current;
+        for (String key : props.getAllKeys()) {
+            next = applySafeProperty(next, key, props.getString(key));
+        }
+        return next;
+    }
+
+    private static boolean applyPowerBoxFromPayload(ServerLevel level, ShipyardSavedData.Plot plot,
+                                                    BlockPos pos, CompoundTag payload) {
+        if (!payload.contains("PowerBox")) {
+            return false;
+        }
+        BlockEntity be = level.getBlockEntity(pos);
+        if (!(be instanceof PowerConsumer consumer)) {
+            return false;
+        }
+        BlockPos boxPos = NbtUtils.readBlockPos(payload.getCompound("PowerBox"));
+        if (!insidePlot(plot, boxPos) || !(level.getBlockEntity(boxPos) instanceof JunctionBoxBlockEntity)) {
+            return false;
+        }
+        if (boxPos.equals(consumer.powerBox())) {
+            return false;
+        }
+        consumer.setPowerBox(boxPos.immutable());
+        be.setChanged();
+        return true;
+    }
+
+    public static boolean isProtectedProperty(String name) {
+        return "part".equals(name) || "half_part".equals(name) || "waterlogged".equals(name);
+    }
+
+    public static BlockState applySafeProperty(BlockState state, String name, String value) {
+        if (state == null || name == null || name.isEmpty() || value == null || isProtectedProperty(name)) {
+            return state;
+        }
+        if ("half".equals(name) && state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF)) {
+            return state;
+        }
+        for (Property<?> prop : state.getProperties()) {
+            if (name.equals(prop.getName())) {
+                return setPropertyFromString(state, prop, value);
+            }
+        }
+        return state;
+    }
+
+    private static <T extends Comparable<T>> BlockState setPropertyFromString(BlockState state, Property<T> prop, String value) {
+        return prop.getValue(value).map(v -> state.setValue(prop, v)).orElse(state);
+    }
+
+    public static BlockState rotateBlockState(BlockState state, boolean clockwise) {
+        if (state == null) {
+            return null;
+        }
+        Rotation rot = clockwise ? Rotation.CLOCKWISE_90 : Rotation.COUNTERCLOCKWISE_90;
+        if (state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
+            Direction cur = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
+            return state.setValue(BlockStateProperties.HORIZONTAL_FACING, rot.rotate(cur));
+        }
+        if (state.hasProperty(BlockStateProperties.FACING)) {
+            Direction cur = state.getValue(BlockStateProperties.FACING);
+            if (cur.getAxis().isHorizontal()) {
+                return state.setValue(BlockStateProperties.FACING, rot.rotate(cur));
+            }
+            // 上下朝向时循环切换方向
+            return state.cycle(BlockStateProperties.FACING);
+        }
+        if (state.hasProperty(BlockStateProperties.AXIS)) {
+            Direction.Axis axis = state.getValue(BlockStateProperties.AXIS);
+            if (axis == Direction.Axis.X) {
+                return state.setValue(BlockStateProperties.AXIS, Direction.Axis.Z);
+            }
+            if (axis == Direction.Axis.Z) {
+                return state.setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+            }
+        }
+        return state.rotate(rot);
+    }
+
+    public static BlockState flipBlockState(BlockState state) {
+        if (state == null) {
+            return null;
+        }
+        if (state.hasProperty(BlockStateProperties.HALF)) {
+            Half cur = state.getValue(BlockStateProperties.HALF);
+            return state.setValue(BlockStateProperties.HALF, cur == Half.TOP ? Half.BOTTOM : Half.TOP);
+        }
+        if (state.hasProperty(BlockStateProperties.DOOR_HINGE)) {
+            DoorHingeSide cur = state.getValue(BlockStateProperties.DOOR_HINGE);
+            return state.setValue(BlockStateProperties.DOOR_HINGE,
+                    cur == DoorHingeSide.LEFT ? DoorHingeSide.RIGHT : DoorHingeSide.LEFT);
+        }
+        if (state.hasProperty(BlockStateProperties.SLAB_TYPE)) {
+            SlabType cur = state.getValue(BlockStateProperties.SLAB_TYPE);
+            if (cur != SlabType.DOUBLE) {
+                return state.setValue(BlockStateProperties.SLAB_TYPE,
+                        cur == SlabType.TOP ? SlabType.BOTTOM : SlabType.TOP);
+            }
+        }
+        if (state.hasProperty(BlockStateProperties.OPEN)) {
+            return state.cycle(BlockStateProperties.OPEN);
+        }
+        if (state.hasProperty(BlockStateProperties.LIT)) {
+            return state.cycle(BlockStateProperties.LIT);
+        }
+        if (state.hasProperty(BlockStateProperties.POWERED)) {
+            return state.cycle(BlockStateProperties.POWERED);
+        }
+        return rotateBlockState(state, false);
     }
 
     private static void reject(ServerPlayer player, String reason) {

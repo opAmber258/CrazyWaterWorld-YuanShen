@@ -14,6 +14,12 @@ public record ShipyardRequestPacket() {
 
     private static final java.util.Map<java.util.UUID, Long> LAST_REQ_MS = new java.util.concurrent.ConcurrentHashMap<>();
 
+    public static void clearPlayer(java.util.UUID uuid) {
+        if (uuid != null) {
+            LAST_REQ_MS.remove(uuid);
+        }
+    }
+
     public void encode(FriendlyByteBuf buf) {
     }
 
@@ -35,11 +41,12 @@ public record ShipyardRequestPacket() {
                 return;
             }
             LAST_REQ_MS.put(player.getUUID(), now);
-            ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).plot(player.getUUID());
+            ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
             if (plot != null) {
                 ModNetwork.sendToPlayer(player, ShipyardStatePacket.of(plot));
                 ModNetwork.sendToPlayer(player, ShipyardStatusPacket.of(
                         com.opamb.barotrauma.world.shipyard.ShipyardValidator.validate(level, plot)));
+                com.opamb.barotrauma.world.shipyard.ShipyardServer.sendBuildLog(player);
             }
         });
         context.setPacketHandled(true);

@@ -264,14 +264,14 @@ public final class ShipyardInventoryScreen extends ScaledScreen {
 
         // 1. 第一人称模式与工具箱
         g.drawString(font, "第一人称工具：" + (ShipyardClient.firstPersonBuildMode()
-                ? ShipyardClient.fpTool().label : "纯漫游"), ix, cy, TEXT_MUTED, false);
+                ? ShipyardClient.fpTool().label : "交互模式"), ix, cy, TEXT_MUTED, false);
         cy += 11;
         int bw3 = (iw - 4) / 3;
         boolean build = ShipyardClient.firstPersonBuildMode();
         boolean wire = build && ShipyardClient.fpTool() == ShipyardClient.FpTool.WIRE;
         drawChip(g, mx, my, ix, cy, bw3, 15, "工具箱 G", false, GOLD);
         drawChip(g, mx, my, ix + bw3 + 2, cy, bw3, 15, "连线 J", wire, CYAN);
-        drawChip(g, mx, my, ix + (bw3 + 2) * 2, cy, bw3, 15, "漫游", !build, TEXT_MUTED);
+        drawChip(g, mx, my, ix + (bw3 + 2) * 2, cy, bw3, 15, "交互", !build, 0xFF34C8AD);
         cy += 21;
 
         // 2. 对称镜像（第一人称朝向随原版玩家视角）

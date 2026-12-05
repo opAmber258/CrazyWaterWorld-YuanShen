@@ -30,17 +30,47 @@ public final class ShipyardManager {
     private ShipyardManager() {
     }
 
-    /** 造船厂与试航海域严禁刷出或加载原版怪物/野生生物（保留模组训练人偶/气球与 NPC）。 */
+    /** 造船厂与试航海域严禁刷出或加载原版怪物/野生生物；造船厂内禁止掉落物（ItemEntity）存在。 */
     @SubscribeEvent
     public static void onEntityJoinShipyard(net.minecraftforge.event.entity.EntityJoinLevelEvent event) {
         if (event.getLevel().isClientSide()) {
             return;
         }
         ResourceKey<Level> dim = event.getLevel().dimension();
+        if (dim.equals(ModDimensions.SHIPYARD) && event.getEntity() instanceof net.minecraft.world.entity.item.ItemEntity itemEntity) {
+            net.minecraft.world.item.ItemStack stack = itemEntity.getItem();
+            if (!stack.isEmpty() && event.getLevel() instanceof ServerLevel serverLevel) {
+                net.minecraft.world.entity.player.Player nearest = serverLevel.getNearestPlayer(itemEntity, 12.0D);
+                if (nearest instanceof ServerPlayer sp && !sp.isCreative()) {
+                    if (!sp.getInventory().add(stack.copy())) {
+                        sp.displayClientMessage(Component.literal("背包已满，部分容器/方块掉落未能收入").withStyle(ChatFormatting.YELLOW), true);
+                    }
+                }
+            }
+            event.setCanceled(true);
+            return;
+        }
         if (!dim.equals(ModDimensions.SHIPYARD) && !dim.equals(ModDimensions.SHIPYARD_TEST)) {
             return;
         }
         if (isUnwantedShipyardMob(event.getEntity())) {
+            event.setCanceled(true);
+        }
+    }
+
+    /** 造船厂内丢弃物品直接拦截，不在地上生成掉落物实体；生存模式下归还背包避免误丢。 */
+    @SubscribeEvent
+    public static void onItemToss(net.minecraftforge.event.entity.item.ItemTossEvent event) {
+        if (event.getPlayer() != null && !event.getPlayer().level().isClientSide()
+                && event.getPlayer().level().dimension().equals(ModDimensions.SHIPYARD)) {
+            if (!event.getPlayer().isCreative() && event.getEntity() != null) {
+                net.minecraft.world.item.ItemStack stack = event.getEntity().getItem();
+                if (!stack.isEmpty() && !event.getPlayer().getInventory().add(stack.copy())) {
+                    if (event.getPlayer() instanceof ServerPlayer sp) {
+                        sp.displayClientMessage(Component.literal("背包已满，造船厂内禁止丢弃物品").withStyle(ChatFormatting.YELLOW), true);
+                    }
+                }
+            }
             event.setCanceled(true);
         }
     }
@@ -55,15 +85,40 @@ public final class ShipyardManager {
         if (level == null) {
             return;
         }
+        boolean isShipyard = level.dimension().equals(ModDimensions.SHIPYARD);
         java.util.List<net.minecraft.world.entity.Entity> discardList = new java.util.ArrayList<>();
         for (net.minecraft.world.entity.Entity entity : level.getAllEntities()) {
-            if (isUnwantedShipyardMob(entity)) {
+            if (isUnwantedShipyardMob(entity)
+                    || (isShipyard && entity instanceof net.minecraft.world.entity.item.ItemEntity)) {
                 discardList.add(entity);
             }
         }
         for (net.minecraft.world.entity.Entity entity : discardList) {
             entity.discard();
         }
+    }
+
+    public static boolean isStandaloneShipyard(MinecraftServer server) {
+        if (server == null) {
+            return false;
+        }
+        ServerLevel shipyard = server.getLevel(ModDimensions.SHIPYARD);
+        ShipyardSavedData data = shipyard != null ? ShipyardSavedData.get(shipyard) : null;
+        if (data != null && data.isStandalone()) {
+            return true;
+        }
+        boolean matched = "潜渊症 · 独立造船厂".equals(server.getWorldData().getLevelName());
+        if (!matched) {
+            java.nio.file.Path root = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+            if (root != null) {
+                java.nio.file.Path norm = root.toAbsolutePath().normalize();
+                matched = norm.getFileName() != null && "barotrauma_shipyard".equals(norm.getFileName().toString());
+            }
+        }
+        if (matched && data != null) {
+            data.markStandalone();
+        }
+        return matched;
     }
 
     /** 玩家重进存档时若仍在船厂，补发地块状态；若滞留在无活跃试航的试航海域，自动安全送回船厂。 */
@@ -73,8 +128,13 @@ public final class ShipyardManager {
                 || !(player.level() instanceof ServerLevel level)) {
             return;
         }
+        MinecraftServer server = player.getServer();
+        if (isStandaloneShipyard(server) && !level.dimension().equals(ModDimensions.SHIPYARD)
+                && !level.dimension().equals(ModDimensions.SHIPYARD_TEST)) {
+            server.execute(() -> enter(player));
+            return;
+        }
         if (level.dimension().equals(ModDimensions.SHIPYARD_TEST)) {
-            MinecraftServer server = player.getServer();
             ServerLevel shipyard = server == null ? null : server.getLevel(ModDimensions.SHIPYARD);
             boolean activeOwner = shipyard != null
                     && player.getUUID().equals(ShipyardSavedData.get(shipyard).testOwner())
@@ -91,12 +151,124 @@ public final class ShipyardManager {
             return;
         }
         purgeUnwantedMobs(level);
-        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).plot(player.getUUID());
+        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
         if (plot != null) {
             ShipyardPlot.refreshPlatformLight(level, ShipyardPlot.center(plot), 32);
             grantShipyardFlight(player);
+            if (player.isDeadOrDying() || player.getHealth() <= 0.0F) {
+                player.setHealth(player.getMaxHealth());
+            }
+            if (player.getY() < plot.originY() - 1.0D || !ShipyardServer.insidePlot(plot, player.blockPosition())) {
+                rescueToPlot(player, level, plot);
+            } else if (!player.onGround() && player.getAbilities().mayfly && !player.getAbilities().flying) {
+                player.getAbilities().flying = true;
+                player.onUpdateAbilities();
+            }
             com.opamb.barotrauma.network.ModNetwork.sendToPlayer(player,
                     com.opamb.barotrauma.network.ShipyardStatePacket.of(plot));
+        }
+    }
+
+    /** 造船厂内免疫虚空/创造模式意外死亡，掉出安全区时自动拉回地块中心。 */
+    @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGHEST)
+    public static void onLivingAttack(net.minecraftforge.event.entity.living.LivingAttackEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)
+                || !player.level().dimension().equals(ModDimensions.SHIPYARD)) {
+            return;
+        }
+        if (player.isCreative() || event.getSource().is(net.minecraft.world.damagesource.DamageTypes.FELL_OUT_OF_WORLD)
+                || event.getSource().is(net.minecraft.world.damagesource.DamageTypes.IN_WALL)
+                || event.getSource().is(net.minecraft.world.damagesource.DamageTypes.FALL)) {
+            event.setCanceled(true);
+            if (event.getSource().is(net.minecraft.world.damagesource.DamageTypes.FELL_OUT_OF_WORLD)
+                    || player.getY() < ModDimensions.SHIPYARD_PLOT_Y - 1) {
+                rescueToPlot(player);
+            }
+        }
+    }
+
+    /** 造船厂台面往低一格（Y=63，视觉仍为虚空）即世界最低可站立平面，不允许再往下落。 */
+    @SubscribeEvent
+    public static void onPlayerTick(net.minecraftforge.event.TickEvent.PlayerTickEvent event) {
+        if (event.phase != net.minecraftforge.event.TickEvent.Phase.END
+                || event.player.level().isClientSide()
+                || !(event.player instanceof ServerPlayer player)
+                || !player.level().dimension().equals(ModDimensions.SHIPYARD)) {
+            return;
+        }
+        double floorY = ModDimensions.SHIPYARD_PLOT_Y - 1.0D;
+        // 兼容旧存档已生成的虚空区块：仅在台面外围且玩家接近地面时每 5 tick 补一层隐形屏障
+        if (player.tickCount % 5 == 0 && player.getY() <= ModDimensions.SHIPYARD_PLOT_Y + 4.0D) {
+            ServerLevel level = player.serverLevel();
+            int px = net.minecraft.util.Mth.floor(player.getX());
+            int pz = net.minecraft.util.Mth.floor(player.getZ());
+            ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
+            int ox = plot != null ? plot.originX() : ModDimensions.SHIPYARD_ORIGIN_X;
+            int oz = plot != null ? plot.originZ() : 0;
+            if (Math.abs(px - ox) > 31 || Math.abs(pz - oz) > 31) {
+                int by = ModDimensions.SHIPYARD_PLOT_Y - 2;
+                BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        cursor.set(px + dx, by, pz + dz);
+                        if (level.isLoaded(cursor) && level.getBlockState(cursor).isAir()) {
+                            level.setBlock(cursor, net.minecraft.world.level.block.Blocks.BARRIER.defaultBlockState(), 2);
+                        }
+                    }
+                }
+            }
+        }
+        if (player.getY() < floorY - 0.05D) {
+            player.resetFallDistance();
+            player.setDeltaMovement(player.getDeltaMovement().x, 0.0D, player.getDeltaMovement().z);
+            player.teleportTo(player.serverLevel(), player.getX(), floorY,
+                    player.getZ(), player.getYRot(), player.getXRot());
+        }
+    }
+
+    @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGHEST)
+    public static void onLivingDeath(net.minecraftforge.event.entity.living.LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)
+                || !player.level().dimension().equals(ModDimensions.SHIPYARD)) {
+            return;
+        }
+        event.setCanceled(true);
+        player.setHealth(player.getMaxHealth());
+        rescueToPlot(player);
+    }
+
+    private static void rescueToPlot(ServerPlayer player) {
+        if (!(player.level() instanceof ServerLevel level)) {
+            return;
+        }
+        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
+        if (plot != null) {
+            rescueToPlot(player, level, plot);
+        }
+    }
+
+    private static double safeStandingY(ServerLevel level, BlockPos center) {
+        int startY = Math.max(center.getY() + 1, level.getMinBuildHeight() + 2);
+        int maxY = Math.min(level.getMaxBuildHeight() - 2, center.getY() + 48);
+        for (int y = startY; y <= maxY; y++) {
+            BlockPos feet = new BlockPos(center.getX(), y, center.getZ());
+            if (!level.getBlockState(feet).blocksMotion()
+                    && !level.getBlockState(feet.above()).blocksMotion()) {
+                return y;
+            }
+        }
+        return center.getY() + 2.0D;
+    }
+
+    private static void rescueToPlot(ServerPlayer player, ServerLevel level, ShipyardSavedData.Plot plot) {
+        BlockPos center = ShipyardPlot.center(plot);
+        player.resetFallDistance();
+        player.teleportTo(level, center.getX() + 0.5D, safeStandingY(level, center),
+                center.getZ() + 0.5D, player.getYRot(), player.getXRot());
+        grantShipyardFlight(player);
+        if (player.getAbilities().mayfly) {
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
         }
     }
 
@@ -109,12 +281,21 @@ public final class ShipyardManager {
             ShipyardSavedData data = ShipyardSavedData.get(shipyard);
             if (data.testOwner() != null) {
                 ServerLevel test = server.getLevel(ModDimensions.SHIPYARD_TEST);
+                net.minecraft.world.phys.Vec3 shipPos = null;
+                int shipRadius = 36;
                 if (test != null && com.opamb.barotrauma.ship.vs.VsPilot.hasShip()) {
+                    var shipState = com.opamb.barotrauma.ship.vs.VsPilot.state();
+                    shipPos = com.opamb.barotrauma.ship.vs.VsPilot.shipPosition();
+                    if (shipState != null && shipState.scanBounds() != null) {
+                        var bounds = shipState.scanBounds();
+                        shipRadius = Math.max(bounds.sizeX(), Math.max(bounds.sizeY(), bounds.sizeZ())) / 2 + 12;
+                    }
                     try {
                         com.opamb.barotrauma.ship.vs.VsPilot.dock(test, true);
                     } catch (RuntimeException ignored) {
                     }
                 }
+                ShipyardTestService.cleanupTestArea(test, data, shipPos, shipRadius);
                 data.endTest();
             }
         }
@@ -133,17 +314,41 @@ public final class ShipyardManager {
         ServerLevel shipyard = server == null ? null : server.getLevel(ModDimensions.SHIPYARD);
         if (shipyard != null) {
             ShipyardSavedData data = ShipyardSavedData.get(shipyard);
+            data.releaseWriteLocksOwnedBy(event.getEntity().getUUID());
             if (event.getEntity().getUUID().equals(data.testOwner())) {
                 ServerLevel test = server.getLevel(ModDimensions.SHIPYARD_TEST);
+                net.minecraft.world.phys.Vec3 shipPos = null;
+                int shipRadius = 36;
                 if (test != null && com.opamb.barotrauma.ship.vs.VsPilot.hasShip()) {
+                    var shipState = com.opamb.barotrauma.ship.vs.VsPilot.state();
+                    shipPos = com.opamb.barotrauma.ship.vs.VsPilot.shipPosition();
+                    if (shipState != null && shipState.scanBounds() != null) {
+                        var bounds = shipState.scanBounds();
+                        shipRadius = Math.max(bounds.sizeX(), Math.max(bounds.sizeY(), bounds.sizeZ())) / 2 + 12;
+                    }
                     try {
                         com.opamb.barotrauma.ship.vs.VsPilot.dock(test, true);
                     } catch (RuntimeException ignored) {
                     }
                 }
                 if (!com.opamb.barotrauma.ship.vs.VsPilot.hasShip()) {
-                    ShipyardTestService.clearTestArea(server, data);
+                    ShipyardTestService.cleanupTestArea(test, data, shipPos, shipRadius);
                     data.endTest();
+                    if (test != null) {
+                        for (ServerPlayer other : new java.util.ArrayList<>(test.players())) {
+                            ShipyardSavedData.Plot ownPlot = data.plot(other.getUUID());
+                            if (ownPlot != null) {
+                                BlockPos center = ShipyardPlot.center(ownPlot);
+                                other.teleportTo(shipyard, center.getX() + 0.5D, center.getY() + 2.0D,
+                                        center.getZ() + 0.5D, 0.0F, 15.0F);
+                            } else {
+                                ServerLevel overworld = server.overworld();
+                                BlockPos spawn = overworld.getSharedSpawnPos();
+                                other.teleportTo(overworld, spawn.getX() + 0.5D, spawn.getY() + 1.0D,
+                                        spawn.getZ() + 0.5D, 0.0F, 0.0F);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -204,8 +409,8 @@ public final class ShipyardManager {
                 || !level.dimension().equals(ModDimensions.SHIPYARD)) {
             return true;
         }
-        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).plot(player.getUUID());
-        if (plot == null) {
+        ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
+        if (plot == null || !plot.canEdit(player.getUUID())) {
             return false;
         }
         if (!ShipyardServer.insidePlot(plot, pos)) {
@@ -275,7 +480,8 @@ public final class ShipyardManager {
                     player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot());
         }
         BlockPos center = ShipyardPlot.center(plot);
-        player.teleportTo(shipyard, center.getX() + 0.5D, center.getY() + 2.0D,
+        ShipyardChunkTickets.touch(shipyard, plot);
+        player.teleportTo(shipyard, center.getX() + 0.5D, safeStandingY(shipyard, center),
                 center.getZ() + 0.5D, 0.0F, 15.0F);
         grantShipyardFlight(player);
         data.markVisited(player.getUUID(), shipyard.getGameTime());
@@ -284,12 +490,20 @@ public final class ShipyardManager {
                 com.opamb.barotrauma.network.ShipyardStatePacket.of(plot));
         player.displayClientMessage(Component.translatable("shipyard.message.entered",
                 plot.index, center.getX(), center.getZ()), false);
+        player.displayClientMessage(Component.literal(
+                "⚠ 免责声明：当前造船厂的船体存放与逻辑都有可能在未来发生重大改变，请妥善保存您的产物。")
+                .withStyle(ChatFormatting.YELLOW), false);
         return true;
     }
 
     public static boolean leave(ServerPlayer player) {
         MinecraftServer server = player.getServer();
         if (server == null) {
+            return false;
+        }
+        if (isStandaloneShipyard(server)) {
+            player.displayClientMessage(Component.literal("当前为独立造船厂存档，可直接通过 Esc 返回主菜单")
+                    .withStyle(ChatFormatting.AQUA), false);
             return false;
         }
         if (player.level().dimension().equals(ModDimensions.SHIPYARD_TEST)) {

@@ -28,7 +28,23 @@ public final class ShipLibrary {
     public static final String META_FILE = "meta.json";
     public static final String STRUCTURE_FILE = "structure.nbt";
 
+    private record CachedEntry(long mtime, long size, Entry entry) {
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, CachedEntry> CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private ShipLibrary() {
+    }
+
+    public static void invalidateCache(String id) {
+        if (id != null) {
+            CACHE.remove(id);
+        }
+    }
+
+    public static void clearCache() {
+        CACHE.clear();
     }
 
     public static Path root() {
@@ -45,12 +61,30 @@ public final class ShipLibrary {
 
     public static List<Entry> list() {
         ensureRoot();
+        ShipyardBuiltins.ensureInstalled();
         List<Entry> entries = new ArrayList<>();
         try (var stream = Files.list(root())) {
             stream.filter(Files::isDirectory).forEach(dir -> {
-                Entry entry = readMeta(dir);
-                if (entry != null) {
-                    entries.add(entry);
+                String id = dir.getFileName().toString();
+                Path meta = dir.resolve(META_FILE);
+                if (!Files.isRegularFile(meta)) {
+                    CACHE.remove(id);
+                    return;
+                }
+                try {
+                    long mtime = Files.getLastModifiedTime(meta).toMillis();
+                    long size = Files.size(meta);
+                    CachedEntry cached = CACHE.get(id);
+                    if (cached != null && cached.mtime() == mtime && cached.size() == size) {
+                        entries.add(cached.entry());
+                        return;
+                    }
+                    Entry entry = readMeta(dir);
+                    if (entry != null) {
+                        CACHE.put(id, new CachedEntry(mtime, size, entry));
+                        entries.add(entry);
+                    }
+                } catch (IOException ignored) {
                 }
             });
         } catch (IOException ignored) {
@@ -87,8 +121,15 @@ public final class ShipLibrary {
             return null;
         }
         try {
+            if (Files.size(meta) > 256L * 1024L) {
+                return null;
+            }
             JsonObject json = JsonParser.parseString(Files.readString(meta, StandardCharsets.UTF_8))
                     .getAsJsonObject();
+            int schema = json.has("schema") ? json.get("schema").getAsInt() : 1;
+            if (schema > SCHEMA) {
+                return null;
+            }
             String id = string(json, "id", dir.getFileName().toString());
             if (!validId(id)) {
                 return null;
@@ -100,9 +141,14 @@ public final class ShipLibrary {
             String ownerUuid = clip(string(json, "ownerUuid", ""));
             String ownerName = clip(string(json, "ownerName", ""));
             boolean verified = json.has("verified") && json.get("verified").getAsBoolean();
+            String tag = clipMax(string(json, "tag", "工程"), 24);
+            boolean sample = json.has("sample") && json.get("sample").getAsBoolean();
+            int lastScore = json.has("lastScore") ? json.get("lastScore").getAsInt() : -1;
+            String lastScenario = clipMax(string(json, "lastScenario", ""), 32);
             return new Entry(id, clip(string(json, "name", id)), size[0], size[1], size[2],
                     json.has("blocks") ? json.get("blocks").getAsInt() : 0,
-                    devices, modified, dir, ownerUuid, ownerName, verified);
+                    devices, modified, dir, ownerUuid, ownerName, verified,
+                    tag, sample, lastScore, lastScenario);
         } catch (RuntimeException | IOException ignored) {
             return null;
         }
@@ -129,10 +175,23 @@ public final class ShipLibrary {
                 json.addProperty("ownerName", clip(entry.ownerName()));
             }
             json.addProperty("verified", entry.verified());
+            if (!entry.tag().isEmpty()) {
+                json.addProperty("tag", entry.tag());
+            }
+            if (entry.sample()) {
+                json.addProperty("sample", true);
+            }
+            if (entry.lastScore() >= 0) {
+                json.addProperty("lastScore", entry.lastScore());
+            }
+            if (!entry.lastScenario().isEmpty()) {
+                json.addProperty("lastScenario", entry.lastScenario());
+            }
             Path meta = dir.resolve(META_FILE);
             Path temp = dir.resolve(META_FILE + ".tmp");
             Files.writeString(temp, json.toString(), StandardCharsets.UTF_8);
             Files.move(temp, meta, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            CACHE.remove(entry.id());
             return true;
         } catch (IOException ignored) {
             // 上层通过返回值判断保存是否完整。
@@ -146,10 +205,14 @@ public final class ShipLibrary {
 
     /** 名称会走 writeUtf 与 UI 渲染，外部 meta 再长也必须截断。 */
     public static String clip(String name) {
-        if (name == null) {
+        return clipMax(name, 48);
+    }
+
+    public static String clipMax(String text, int maxLen) {
+        if (text == null) {
             return "";
         }
-        return name.length() <= 48 ? name : name.substring(0, 48);
+        return text.length() <= maxLen ? text : text.substring(0, maxLen);
     }
 
     private static int[] size(JsonObject json) {
@@ -190,11 +253,20 @@ public final class ShipLibrary {
 
     public record Entry(String id, String name, int sizeX, int sizeY, int sizeZ, int blocks,
                         Map<String, Integer> devices, long modified, Path directory,
-                        String ownerUuid, String ownerName, boolean verified) {
+                        String ownerUuid, String ownerName, boolean verified,
+                        String tag, boolean sample, int lastScore, String lastScenario) {
+
+        public Entry(String id, String name, int sizeX, int sizeY, int sizeZ, int blocks,
+                     Map<String, Integer> devices, long modified, Path directory,
+                     String ownerUuid, String ownerName, boolean verified) {
+            this(id, name, sizeX, sizeY, sizeZ, blocks, devices, modified, directory,
+                    ownerUuid, ownerName, verified, "工程", false, -1, "");
+        }
 
         public Entry(String id, String name, int sizeX, int sizeY, int sizeZ, int blocks,
                      Map<String, Integer> devices, long modified, Path directory) {
-            this(id, name, sizeX, sizeY, sizeZ, blocks, devices, modified, directory, "", "", false);
+            this(id, name, sizeX, sizeY, sizeZ, blocks, devices, modified, directory,
+                    "", "", false, "工程", false, -1, "");
         }
 
         public String sizeText() {

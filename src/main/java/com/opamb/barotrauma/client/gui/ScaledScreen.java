@@ -1,11 +1,13 @@
 package com.opamb.barotrauma.client.gui;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.opamb.barotrauma.client.ShipyardAnim;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * 没有物品槽的模组界面基类：照 {@link GuiScale} 的规范整体缩放。
+ * 没有物品槽的模组界面基类：照 {@link GuiScale} 的规范整体缩放，并提供轻量的统一入场淡入微缩放过渡。
  *
  * <p>子类实现 {@link #renderDesign(GuiGraphics, int, int, float)}，在里面用
  * <b>设计坐标</b>画内容（左上角 (0,0)，范围 {@code designWidth × designHeight}），
@@ -15,6 +17,7 @@ public abstract class ScaledScreen extends Screen {
 
     private final int designWidth;
     private final int designHeight;
+    private final long openedAtMs = System.currentTimeMillis();
 
     protected float uiScale = 1.0F;
     protected int panelX;
@@ -64,17 +67,48 @@ public abstract class ScaledScreen extends Screen {
 
     /* ---------------------------------------------------------------- 渲染 */
 
+    /** 入场淡入时长（毫秒），子类返回 0 可关闭默认入场动画。 */
+    protected long fadeDurationMs() {
+        return 140L;
+    }
+
+    /** 当前入场过渡进度 [0, 1]。 */
+    protected float openProgress() {
+        long dur = fadeDurationMs();
+        if (dur <= 0L) {
+            return 1.0F;
+        }
+        float t = (System.currentTimeMillis() - openedAtMs) / (float) dur;
+        return ShipyardAnim.easeOutCubic(t);
+    }
+
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics);
+        float open = openProgress();
+        float animScale = open >= 0.999F ? 1.0F : (0.97F + 0.03F * open);
         int dx = designXi(mouseX);
         int dy = designYi(mouseY);
         graphics.pose().pushPose();
         graphics.pose().translate(panelX, panelY, 0.0F);
         graphics.pose().scale(uiScale, uiScale, 1.0F);
+        if (animScale < 0.999F) {
+            float cx = designWidth * 0.5F;
+            float cy = designHeight * 0.5F;
+            graphics.pose().translate(cx, cy, 0.0F);
+            graphics.pose().scale(animScale, animScale, 1.0F);
+            graphics.pose().translate(-cx, -cy, 0.0F);
+        }
+        if (open < 0.999F) {
+            RenderSystem.enableBlend();
+            ShipyardAnim.setShaderAlpha(open);
+        }
         renderDesign(graphics, dx, dy, partialTick);
         super.render(graphics, dx, dy, partialTick);
         graphics.pose().popPose();
+        if (open < 0.999F) {
+            ShipyardAnim.resetShaderColor();
+        }
         // 悬浮提示/徽标这类"跟着鼠标走"的内容用真实坐标画在缩放之外。
         renderOverlay(graphics, mouseX, mouseY);
     }
