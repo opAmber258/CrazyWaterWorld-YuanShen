@@ -21,6 +21,7 @@
 
 - **PR 模板**：`.github/pull_request_template.md`，每个 PR 都必须回答"MEX 是否更新"。
 - **CI 门禁**：`.github/workflows/mex-guard.yml`——改了 `src/` 或 `tools/` 却没改 `.mex/` 或 `docs/` 的 PR 会变红；例外是给 PR 加 `mex-skip` 标签并在说明里写一行原因。
+- **Multi-Harness / 代码审查文档落盘**：当用户要求将改动与技术路径写入 Multi-Harness（或代码审查摘要）时，必须直接写入仓库工作区 `docs/MULTI_HARNESS.md`，不得只写在对话 Artifact 目录中。
 - **发布命令**：`.zcode/commands/publish.md`（`/publish` 或用户说"走流程"）。纯美术资产以资产文档与 Discussion 记账并直推 `main`；代码、共享工具及规则变更仍按通用流程做 MEX 记账并走 PR。
 
 ## 界面规范（新增/改动 GUI 必读）

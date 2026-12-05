@@ -42,7 +42,7 @@ edges:
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-12-02
+last_updated: 2026-12-05
 ---
 
 # Session Bootstrap
@@ -72,6 +72,8 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 这是随 Git 分享的开工阅读入口，不是自动通知；合作者获取包含本提醒的提交后才能看到。
 
 ## Current Project State
+
+- **造船厂交互重构与全面审查加固（2026-12-05，任务分支 `feat/shipyard-interact-polish-20261205`，协议升至 **68**）**：在协议 67 基础上合入造船厂全新入口与交互体系（`ShipyardTitleMenu` / `ShipyardLaunchOverlay` / `ShipyardTransitionOverlay` / `ShipyardInteractPacket` / `ShipyardCampaignLauncher`）、诊断修复预览与执行（`ShipyardRepairService` / `ShipyardRepairPacket`）、结构日志与分步回滚（`ShipyardLogPacket` / `ShipyardEditPacket` action 5–8）、多方块属性面板（`ShipyardBlockPropertyScreen`）、教程演示与动画（`ShipyardManualDemo` / `ShipyardAnim` / `ShipyardBuiltins` / `ShipyardMetrics` / `ShipyardTestScenario`）及区块票据管理（`ShipyardChunkTickets`）；同步完成三轮深层审查全部 P1/P2/P3 修复（主控 BE 快照无损旋转、批次/异步保存代次隔离、10 分钟过期写锁、防刷掉落与预算节流、单格修复与空气覆盖安全校验等）。详见 [docs/SHIPYARD.md](../docs/SHIPYARD.md) 与 [docs/MULTI_HARNESS.md](../docs/MULTI_HARNESS.md)。
 
 - **寒冷深穴边境（第 6 轮，已实测单人快捷到站后付费及跨界加载）**。协议 67，联盟与分离派均在本派声望达到 20 或船员银行支付 2,000 后开放本站锁边。第一条跨界边直接加载山脊群系的冷区过渡预设。见 [边境机制](../docs/ROUND_6_BORDER.md) 与 [整章连续性](../docs/COLD_CAVERNS_CHAPTER_ACCEPTANCE.md)。
 

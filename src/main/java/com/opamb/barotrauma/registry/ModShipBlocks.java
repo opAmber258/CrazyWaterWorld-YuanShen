@@ -285,6 +285,16 @@ public final class ModShipBlocks {
                 || block == ModBlocks.SUPERCAPACITOR.get()
                 || block == ModBlocks.COILGUN.get()
                 || block == ModBlocks.COILGUN_LOADER.get()
+                || block == ModBlocks.TURRET.get()
+                || block == ModBlocks.FREE_AIM_TURRET.get()
+                || block == ModBlocks.TRACKING_TURRET.get()
+                || block == ModBlocks.TURRET_STATION.get()
+                || block == ModBlocks.TRAINING_DUMMY_STATION.get()
+                || block == ModBlocks.ADVANCED_TRAINING_DUMMY_STATION.get()
+                || block == ModBlocks.BALLOON_DUMMY_STATION.get()
+                || block == ModBlocks.ADVANCED_BALLOON_DUMMY_STATION.get()
+                || block == ModBlocks.MISSION_TERMINAL.get()
+                || block == ModBlocks.CPU_6700X3D.get()
                 || block == ModBlocks.PERISCOPE.get()
                 || block == ModBlocks.PERISCOPE_STAND.get()
                 || block == ModBlocks.FABRICATOR.get()
@@ -311,6 +321,7 @@ public final class ModShipBlocks {
                 || block == TEST_HULL.get()
                 || block == SONAR.get()
                 || block == NAVIGATION_TERMINAL.get()
+                || block == STATION_PLATING.get()
                 || block == ModBlocks.SUBMARINE_PLATING.get()
                 // 两面潜渊症风格装饰墙视为舱壁（用户要求 2026-11-28）：不收进
                 // isShipBlock 的话装配/范围识别会把它们留在原地，耐久系统也够不到。
@@ -329,6 +340,16 @@ public final class ModShipBlocks {
                 || block == ModBlocks.SUPERCAPACITOR.get()
                 || block == ModBlocks.COILGUN.get()
                 || block == ModBlocks.COILGUN_LOADER.get()
+                || block == ModBlocks.TURRET.get()
+                || block == ModBlocks.FREE_AIM_TURRET.get()
+                || block == ModBlocks.TRACKING_TURRET.get()
+                || block == ModBlocks.TURRET_STATION.get()
+                || block == ModBlocks.TRAINING_DUMMY_STATION.get()
+                || block == ModBlocks.ADVANCED_TRAINING_DUMMY_STATION.get()
+                || block == ModBlocks.BALLOON_DUMMY_STATION.get()
+                || block == ModBlocks.ADVANCED_BALLOON_DUMMY_STATION.get()
+                || block == ModBlocks.MISSION_TERMINAL.get()
+                || block == ModBlocks.CPU_6700X3D.get()
                 || block == ModBlocks.PERISCOPE.get()
                 || block == ModBlocks.PERISCOPE_STAND.get()
                 || block == ModBlocks.FABRICATOR.get()
@@ -349,9 +370,19 @@ public final class ModShipBlocks {
                 // 铁梯是船内结构：不收集的话装配时会留在原地，副本里的船就没有梯子。
                 || block == ModBlocks.IRON_LADDER.get()
                 || block == BULKHEAD_DOOR.get()
-                // 床是船舱里的家具：儒艮号舱内有床，不收集的话装船后床会留在码头原地
-                // （实测：451 格刚体 = 459 格模板减去 8 格床）。
-                || block instanceof net.minecraft.world.level.block.BedBlock;
+                // 床与常用原版船舱结构/内饰件：支持在造船厂建造并随船装配下水。
+                || block instanceof net.minecraft.world.level.block.BedBlock
+                || block instanceof net.minecraft.world.level.block.StairBlock
+                || block instanceof net.minecraft.world.level.block.SlabBlock
+                || block instanceof net.minecraft.world.level.block.SignBlock
+                || block == net.minecraft.world.level.block.Blocks.IRON_BARS
+                || block == net.minecraft.world.level.block.Blocks.IRON_TRAPDOOR
+                || block == net.minecraft.world.level.block.Blocks.CHAIN
+                || block == net.minecraft.world.level.block.Blocks.BARREL
+                || block == net.minecraft.world.level.block.Blocks.CHEST
+                || block == net.minecraft.world.level.block.Blocks.REDSTONE_LAMP
+                || block == net.minecraft.world.level.block.Blocks.LEVER
+                || block == net.minecraft.world.level.block.Blocks.STONE_BUTTON;
     }
 
     /**

@@ -6,6 +6,7 @@ import com.opamb.barotrauma.registry.ModShipBlocks;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.registries.RegistryObject;
 
@@ -22,7 +23,9 @@ public final class ShipyardPalette {
         HULL("船壳"),
         DOORS("舱门"),
         POWER("动力"),
-        EQUIPMENT("设备");
+        WEAPONS("武器"),
+        EQUIPMENT("设备"),
+        DECOR("内饰");
 
         private final String label;
 
@@ -50,9 +53,36 @@ public final class ShipyardPalette {
         List<Entry> list = new ArrayList<>();
         add(list, ModShipBlocks.BLOCKS.getEntries());
         add(list, ModBlocks.BLOCKS.getEntries());
+        addVanilla(list);
         list.sort(Comparator.comparing(Entry::name, String.CASE_INSENSITIVE_ORDER));
         cache = List.copyOf(list);
         return cache;
+    }
+
+    private static void addVanilla(List<Entry> list) {
+        Block[] vanilla = {
+                Blocks.GRAY_BED,
+                Blocks.BLUE_BED,
+                Blocks.RED_BED,
+                Blocks.IRON_BARS,
+                Blocks.IRON_TRAPDOOR,
+                Blocks.CHAIN,
+                Blocks.DEEPSLATE_TILE_STAIRS,
+                Blocks.DEEPSLATE_TILE_SLAB,
+                Blocks.STONE_BRICK_STAIRS,
+                Blocks.BARREL,
+                Blocks.CHEST,
+                Blocks.REDSTONE_LAMP,
+                Blocks.LEVER,
+                Blocks.STONE_BUTTON,
+                Blocks.OAK_SIGN
+        };
+        for (Block block : vanilla) {
+            ItemStack icon = new ItemStack(block.asItem());
+            if (!icon.isEmpty()) {
+                list.add(new Entry(block.defaultBlockState(), icon, block.getName().getString(), classify(block)));
+            }
+        }
     }
 
     public static List<Entry> entries(Category category, String query) {
@@ -68,6 +98,11 @@ public final class ShipyardPalette {
     private static void add(List<Entry> list, Iterable<? extends RegistryObject<Block>> blocks) {
         for (RegistryObject<Block> holder : blocks) {
             Block block = holder.get();
+            // 尚未完成模型的占位方块不进造船厂方块库，避免显示紫黑缺失贴图块
+            if (block == ModBlocks.OXYGEN_TANK_SHELF.get()
+                    || block == ModBlocks.DIVING_SUIT_STATION.get()) {
+                continue;
+            }
             BlockState state = block.defaultBlockState();
             if (!ModShipBlocks.isShipBlock(state) && !ModShipBlocks.isEquipment(state)) {
                 continue;
@@ -82,7 +117,7 @@ public final class ShipyardPalette {
 
     private static Category classify(Block block) {
         String path = BuiltInRegistries.BLOCK.getKey(block).getPath().toLowerCase(Locale.ROOT);
-        if (path.contains("door") || path.contains("hatch")) {
+        if (path.contains("door") || path.contains("hatch") || path.contains("trapdoor")) {
             return Category.DOORS;
         }
         if (path.contains("reactor") || path.contains("engine")
@@ -90,11 +125,23 @@ public final class ShipyardPalette {
                 || path.contains("junction")) {
             return Category.POWER;
         }
+        if (path.contains("coilgun") || path.contains("turret")
+                || path.contains("periscope") || path.contains("dummy_station")) {
+            return Category.WEAPONS;
+        }
         if (block instanceof HullBlock || path.contains("hull") || path.contains("plating")
                 || path.contains("glass") || path.contains("ladder")
                 || path.contains("wall") || path.contains("floor")
-                || path.contains("stair") || path.contains("slab")) {
+                || path.contains("stair") || path.contains("slab")
+                || path.contains("iron_bars") || path.contains("chain")) {
             return Category.HULL;
+        }
+        if (path.contains("cabinet") || path.contains("shelf") || path.contains("locker")
+                || path.contains("light") || path.contains("lamp")
+                || path.contains("bed") || path.contains("barrel") || path.contains("chest")
+                || path.contains("sign") || path.contains("lever") || path.contains("button")
+                || path.contains("cpu_6700x3d")) {
+            return Category.DECOR;
         }
         return Category.EQUIPMENT;
     }

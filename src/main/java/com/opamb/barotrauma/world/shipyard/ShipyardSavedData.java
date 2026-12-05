@@ -20,9 +20,12 @@ import java.util.UUID;
 public final class ShipyardSavedData extends SavedData {
 
     public static final String NAME = "barotrauma_shipyard";
+    public static final int CURRENT_SCHEMA = 2;
 
     private int nextPlot;
+    private boolean standalone;
     private final Map<UUID, Plot> plots = new HashMap<>();
+    private final Map<UUID, UUID> activePlotOwner = new HashMap<>();
     /** 同服只允许一艘测试船：记录当前试航玩家与测试原点。 */
     private UUID testOwner;
     private int testOriginX;
@@ -39,6 +42,35 @@ public final class ShipyardSavedData extends SavedData {
 
     public Plot plot(UUID player) {
         return plots.get(player);
+    }
+
+    public Plot activePlot(UUID player) {
+        UUID owner = activePlotOwner.get(player);
+        if (owner != null) {
+            Plot shared = plots.get(owner);
+            if (shared != null && shared.roleOf(player) != null) {
+                return shared;
+            }
+            activePlotOwner.remove(player);
+        }
+        return plots.get(player);
+    }
+
+    public boolean joinPlot(UUID member, UUID owner) {
+        Plot target = plots.get(owner);
+        if (target == null || target.roleOf(member) == null) {
+            return false;
+        }
+        if (member.equals(owner)) {
+            activePlotOwner.remove(member);
+        } else {
+            activePlotOwner.put(member, owner);
+        }
+        return true;
+    }
+
+    public void leaveSharedPlot(UUID member) {
+        activePlotOwner.remove(member);
     }
 
     /** 分配新地块；已有则原样返回。 */
@@ -69,7 +101,7 @@ public final class ShipyardSavedData extends SavedData {
     }
 
     public void setShipId(UUID player, String shipId) {
-        Plot plot = plots.get(player);
+        Plot plot = activePlot(player);
         if (plot != null) {
             plot.shipId = shipId == null ? "" : shipId;
             setDirty();
@@ -77,9 +109,26 @@ public final class ShipyardSavedData extends SavedData {
     }
 
     public void setDirty(UUID player, boolean dirty) {
-        Plot plot = plots.get(player);
+        Plot plot = activePlot(player);
         if (plot != null) {
             plot.dirty = dirty;
+            setDirty();
+        }
+    }
+
+    public void releaseWriteLocksOwnedBy(UUID uuid) {
+        if (uuid == null) {
+            return;
+        }
+        boolean changed = false;
+        for (Plot plot : plots.values()) {
+            if (uuid.equals(plot.writeLockOwner)) {
+                plot.writeLockOwner = null;
+                plot.writeLockAtMs = 0L;
+                changed = true;
+            }
+        }
+        if (changed) {
             setDirty();
         }
     }
@@ -88,6 +137,17 @@ public final class ShipyardSavedData extends SavedData {
         Plot plot = plots.get(player);
         if (plot != null) {
             plot.lastVisit = gameTime;
+            setDirty();
+        }
+    }
+
+    public boolean isStandalone() {
+        return standalone;
+    }
+
+    public void markStandalone() {
+        if (!standalone) {
+            standalone = true;
             setDirty();
         }
     }
@@ -144,7 +204,11 @@ public final class ShipyardSavedData extends SavedData {
 
     @Override
     public CompoundTag save(CompoundTag tag) {
+        tag.putInt("DataVersion", CURRENT_SCHEMA);
         tag.putInt("NextPlot", nextPlot);
+        if (standalone) {
+            tag.putBoolean("Standalone", true);
+        }
         if (testOwner != null) {
             tag.putUUID("TestOwner", testOwner);
             tag.putInt("TestX", testOriginX);
@@ -162,9 +226,17 @@ public final class ShipyardSavedData extends SavedData {
         return tag;
     }
 
-    private static ShipyardSavedData load(CompoundTag tag) {
+    static ShipyardSavedData load(CompoundTag tag) {
         ShipyardSavedData data = new ShipyardSavedData();
+        int ver = tag.getInt("DataVersion");
+        if (ver < CURRENT_SCHEMA) {
+            data.setDirty();
+        } else if (ver > CURRENT_SCHEMA) {
+            com.opamb.barotrauma.BarotraumaMod.LOGGER.warn(
+                    "[shipyard] loading newer ShipyardSavedData schema {} > {}", ver, CURRENT_SCHEMA);
+        }
         data.nextPlot = tag.getInt("NextPlot");
+        data.standalone = tag.getBoolean("Standalone");
         if (tag.hasUUID("TestOwner")) {
             data.testOwner = tag.getUUID("TestOwner");
             data.testOriginX = tag.getInt("TestX");
@@ -187,6 +259,10 @@ public final class ShipyardSavedData extends SavedData {
 
     /** 一个玩家在船厂里的固定地块与会话状态。 */
     public static final class Plot {
+        public enum Role {
+            OWNER, BUILDER, VISITOR
+        }
+
         public final UUID player;
         public final int index;
         public ResourceLocation returnDimension;
@@ -197,7 +273,12 @@ public final class ShipyardSavedData extends SavedData {
         public float returnPitch;
         public String shipId = "";
         public boolean dirty;
+        public boolean onboarded;
         public long lastVisit;
+        public final Map<UUID, Role> members = new HashMap<>();
+        public UUID writeLockOwner;
+        public long writeLockAtMs;
+        public int projectEpoch;
         public int minX;
         public int minY;
         public int minZ;
@@ -231,10 +312,11 @@ public final class ShipyardSavedData extends SavedData {
             maxZ = z + 4;
         }
 
-        /** 新开潜艇工程时清空关联船库 ID、脏标记并重置扫描包围盒。 */
+        /** 新开潜艇工程时清空关联船库 ID、脏标记、递增工程代次并重置扫描包围盒。 */
         public void resetForNewProject() {
             this.shipId = "";
             this.dirty = false;
+            this.projectEpoch++;
             resetBounds();
         }
 
@@ -252,6 +334,29 @@ public final class ShipyardSavedData extends SavedData {
             return new com.opamb.barotrauma.ship.ShipGeometry.Bounds(
                     minX - margin, minY - margin, minZ - margin,
                     maxX + margin, maxY + margin, maxZ + margin);
+        }
+
+        public Role roleOf(UUID uuid) {
+            if (uuid == null) {
+                return null;
+            }
+            if (uuid.equals(player)) {
+                return Role.OWNER;
+            }
+            return members.get(uuid);
+        }
+
+        public boolean canEdit(UUID uuid) {
+            Role role = roleOf(uuid);
+            if (role != Role.OWNER && role != Role.BUILDER) {
+                return false;
+            }
+            if (writeLockOwner != null && writeLockAtMs > 0L
+                    && System.currentTimeMillis() - writeLockAtMs > 10L * 60_000L) {
+                writeLockOwner = null;
+                writeLockAtMs = 0L;
+            }
+            return writeLockOwner == null || writeLockOwner.equals(uuid);
         }
 
         public int originX() {
@@ -283,7 +388,21 @@ public final class ShipyardSavedData extends SavedData {
             tag.putInt("OriginY", originY);
             tag.putInt("OriginZ", originZ);
             tag.putBoolean("Dirty", dirty);
+            tag.putBoolean("Onboarded", onboarded);
             tag.putLong("LastVisit", lastVisit);
+            if (!members.isEmpty()) {
+                ListTag mList = new ListTag();
+                for (Map.Entry<UUID, Role> e : members.entrySet()) {
+                    CompoundTag mt = new CompoundTag();
+                    mt.putUUID("Uuid", e.getKey());
+                    mt.putString("Role", e.getValue().name());
+                    mList.add(mt);
+                }
+                tag.put("Members", mList);
+            }
+            if (writeLockOwner != null) {
+                tag.putUUID("WriteLock", writeLockOwner);
+            }
             tag.putInt("MinX", minX);
             tag.putInt("MinY", minY);
             tag.putInt("MinZ", minZ);
@@ -315,7 +434,24 @@ public final class ShipyardSavedData extends SavedData {
                 plot.resetBounds();
             }
             plot.dirty = tag.getBoolean("Dirty");
+            plot.onboarded = tag.getBoolean("Onboarded");
             plot.lastVisit = tag.getLong("LastVisit");
+            if (tag.contains("Members", Tag.TAG_LIST)) {
+                ListTag mList = tag.getList("Members", Tag.TAG_COMPOUND);
+                for (int i = 0; i < mList.size(); i++) {
+                    CompoundTag mt = mList.getCompound(i);
+                    if (mt.hasUUID("Uuid")) {
+                        try {
+                            plot.members.put(mt.getUUID("Uuid"),
+                                    Role.valueOf(mt.getString("Role")));
+                        } catch (IllegalArgumentException ignored) {
+                        }
+                    }
+                }
+            }
+            if (tag.hasUUID("WriteLock")) {
+                plot.writeLockOwner = tag.getUUID("WriteLock");
+            }
             if (tag.contains("MinX")) {
                 plot.minX = tag.getInt("MinX");
                 plot.minY = tag.getInt("MinY");

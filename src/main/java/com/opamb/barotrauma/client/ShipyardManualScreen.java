@@ -8,8 +8,8 @@ import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * 造船厂交互式工程说明书（继承 ScaledScreen）：
- * 详解全部功能与校验逻辑、建模工具与技巧、第一人称工程模式，并支持快捷键实时修改与落盘保存。
+ * 造船厂v2.1 交互式图文工程说明书（继承 ScaledScreen）：
+ * 内置界面布局、造船流程、脚手架标尺、连线镜像与第一人称轮盘示意图，并支持快捷键实时修改。
  */
 public final class ShipyardManualScreen extends ScaledScreen {
 
@@ -30,10 +30,11 @@ public final class ShipyardManualScreen extends ScaledScreen {
     private static final int CYAN = 0xFF6FD3FF;
     private static final int GOLD = 0xFFFFD24C;
     private static final int GREEN = 0xFF55D98C;
+    private static final int RED = 0xFFE06A5A;
 
     private enum Tab {
-        OVERVIEW("概览与逻辑"),
-        TOOLS("工具与技巧"),
+        QUICKSTART("30秒上手"),
+        TOOLS("3D工具演练"),
         FIRST_PERSON("第一人称工程"),
         KEYBINDS("快捷键设置");
 
@@ -45,12 +46,17 @@ public final class ShipyardManualScreen extends ScaledScreen {
     }
 
     private final Screen parent;
-    private Tab tab = Tab.OVERVIEW;
+    private final ShipyardAnim.Animator anim = new ShipyardAnim.Animator();
+    private boolean pointerDown;
+    private Tab tab = Tab.QUICKSTART;
     private int scroll;
+    private int lastContentH;
+    private int selectedDemo;
+    private int demoListScroll;
     private ShipyardKeybinds.Action rebinding;
 
     public ShipyardManualScreen(Screen parent) {
-        super(Component.literal("造船厂工程说明书"), PANEL_W, PANEL_H);
+        super(Component.literal("造船厂v2.1 工程说明书"), PANEL_W, PANEL_H);
         this.parent = parent;
     }
 
@@ -66,6 +72,7 @@ public final class ShipyardManualScreen extends ScaledScreen {
 
     @Override
     protected void renderDesign(GuiGraphics g, int mx, int my, float partialTick) {
+        anim.beginFrame();
         g.fill(0, 0, PANEL_W, PANEL_H, BG_PANEL);
         frame(g, 0, 0, PANEL_W, PANEL_H, BORDER_STRONG);
 
@@ -73,16 +80,19 @@ public final class ShipyardManualScreen extends ScaledScreen {
         g.fill(1, 1, PANEL_W - 1, 30, BG_CARD);
         g.fill(1, 30, PANEL_W - 1, 31, BORDER);
         ShipyardIcons.drawBook(g, 10, 9, ACCENT, CYAN);
-        g.drawString(font, "造船厂工程说明书", 26, 11, TEXT, false);
+        g.drawString(font, "造船厂", 26, 11, TEXT, false);
+        g.drawString(font, "v2.1", 26 + font.width("造船厂"), 11, CYAN, false);
+        g.drawString(font, "说明书", 28 + font.width("造船厂v2.1"), 11, TEXT_MUTED, false);
 
         int tx = 136;
         for (Tab t : Tab.values()) {
-            int tw = font.width(t.label) + 14;
+            int tw = font.width(t.label) + 12;
             boolean active = tab == t;
             drawChip(g, mx, my, tx, 6, tw, 18, t.label, active, t == Tab.KEYBINDS ? GOLD : ACCENT);
             tx += tw + 4;
         }
-        drawChip(g, mx, my, PANEL_W - 56, 6, 48, 18, "返回 Esc", false, 0xFFE06A5A);
+        drawChip(g, mx, my, PANEL_W - 120, 6, 60, 18, "重看引导", false, CYAN);
+        drawChip(g, mx, my, PANEL_W - 56, 6, 48, 18, "返回 Esc", false, RED);
 
         int bodyX = 12;
         int bodyY = 38;
@@ -93,95 +103,209 @@ public final class ShipyardManualScreen extends ScaledScreen {
 
         if (tab == Tab.KEYBINDS) {
             drawKeybindsTab(g, mx, my, bodyX, bodyY, bodyW, bodyH);
+        } else if (tab == Tab.TOOLS) {
+            drawInteractiveToolsTab(g, mx, my, bodyX, bodyY, bodyW, bodyH);
         } else {
-            drawArticleTab(g, bodyX, bodyY, bodyW, bodyH);
+            drawIllustratedTab(g, bodyX, bodyY, bodyW, bodyH);
         }
     }
 
-    private void drawArticleTab(GuiGraphics g, int x, int y, int w, int h) {
-        String[][] sections = switch (tab) {
-            case OVERVIEW -> new String[][]{
-                    {"1. 造船厂隔离与服务端权威",
-                            "• 造船厂是独立虚空维度，你的地块与其他玩家/主世界完全隔离，编辑操作全部由服务端权威校验并记录撤销栈。",
-                            "• 点击顶栏「试航」会把当前潜艇装配到独立试航水体做 VS2 物理试航；试航中按 Tab 或点「返航」立刻安全回到船坞。",
-                            "• 点击顶栏「船库」可保存蓝图、改名、切换工程或载入已保存的潜艇模板。"},
-                    {"2. 潜艇 11 项适航校验与条件跟踪",
-                            "• 右侧属性栏与「校验」页实时检测：船核心/导航终端、全艇结构连通性、水密性（连海空腔）、反应堆与燃料、引擎、排水/小泵、压载泵、制氧机与通风口、门/舱口、供电与驾驶终端。",
-                            "• 【实用技巧】单击任意红色/黄色未满足条件，会用脉冲框圈住跟踪，并在底部方块库动态生成金色「◎满足条件」专属页，只展示能解决该条件的方块；放完满足后自动解除跟踪。"},
-                    {"3. 舱室识别与压载配平逻辑",
-                            "• 用船壳与可关闭舱门/舱口围出封闭空间后，系统自动识别为封闭舱室；包含压载泵的舱室自动归为「压载舱（蓝色）」，其余为「干燥舱（绿色）」。",
-                            "• 开启「舱室着色（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOGGLE_COMPARTMENTS) + "）」可在 3D 视口直接看到半透明 3D 舱室体块；建议压载舱体积占全艇内部空间的 10%～25%。"},
-                    {"4. 自定义显示与视口操作",
-                            "• 顶栏「⚙设置」集中收纳主题配色（墨绿/雾幕/深铁）、面板透明度、1×1 单方块网格显眼度与范围、船体标尺、电线和各类分析叠加层。",
-                            "• 左键按住拖动 = 1:1 平移视口；中键拖动或拖右下角 XYZ 轴球 = 轨道旋转（Shift+中键也可平移）；单击轴尖吸附正交视图；滚轮缩放；WASD/空格/Shift 自由漫游焦点。"}
-            };
-            case TOOLS -> new String[][]{
-                    {"1. 六向旋转与最高层贴面箭头",
-                            "• 放置方块时虚影表面会附带最高层（永不被遮挡）3D 朝向小箭头，清晰指示东/南/西/北/上/下六个朝向。",
-                            "• 按 " + ShipyardKeybinds.label(ShipyardKeybinds.Action.ROTATE_HORIZ) + " 进行水平四向旋转；按 " + ShipyardKeybinds.label(ShipyardKeybinds.Action.ROTATE_VERT) + " 立即切换朝上/朝下交替；再按 " + ShipyardKeybinds.label(ShipyardKeybinds.Action.ROTATE_HORIZ) + " 回到水平四向。"},
-                    {"2. 14 种建模与装配工具",
-                            "• 单块（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_SINGLE) + "）：右键放、左键拆、中键吸取；Alt+右键连续涂抹；Shift+左键快速拉框填充。",
-                            "• 几何体：实心填充（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_FILL) + "）、空心方壳（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_HOLLOW) + "）、流线椭球艇壳（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_ELLIPSOID) + "）、四壁舱壁、三维斜直线（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_LINE) + "）。",
-                            "• 批量修改：区域替换（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_REPLACE) + "，先点源方块再拖拽替换同类）、框选删除（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_ERASE) + "）。",
-                            "• 装配复用：框选复制（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_COPY) + "）、Ctrl+X 剪切、Ctrl+V 三维粘贴（支持旋转/左右前后镜像/方向键微调/Enter 落地）；「组件」页内置 4 种现成潜艇舱室预设。"},
-                    {"3. 设备连线与对称镜像",
-                            "• 设备连线（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_WIRE) + "）：右键先后点击配电箱与用电器（或炮台控制台与炮塔）即可绑定，再次点击同一对设备解绑，3D 视口实时显示金色供电线与青色炮塔线。",
-                            "• 对称镜像（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.MIRROR) + "）：沿 X 或 Z 中轴线实时镜像放置、填充、拆除与粘贴，左右舷船壳与设备一步成型。"},
-                    {"4. 工作层与 Y 轴水平剖面",
-                            "• 按 " + ShipyardKeybinds.label(ShipyardKeybinds.Action.PLANE_DOWN) + " / " + ShipyardKeybinds.label(ShipyardKeybinds.Action.PLANE_UP) + " 升降工作层 Y；开启 Y 剖面（" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOGGLE_SLICE) + "）隐藏上方甲板，方便直接装修下层舱室。"}
-            };
-            default -> new String[][]{
-                    {"1. 第一人称沉浸式工程模式（Tab 切换）",
-                            "• 在上帝视角按 Tab 直接传送到当前焦点（悬空时自动开启船厂自由飞行悬停）；在第一人称按 Tab 切回上帝视角，轨道焦点自动同步到你当前站立位置。",
-                            "• 两者共享选中方块、朝向、镜像轴、条件跟踪、3D 叠加层与服务端撤销历史栈（Ctrl+Z / Ctrl+Y 跨视角连续撤销）。"},
-                    {"2. 双套 9 格工程快捷栏（Alt 切换）与 E 键背包",
-                            "• 船厂第一人称自动隐藏原版血条/饥饿条/物品栏，底部由两套 9 格工程快捷栏接管：数字键 1-9 或滚轮切槽，轻按 Alt 在第 1/2 套间平滑切换，Alt+滚轮轮换当前槽方块；左下角常驻当前工具专属图标。",
-                            "• 按 E 打开「造船厂工程方块库」：像原版我的世界一样左键抓起方块再点快捷栏放入或互换，Shift+左键速装，右侧支持搜索、「◎满足条件」专属页与双套快捷栏切换。"},
-                    {"3. 长按 G 圆形工具轮盘与建筑工具",
-                            "• 长按 G 呼出 8 扇区圆形工具轮盘，拖动鼠标到目标扇区松手即刻切换，滚轮可同步调节当前工具参数。",
-                            "• 延展法杖（Z）：仿建筑法杖，指向方块面实时高亮同类共面区域，右键一键外扩整片甲板或墙面；Ctrl+滚轮调节延展上限（4～64 格）。",
-                            "• 材质替换刷（Y）：仿替换法杖，以点击面为平面按 1×1～9×9 刷子一键替换同类船壳材质（Ctrl+滚轮调半径）。",
-                            "• 两点拉线与拉框（L 直线 / B 填充 / N 空心舱室 / X 框选拆除）：右键定起点、移动准星看 3D 预览、再次右键一键成型，左键取消起点。",
-                            "• 实用辅助：Ctrl+滚轮在常规模式可调工程射程（6～32 格）；工具箱内可开关「凌空放置」（指向虚空在眼前 5 格直接起手放块）、一键自动配电、清脚手架与 Shift+M 吸取镜像中心。"},
-                    {"4. 第一人称舱内实操技巧",
-                            "• 方块朝向完全遵循原版玩家视角与点击面逻辑（无手动方向切换与箭头遮挡），右键放置、左键拆除、中键吸取方块入槽。",
-                            "• Shift + 右键放行原版交互，可直接在舱内开关舱门/舱口、试爬梯子与检视控制台视野。",
-                            "• 按 " + ShipyardKeybinds.label(ShipyardKeybinds.Action.FOCUS_ISSUE) + " 一键瞬移到下一个漏水口或未连通方块前亲手修补；Shift+" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOOL_FILL) + " 或工具箱可切换「纯漫游」。"}
-            };
-        };
-
-        int totalH = 12;
-        for (String[] sec : sections) {
-            totalH += 18 + (sec.length - 1) * 24 + 10;
-        }
-        int maxScroll = Math.max(0, totalH - (h - 12));
+    private void drawIllustratedTab(GuiGraphics g, int x, int y, int w, int h) {
+        int viewH = h - 8;
+        int maxScroll = Math.max(0, lastContentH - viewH);
         scroll = Math.max(0, Math.min(scroll, maxScroll));
+        int scrollPx = Math.round(anim.slide("manualScroll", scroll, 24.0F));
 
-        enableDesignScissor(g, x + 2, y + 2, x + w - 2, y + h - 2);
-        int cy = y + 10 - scroll;
-        int ix = x + 12;
-        int iw = w - 24;
-        for (String[] sec : sections) {
-            g.fill(ix, cy + 1, ix + 3, cy + 11, ACCENT);
-            g.drawString(font, sec[0], ix + 8, cy + 2, GOLD, false);
-            cy += 17;
-            for (int i = 1; i < sec.length; i++) {
-                var lines = font.split(Component.literal(sec[i]), iw - 8);
-                for (var line : lines) {
-                    g.drawString(font, line, ix + 6, cy, TEXT_MUTED, false);
-                    cy += 11;
-                }
-                cy += 3;
+        int clipTop = y + 2;
+        int clipBot = y + h - 2;
+        enableDesignScissor(g, x + 2, clipTop, x + w - 8, clipBot);
+        int startY = y + 8 - scrollPx;
+        int cy = switch (tab) {
+            case QUICKSTART -> renderQuickstartTab(g, x + 12, startY, w - 28, clipTop, clipBot);
+            default -> renderFirstPersonTab(g, x + 12, startY, w - 28, clipTop, clipBot);
+        };
+        lastContentH = Math.max(viewH, cy - startY + 8);
+        g.disableScissor();
+
+        if (maxScroll > 0) {
+            int sbX = x + w - 6;
+            int sbH = h - 10;
+            g.fill(sbX, y + 5, sbX + 3, y + 5 + sbH, BG_SLOT);
+            int thumbH = Math.max(14, Math.round(sbH * (viewH / (float) Math.max(viewH, lastContentH))));
+            float ratio = Math.min(1.0F, scrollPx / (float) maxScroll);
+            int thumbY = y + 5 + Math.round((sbH - thumbH) * ratio);
+            g.fill(sbX, thumbY, sbX + 3, thumbY + thumbH, ACCENT);
+        }
+    }
+
+    /* ----------------------------------------------------------- Tab 1: 30秒上手 */
+
+    private int renderQuickstartTab(GuiGraphics g, int x, int y, int w, int clipTop, int clipBot) {
+        y = drawSectionTitle(g, x, y, "一、一眼看懂编辑器布局（真实微缩界面 + 3D 潜艇）");
+        if (y + 128 >= clipTop && y <= clipBot) {
+            ShipyardManualDemo.renderEditorOverviewDemo(g, font, x, y, w, 128);
+        }
+        y += 136;
+
+        y = drawSectionTitle(g, x, y, "二、造船 3 步闭环：从空船台到下水试航");
+        if (y + 68 >= clipTop && y <= clipBot) {
+            ShipyardManualDemo.renderThreeStepFlowDemo(g, font, x, y, w);
+        }
+        y += 76;
+
+        y = drawSectionTitle(g, x, y, "三、不知道缺什么方块？点一下校验项自动帮你找");
+        if (y + 44 >= clipTop && y <= clipBot) {
+            ShipyardManualDemo.renderTrackerDemo(g, font, x, y, w);
+        }
+        y += 52;
+
+        y = drawSectionTitle(g, x, y, "四、舱室着色与漏水口怎么看？（按 "
+                + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOGGLE_COMPARTMENTS) + " / "
+                + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOGGLE_DIAGNOSTICS) + " 开关）");
+        if (y + 68 >= clipTop && y <= clipBot) {
+            ShipyardManualDemo.renderCompartment3dDemo(g, font, x, y, w);
+        }
+        y += 76;
+
+        y = drawSectionTitle(g, x, y, "五、设置与视角操作速记");
+        y = drawBullet(g, x, y, w, "左键拖 = 平移视口 · 中键拖/右下角XYZ轴球 = 旋转 · 滚轮 = 缩放 · WASD/空格/Shift = 移动焦点。");
+        y = drawBullet(g, x, y, w, "顶栏「⚙设置」可切换：3 套主题配色、试航屏幕转场（气闸/声呐/黑场/关闭）、3D 视图动画开关（默认关闭保证流畅）。");
+        y = drawBullet(g, x, y, w, "顶栏「船只管理」可保存蓝图、改名、克隆副本或新建空船台/标准起手船坞；按 "
+                + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOGGLE_HIDE_UI) + " 隐藏四周 HUD 纯享视口。");
+        return y;
+    }
+
+    private int renderFirstPersonTab(GuiGraphics g, int x, int y, int w, int clipTop, int clipBot) {
+        y = drawSectionTitle(g, x, y, "一、Tab 键随时切换「上帝编辑器 ↔ 第一人称工程模式」");
+        if (y + 84 >= clipTop && y <= clipBot) {
+            ShipyardManualDemo.renderFpWheelAndHotbarDemo(g, font, x, y, w);
+        }
+        y += 92;
+
+        y = drawSectionTitle(g, x, y, "二、双套快捷栏与 E 键方块库");
+        y = drawBullet(g, x, y, w, "数字键 1-9 / 滚轮切槽；轻按 Alt 在第 1/2 套 9 格快捷栏间平滑切换，Alt+滚轮轮换当前槽方块。");
+        y = drawBullet(g, x, y, w, "按 E 打开造船厂工程方块库：左键抓起方块放入或交换槽位，Shift+左键一键装入快捷栏，支持「◎满足条件」高亮。");
+        y += 6;
+
+        y = drawSectionTitle(g, x, y, "三、第一人称专属建造工具（长按 G 轮盘切换 · 实时 3D 演示）");
+        int half = (w - 8) / 2;
+        if (y + 108 >= clipTop && y <= clipBot) {
+            ShipyardManualDemo.renderViewport(g, font, ShipyardManualDemo.TOOLS.get(14), x, y, half, 108);
+            ShipyardManualDemo.renderViewport(g, font, ShipyardManualDemo.TOOLS.get(15), x + half + 8, y, half, 108);
+        }
+        y += 116;
+        y = drawBullet(g, x, y, w, "延展法杖（Z）：指向墙/甲板共面高亮，右键一键整片外扩；Ctrl+滚轮调最大格数（4～64 格）。");
+        y = drawBullet(g, x, y, w, "材质替换刷（Y）：按 1×1～9×9 刷子一键替换同类船壳（Ctrl+滚轮调半径）；常规模式 Ctrl+滚轮调射程（6～32 格）。");
+        y = drawBullet(g, x, y, w, "Shift+右键放行原版开关门/爬梯/控制台交互；按 "
+                + ShipyardKeybinds.label(ShipyardKeybinds.Action.FOCUS_ISSUE) + " 瞬移到下一个漏水或未连通处亲手修补。");
+        return y;
+    }
+
+    /* ----------------------------------------------------------- 排版小助手 */
+
+    private int drawSectionTitle(GuiGraphics g, int x, int y, String title) {
+        g.fill(x, y + 1, x + 3, y + 11, ACCENT);
+        g.drawString(font, title, x + 8, y + 2, GOLD, false);
+        return y + 17;
+    }
+
+    private int drawBullet(GuiGraphics g, int x, int y, int w, String text) {
+        var lines = font.split(Component.literal("• " + text), w - 8);
+        for (var line : lines) {
+            g.drawString(font, line, x + 6, y, TEXT_MUTED, false);
+            y += 11;
+        }
+        return y + 2;
+    }
+
+    /* ----------------------------------------------------------- Tab 4: 快捷键设置 */
+
+    private void drawInteractiveToolsTab(GuiGraphics g, int mx, int my, int x, int y, int w, int h) {
+        int listW = 132;
+        int listX = x + 8;
+        int listY = y + 8;
+        int listH = h - 16;
+        g.fill(listX, listY, listX + listW, listY + listH, BG_SLOT);
+        frame(g, listX, listY, listW, listH, BORDER);
+
+        int rowH = 18;
+        int totalListH = ShipyardManualDemo.TOOLS.size() * rowH;
+        int maxListScroll = Math.max(0, totalListH - (listH - 6));
+        demoListScroll = Math.max(0, Math.min(demoListScroll, maxListScroll));
+        int listScrollPx = Math.round(anim.slide("demoListScroll", demoListScroll, 24.0F));
+
+        enableDesignScissor(g, listX + 2, listY + 2, listX + listW - 6, listY + listH - 2);
+        for (int i = 0; i < ShipyardManualDemo.TOOLS.size(); i++) {
+            ShipyardManualDemo.DemoTool item = ShipyardManualDemo.TOOLS.get(i);
+            int ry = listY + 4 + i * rowH - listScrollPx;
+            if (ry + rowH < listY || ry > listY + listH) {
+                continue;
             }
-            cy += 7;
+            boolean sel = i == selectedDemo;
+            boolean hover = inBox(mx, my, listX + 3, ry, listW - 10, rowH - 2)
+                    && my >= listY + 2 && my < listY + listH - 2;
+            float ht = anim.trackKey(ShipyardAnim.Animator.chipKey(4, i, 0, item.id()), hover, 20.0F);
+            int bg = sel ? ACCENT_SOFT : ShipyardAnim.lerpColor(BG_CARD, BG_HOVER, ht);
+            int bd = sel ? item.accent() : ShipyardAnim.lerpColor(BORDER, BORDER_STRONG, ht);
+            g.fill(listX + 3, ry, listX + listW - 7, ry + rowH - 2, bg);
+            frame(g, listX + 3, ry, listW - 10, rowH - 2, bd);
+            if (sel) {
+                g.fill(listX + 3, ry + 2, listX + 5, ry + rowH - 4, item.accent());
+            }
+            String label = font.plainSubstrByWidth(item.name(), listW - 36);
+            g.drawString(font, label, listX + 8, ry + 4, sel ? item.accent() : TEXT, false);
+            if (!item.hotkey().isEmpty()) {
+                g.drawString(font, item.hotkey(),
+                        listX + listW - 10 - font.width(item.hotkey()), ry + 4,
+                        sel ? GOLD : TEXT_DIM, false);
+            }
         }
         g.disableScissor();
+
+        if (maxListScroll > 0) {
+            int sbX = listX + listW - 4;
+            int sbH = listH - 6;
+            g.fill(sbX, listY + 3, sbX + 2, listY + 3 + sbH, BG_CARD);
+            int thumbH = Math.max(12, Math.round(sbH * ((listH - 6) / (float) totalListH)));
+            int thumbY = listY + 3 + Math.round((sbH - thumbH) * (listScrollPx / (float) maxListScroll));
+            g.fill(sbX, thumbY, sbX + 2, thumbY + thumbH, ACCENT);
+        }
+
+        // 右侧：真 3D 演示视口 + 具体示例步骤
+        ShipyardManualDemo.DemoTool active = ShipyardManualDemo.TOOLS.get(
+                Math.max(0, Math.min(selectedDemo, ShipyardManualDemo.TOOLS.size() - 1)));
+        int rx = listX + listW + 8;
+        int rw = x + w - 8 - rx;
+        int viewH = 128;
+        ShipyardManualDemo.renderViewport(g, font, active, rx, listY, rw, viewH);
+
+        int descY = listY + viewH + 6;
+        int descH = listY + listH - descY;
+        g.fill(rx, descY, rx + rw, descY + descH, BG_SLOT);
+        frame(g, rx, descY, rw, descH, BORDER_STRONG);
+
+        int ty = descY + 7;
+        g.drawString(font, active.summary(), rx + 8, ty, GOLD, false);
+        ty += 14;
+        for (String step : active.steps()) {
+            var lines = font.split(Component.literal(step), rw - 16);
+            for (var line : lines) {
+                if (ty + 11 > descY + descH - 18) {
+                    break;
+                }
+                g.drawString(font, line, rx + 8, ty, TEXT_MUTED, false);
+                ty += 11;
+            }
+            ty += 2;
+        }
+        g.drawString(font, font.plainSubstrByWidth(active.tip(), rw - 16),
+                rx + 8, descY + descH - 14, CYAN, false);
     }
 
     private void drawKeybindsTab(GuiGraphics g, int mx, int my, int x, int y, int w, int h) {
         g.drawString(font, "单击右侧按键框后按下任意键即可实时生效（自动保存到本地配置）",
                 x + 12, y + 10, TEXT_MUTED, false);
-        drawChip(g, mx, my, x + w - 76, y + 6, 64, 16, "恢复默认", false, 0xFFE06A5A);
+        drawChip(g, mx, my, x + w - 76, y + 6, 64, 16, "恢复默认", false, RED);
         g.fill(x + 8, y + 26, x + w - 8, y + 27, BORDER);
 
         ShipyardKeybinds.Action[] actions = ShipyardKeybinds.Action.values();
@@ -192,6 +316,7 @@ public final class ShipyardManualScreen extends ScaledScreen {
         int listH = h - 38;
         int maxScroll = Math.max(0, rows * rowH - listH);
         scroll = Math.max(0, Math.min(scroll, maxScroll));
+        lastContentH = rows * rowH + 38;
 
         int colW = (w - 30) / cols;
         boolean pulse = ((System.currentTimeMillis() / 320L) & 1L) == 0L;
@@ -226,12 +351,18 @@ public final class ShipyardManualScreen extends ScaledScreen {
 
     @Override
     public boolean mouseClicked(double screenX, double screenY, int button) {
+        pointerDown = true;
         if (button != 0) {
             return super.mouseClicked(screenX, screenY, button);
         }
         double mx = designX(screenX);
         double my = designY(screenY);
 
+        if (inBox(mx, my, PANEL_W - 120, 6, 60, 18)) {
+            ShipyardClient.resetOnboarding();
+            onClose();
+            return true;
+        }
         if (inBox(mx, my, PANEL_W - 56, 6, 48, 18)) {
             rebinding = null;
             onClose();
@@ -239,16 +370,33 @@ public final class ShipyardManualScreen extends ScaledScreen {
         }
         int tx = 136;
         for (Tab t : Tab.values()) {
-            int tw = font.width(t.label) + 14;
+            int tw = font.width(t.label) + 12;
             if (inBox(mx, my, tx, 6, tw, 18)) {
                 tab = t;
                 scroll = 0;
+                lastContentH = 0;
+                anim.snap("manualScroll", 0.0F);
                 rebinding = null;
                 return true;
             }
             tx += tw + 4;
         }
 
+        if (tab == Tab.TOOLS) {
+            int listX = 20;
+            int listY = 46;
+            int listW = 132;
+            int listH = PANEL_H - 66;
+            int rowH = 18;
+            if (mx >= listX + 2 && mx < listX + listW - 6 && my >= listY + 2 && my < listY + listH - 2) {
+                int listScrollPx = Math.round(anim.slide("demoListScroll", demoListScroll, 24.0F));
+                int idx = (int) ((my - (listY + 4) + listScrollPx) / rowH);
+                if (idx >= 0 && idx < ShipyardManualDemo.TOOLS.size()) {
+                    selectedDemo = idx;
+                    return true;
+                }
+            }
+        }
         if (tab == Tab.KEYBINDS) {
             int x = 12;
             int y = 38;
@@ -284,7 +432,14 @@ public final class ShipyardManualScreen extends ScaledScreen {
 
     @Override
     public boolean mouseScrolled(double screenX, double screenY, double delta) {
-        scroll = Math.max(0, scroll - (int) (Math.signum(delta) * 26));
+        if (tab == Tab.TOOLS) {
+            int listH = PANEL_H - 66;
+            int maxListScroll = Math.max(0, ShipyardManualDemo.TOOLS.size() * 18 - (listH - 6));
+            demoListScroll = Math.max(0, Math.min(maxListScroll, demoListScroll - (int) (Math.signum(delta) * 20)));
+            return true;
+        }
+        int maxScroll = Math.max(0, lastContentH - (PANEL_H - 58));
+        scroll = Math.max(0, Math.min(maxScroll, scroll - (int) (Math.signum(delta) * 26)));
         return true;
     }
 
@@ -301,6 +456,10 @@ public final class ShipyardManualScreen extends ScaledScreen {
                     || keyCode == GLFW.GLFW_KEY_LEFT_ALT || keyCode == GLFW.GLFW_KEY_RIGHT_ALT) {
                 return true;
             }
+            if (ShipyardKeybinds.isReservedKey(keyCode)) {
+                ShipyardClient.showToast("按键 " + ShipyardKeybinds.keyName(keyCode) + " 为系统保留键，无法绑定");
+                return true;
+            }
             ShipyardKeybinds.rebind(rebinding, keyCode);
             ShipyardClient.showToast("已绑定「" + rebinding.title + "」→ " + ShipyardKeybinds.keyName(keyCode));
             rebinding = null;
@@ -313,12 +472,19 @@ public final class ShipyardManualScreen extends ScaledScreen {
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
+    @Override
+    public boolean mouseReleased(double screenX, double screenY, int button) {
+        pointerDown = false;
+        return super.mouseReleased(screenX, screenY, button);
+    }
+
     private void drawChip(GuiGraphics g, int mx, int my, int x, int y, int w, int h,
                           String label, boolean active, int accent) {
         boolean hover = inBox(mx, my, x, y, w, h);
-        g.fill(x, y, x + w, y + h, active ? ACCENT_SOFT : hover ? BG_HOVER : BG_SLOT);
-        frame(g, x, y, w, h, active ? accent : hover ? BORDER_STRONG : BORDER);
-        g.drawCenteredString(font, label, x + w / 2, y + (h - 8) / 2, active ? accent : TEXT_MUTED);
+        float ht = anim.trackKey(ShipyardAnim.Animator.chipKey(1, x, y, label), hover, 20.0F);
+        float pt = anim.trackKey(ShipyardAnim.Animator.chipKey(2, x, y, label), hover && pointerDown, 28.0F);
+        ShipyardAnim.drawAnimatedChip(g, font, x, y, w, h, label, active, accent,
+                BG_SLOT, BG_HOVER, ACCENT_SOFT, BORDER, BORDER_STRONG, TEXT_MUTED, ht, pt);
     }
 
     private static boolean inBox(double mx, double my, int x, int y, int w, int h) {

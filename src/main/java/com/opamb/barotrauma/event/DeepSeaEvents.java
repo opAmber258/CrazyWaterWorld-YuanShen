@@ -105,7 +105,7 @@ public final class DeepSeaEvents {
             return;
         }
         MinecraftServer server = player.getServer();
-        if (server == null) {
+        if (server == null || com.opamb.barotrauma.world.shipyard.ShipyardManager.isStandaloneShipyard(server)) {
             return;
         }
         // 旧存档通道修复不依赖首次登录：老玩家每次登录也跑一遍（幂等，issue #22）。
