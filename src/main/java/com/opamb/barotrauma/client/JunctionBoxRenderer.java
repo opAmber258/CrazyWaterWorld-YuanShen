@@ -6,8 +6,10 @@ import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.block.JunctionBoxBlock;
 import com.opamb.barotrauma.blockentity.JunctionBoxBlockEntity;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import software.bernie.geckolib.cache.object.BakedGeoModel;
+import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.model.DefaultedBlockGeoModel;
 import software.bernie.geckolib.renderer.GeoBlockRenderer;
 
@@ -22,7 +24,12 @@ public class JunctionBoxRenderer extends GeoBlockRenderer<JunctionBoxBlockEntity
 
     public JunctionBoxRenderer() {
         super(new DefaultedBlockGeoModel<>(
-                new ResourceLocation(BarotraumaMod.MOD_ID, "junction_box")));
+                new ResourceLocation(BarotraumaMod.MOD_ID, "junction_box")) {
+            @Override
+            public RenderType getRenderType(JunctionBoxBlockEntity box, ResourceLocation texture) {
+                return RenderType.entityCutoutNoCull(texture);
+            }
+        });
     }
 
     /** lower 模式整体下移半格；Y 平移不受朝向旋转影响，放在 GeckoLib 变换外层。 */
@@ -36,5 +43,19 @@ public class JunctionBoxRenderer extends GeoBlockRenderer<JunctionBoxBlockEntity
         }
         super.preRender(poseStack, animatable, model, bufferSource, buffer, isReRender,
                 partialTick, packedLight, packedSkyLight, red, green, blue, alpha);
+    }
+
+    @Override
+    public void renderRecursively(PoseStack poseStack, JunctionBoxBlockEntity box, GeoBone bone,
+                                  RenderType renderType, MultiBufferSource bufferSource, VertexConsumer buffer,
+                                  boolean isReRender, float partialTick, int packedLight, int packedOverlay,
+                                  float red, float green, float blue, float alpha) {
+        // 玻璃是最后一个子骨骼：罐体和外壳先写入深度，玻璃最后按半透明绘制。
+        if ("glass".equals(bone.getName()) && !isReRender) {
+            renderType = RenderType.entityTranslucent(getTextureLocation(box));
+            buffer = bufferSource.getBuffer(renderType);
+        }
+        super.renderRecursively(poseStack, box, bone, renderType, bufferSource, buffer, isReRender,
+                partialTick, packedLight, packedOverlay, red, green, blue, alpha);
     }
 }
