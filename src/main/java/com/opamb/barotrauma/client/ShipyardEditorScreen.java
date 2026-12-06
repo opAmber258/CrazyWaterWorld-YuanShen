@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.opamb.barotrauma.client.gui.ScaledScreen;
 import com.opamb.barotrauma.network.ModNetwork;
 import com.opamb.barotrauma.network.ShipyardEditPacket;
@@ -36,7 +37,7 @@ public final class ShipyardEditorScreen extends ScaledScreen {
     private static final int TOP_H = 26;
     private static final int STATUS_H = 16;
     private static final int RAIL_W = 36;
-    private static final int DOCK_H = 92;
+    private static final int DOCK_H = 98;
     private static final int DOCK_MINI_H = 24;
     private static final int RESIZER_W = 5;
     private static final int TOOL_W = 30;
@@ -116,6 +117,7 @@ public final class ShipyardEditorScreen extends ScaledScreen {
     private ShipyardPalette.Category category = ShipyardPalette.Category.ALL;
     private int selected;
     private int paletteScroll;
+    private int currentPalScrollPx;
     private int railScroll;
     private int inspectorScroll;
     private int clipPresetScroll;
@@ -131,6 +133,8 @@ public final class ShipyardEditorScreen extends ScaledScreen {
     private boolean expandAllChecks;
     /** null=自动（有剪贴板时显示剪贴板），FALSE=强制显示舱室预设，TRUE=强制显示剪贴板。 */
     private Boolean dockShowClipboard;
+    private boolean dockShowLog;
+    private int buildLogScroll;
     private boolean trackedTabActive;
     private boolean panelsHidden;
     private boolean cutPending;
@@ -156,9 +160,20 @@ public final class ShipyardEditorScreen extends ScaledScreen {
     private boolean gizmoDragged;
     private int dragMouseButton = -1;
     private boolean dragPaintActive;
+    private boolean dragPaintStartedBatch;
     private BlockPos lastPaintedPos;
     private int lastScreenX;
     private int lastScreenY;
+
+    private final ShipyardAnim.Animator anim = new ShipyardAnim.Animator();
+    private boolean pointerDown;
+    private boolean prevHelpModalOpen;
+    private long helpOpenedMs;
+    private String lastToastMsg;
+    private long toastAppearMs;
+    private WorkspaceTab prevWorkspaceTab = WorkspaceTab.BUILD;
+    private long tabSwitchMs;
+    private int tabSwitchDir = 1;
 
     public ShipyardEditorScreen() {
         super(Component.translatable("shipyard.editor.title"), PANEL_W, PANEL_H);
@@ -263,6 +278,18 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         return Math.min(104, Math.max(78, palW / 3 - 6));
     }
 
+    private int dockGridTop(int y0) {
+        return y0 + 39;
+    }
+
+    private int dockGridBottom(int y1) {
+        return y1 - 14;
+    }
+
+    private int dockGridCols(int palW) {
+        return Math.max(4, (palW - 14) / CELL);
+    }
+
     private int gizmoX() {
         return (panelsHidden ? edgeRight() - 4 : dockRight()) - 22;
     }
@@ -273,6 +300,10 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
     private boolean showClipboardInDock() {
         return dockShowClipboard != null ? dockShowClipboard : ShipyardClient.hasClipboard();
+    }
+
+    private boolean showLogInDock() {
+        return ShipyardSettings.showBuildLog() && dockShowLog;
     }
 
     @Override
@@ -294,6 +325,8 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             selectPaletteEntry(ShipyardClient.selectedEntry());
         }
         syncSearchLayout();
+        ModNetwork.sendToServer(ShipyardEditPacket.setUndoLimit(ShipyardSettings.undoLimit()));
+        ModNetwork.sendToServer(ShipyardEditPacket.setBuildLog(ShipyardSettings.showBuildLog()));
     }
 
     private void initQuickBar() {
@@ -352,6 +385,17 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
     @Override
     protected void renderDesign(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        anim.beginFrame();
+        if (helpModalOpen && !prevHelpModalOpen) {
+            helpOpenedMs = anim.now();
+        }
+        prevHelpModalOpen = helpModalOpen;
+        if (workspaceTab != prevWorkspaceTab) {
+            tabSwitchDir = workspaceTab.ordinal() >= prevWorkspaceTab.ordinal() ? 1 : -1;
+            tabSwitchMs = anim.now();
+            prevWorkspaceTab = workspaceTab;
+        }
+
         if (trackedTabActive && ShipyardClient.trackedRequirementId() == null) {
             trackedTabActive = false;
             paletteScroll = 0;
@@ -385,7 +429,15 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             ShipyardClient.setGhostState(null);
         }
 
-        if (!panelsHidden) {
+        if (workspaceTab != WorkspaceTab.BUILD || panelsHidden || !dockOpen) {
+            ShipyardClient.setHoveredLogEntry(null);
+        }
+        float hudAlpha = anim.track("hudVisible", !panelsHidden, 16.0F);
+        if (hudAlpha > 0.02F) {
+            if (hudAlpha < 0.999F) {
+                RenderSystem.enableBlend();
+                ShipyardAnim.setShaderAlpha(hudAlpha);
+            }
             drawTopBar(graphics, mouseX, mouseY);
             if (workspaceTab == WorkspaceTab.BUILD) {
                 drawLeftRail(graphics, mouseX, mouseY);
@@ -403,31 +455,77 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                         drawCompartmentEmptyHint(graphics);
                     }
                 }
-                drawGizmo(graphics, mouseX, mouseY);
-            } else if (workspaceTab == WorkspaceTab.COMPONENTS) {
-                drawComponentsWorkspace(graphics, mouseX, mouseY);
-            } else if (workspaceTab == WorkspaceTab.DIAGNOSTICS) {
-                drawDiagnosticsWorkspace(graphics, mouseX, mouseY);
+                if (!panelsHidden) {
+                    drawGizmo(graphics, mouseX, mouseY);
+                }
+                drawCursorDragRuler(graphics, mouseX, mouseY);
             } else {
-                drawSettingsWorkspace(graphics, mouseX, mouseY);
+                float tabT = ShipyardAnim.easeOutCubic((anim.now() - tabSwitchMs) / 130.0F);
+                float slideX = (1.0F - tabT) * 10.0F * tabSwitchDir;
+                graphics.pose().pushPose();
+                graphics.pose().translate(slideX, 0.0F, 0.0F);
+                if (tabT < 0.999F) {
+                    RenderSystem.enableBlend();
+                    ShipyardAnim.setShaderAlpha(hudAlpha * tabT);
+                }
+                if (workspaceTab == WorkspaceTab.COMPONENTS) {
+                    drawComponentsWorkspace(graphics, mouseX, mouseY);
+                } else if (workspaceTab == WorkspaceTab.DIAGNOSTICS) {
+                    drawDiagnosticsWorkspace(graphics, mouseX, mouseY);
+                } else {
+                    drawSettingsWorkspace(graphics, mouseX, mouseY);
+                }
+                graphics.pose().popPose();
             }
-        } else {
+            if (hudAlpha < 0.999F || workspaceTab != WorkspaceTab.BUILD) {
+                ShipyardAnim.resetShaderColor();
+            }
+        }
+        if (panelsHidden) {
             drawGizmo(graphics, mouseX, mouseY);
         }
 
         drawStatusBar(graphics);
         drawEditorToastBanner(graphics);
+        if (ShipyardClient.showOnboarding()) {
+            drawOnboardingCard(graphics, mouseX, mouseY);
+        }
 
         if (helpModalOpen) {
             drawHelpModal(graphics, mouseX, mouseY);
         }
     }
 
+    private void drawOnboardingCard(GuiGraphics g, int mx, int my) {
+        Theme t = theme();
+        int ox = edgeLeft() + 10;
+        int oy = contentBottom() - 78;
+        int ow = 202;
+        int oh = 70;
+        g.fill(ox, oy, ox + ow, oy + oh, 0xE810181C);
+        frame(g, ox, oy, ow, oh, t.cyan);
+        g.drawString(font, "新手 3 步建造引导", ox + 8, oy + 6, t.cyan, false);
+        drawChip(g, mx, my, ox + 150, oy + 4, 46, 14, "跳过", false, t.textMuted);
+        ShipyardStatusPacket st = ShipyardClient.status();
+        boolean s1 = st != null && st.sizeX() >= 5 && st.sizeY() >= 3 && st.sizeZ() >= 5;
+        boolean s2 = st != null && st.engineCount() > 0 && st.powerGenKw() > 0;
+        boolean s3 = ShipyardClient.inTest() || (st != null && st.connected() && st.sealed());
+        g.drawString(font, (s1 ? "✓ " : "1. ") + "围出 ≥5×3×5 船壳", ox + 8, oy + 22, s1 ? 0xFF7BE38B : t.text, false);
+        g.drawString(font, (s2 ? "✓ " : "2. ") + "放置核心 / 反应堆 / 引擎", ox + 8, oy + 36, s2 ? 0xFF7BE38B : t.text, false);
+        g.drawString(font, (s3 ? "✓ " : "3. ") + "密封后点击右上角「试航」", ox + 8, oy + 50, s3 ? 0xFF7BE38B : t.text, false);
+    }
+
     private void drawEditorToastBanner(GuiGraphics g) {
         String toast = ShipyardClient.activeToast();
         if (toast == null || toast.isEmpty()) {
+            lastToastMsg = null;
             return;
         }
+        if (!toast.equals(lastToastMsg)) {
+            lastToastMsg = toast;
+            toastAppearMs = anim.now();
+        }
+        float enterT = ShipyardAnim.easeOutCubic((anim.now() - toastAppearMs) / 140.0F);
         boolean err = ShipyardClient.isToastError();
         String display = (err ? "⚠ " : "● ") + toast;
         int maxW = Math.max(180, dockW() - 20);
@@ -443,19 +541,39 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                 && ((ShipyardClient.toolMode() == ShipyardClient.ToolMode.PASTE && ShipyardClient.hasClipboard())
                 || ShipyardClient.trackedRequirement() != null
                 || compartmentHint);
-        int by = contentTop() + (topBarOccupied ? 29 : 6);
+        int baseY = contentTop() + (topBarOccupied ? 29 : 6);
+        int by = baseY - Math.round((1.0F - enterT) * 8.0F);
 
-        int bg = err ? 0xF4261113 : 0xF010191D;
-        int border = err
+        int bg = ShipyardAnim.withAlpha(err ? 0xF4261113 : 0xF010191D, enterT);
+        int border = ShipyardAnim.withAlpha(err
                 ? ShipyardClient.lerpColor(0xFFD9534F, 0xFFF09848, ShipyardClient.trackedBreath())
-                : theme().cyan;
-        int textCol = err ? 0xFFFFD8D2 : 0xFFEAF7FF;
+                : theme().cyan, enterT);
+        int textCol = ShipyardAnim.withAlpha(err ? 0xFFFFD8D2 : 0xFFEAF7FF, enterT);
         g.fill(bx, by, bx + bw, by + bh, bg);
         frame(g, bx, by, bw, bh, border);
         if (err) {
             g.fill(bx, by, bx + 3, by + bh, border);
         }
         g.drawCenteredString(font, clipped, bx + bw / 2, by + 6, textCol);
+    }
+
+    private int topTabStartX() {
+        return edgeLeft() + 15 + font.width("造船厂v2.1");
+    }
+
+    private int topTabWidth(WorkspaceTab tab) {
+        boolean hasIcon = tab == WorkspaceTab.BUILD
+                || tab == WorkspaceTab.COMPONENTS
+                || tab == WorkspaceTab.SETTINGS;
+        return font.width(tab.label) + (hasIcon ? 20 : 12);
+    }
+
+    private int topManageWidth() {
+        return 64;
+    }
+
+    private int topRoamWidth() {
+        return 64;
     }
 
     private void drawTopBar(GuiGraphics g, int mx, int my) {
@@ -468,28 +586,78 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
         g.fill(x0 + 4, y0 + 5, x0 + 7, y0 + TOP_H - 5, t.accent);
         g.drawString(font, "造船厂", x0 + 10, y0 + 9, t.text, false);
+        g.drawString(font, "v2.1", x0 + 10 + font.width("造船厂"), y0 + 9, t.cyan, false);
 
-        int x = x0 + 48;
+        int x = topTabStartX();
+        int activeTabX = x;
+        int activeTabW = 32;
         for (WorkspaceTab tab : WorkspaceTab.values()) {
-            boolean isSet = tab == WorkspaceTab.SETTINGS;
-            int tw = font.width(tab.label) + (isSet ? 22 : 12);
+            int tw = topTabWidth(tab);
             boolean active = workspaceTab == tab;
+            if (active) {
+                activeTabX = x;
+                activeTabW = tw;
+            }
             boolean hover = inBox(mx, my, x, y0 + 3, tw, 19);
-            g.fill(x, y0 + 3, x + tw, y0 + 22, active ? t.accent : hover ? t.bgHover : t.bgSlot);
-            frame(g, x, y0 + 3, tw, 19, active ? t.accent : t.border);
-            if (isSet) {
-                ShipyardIcons.drawGear(g, x + 4, y0 + 7, active ? 0xFF111314 : t.textMuted);
-                g.drawString(font, tab.label, x + 17, y0 + 9, active ? 0xFF111314 : t.textMuted, false);
+            float ht = anim.track("tab:" + tab.name(), hover, 18.0F);
+            int bg = active ? t.accent : ShipyardAnim.lerpColor(t.bgSlot, t.bgHover, ht);
+            int bd = active ? t.accent : ShipyardAnim.lerpColor(t.border, t.borderStrong, ht);
+            int fg = active ? 0xFF111314 : ShipyardAnim.lerpColor(t.textMuted, t.text, ht);
+            int iconDim = active ? 0xFF282C2E : ShipyardAnim.lerpColor(t.textDim, t.accent, ht);
+            g.fill(x, y0 + 3, x + tw, y0 + 22, bg);
+            frame(g, x, y0 + 3, tw, 19, bd);
+            if (tab == WorkspaceTab.BUILD) {
+                ShipyardIcons.drawBuild(g, x + 4, y0 + 7, fg, iconDim);
+                g.drawString(font, tab.label, x + 17, y0 + 9, fg, false);
+            } else if (tab == WorkspaceTab.COMPONENTS) {
+                ShipyardIcons.drawComponents(g, x + 4, y0 + 7, fg, iconDim);
+                g.drawString(font, tab.label, x + 17, y0 + 9, fg, false);
+            } else if (tab == WorkspaceTab.SETTINGS) {
+                ShipyardIcons.drawGear(g, x + 4, y0 + 7, fg);
+                g.drawString(font, tab.label, x + 17, y0 + 9, fg, false);
             } else {
-                g.drawCenteredString(font, tab.label, x + tw / 2, y0 + 9, active ? 0xFF111314 : t.textMuted);
+                g.drawCenteredString(font, tab.label, x + tw / 2, y0 + 9, fg);
             }
             x += tw + 3;
         }
-        drawChip(g, mx, my, x, y0 + 3, 48, 19, "船只管理", false, t.cyan);
-        x += 51;
-        drawChip(g, mx, my, x, y0 + 3, 44, 19, "漫游Tab", false, t.textMuted);
+        // 顶部工作区 Tab 底部平滑滑行指示条
+        int indX = Math.round(anim.slide("topTabIndX", activeTabX, 22.0F));
+        int indW = Math.round(anim.slide("topTabIndW", activeTabW, 22.0F));
+        g.fill(indX + 2, y0 + TOP_H - 2, indX + indW - 2, y0 + TOP_H, t.accent);
 
-        int vx = x + 50;
+        int manageW = topManageWidth();
+        boolean manTabHover = inBox(mx, my, x, y0 + 3, manageW, 19);
+        float mht = anim.track("topManage", manTabHover, 18.0F);
+        int manBg = ShipyardAnim.lerpColor(t.bgSlot, t.bgHover, mht);
+        int manBd = ShipyardAnim.lerpColor(t.border, t.cyan, mht);
+        int manFg = ShipyardAnim.lerpColor(t.textMuted, t.cyan, mht);
+        g.fill(x, y0 + 3, x + manageW, y0 + 22, manBg);
+        frame(g, x, y0 + 3, manageW, 19, manBd);
+        ShipyardIcons.drawShipManage(g, x + 4, y0 + 7, manFg, t.accent);
+        g.drawString(font, "船只管理", x + 18, y0 + 9, manFg, false);
+        x += manageW + 3;
+
+        // 漫游按钮：加长、特殊极光青绿配色 + 淡淡且收敛的渐变流光特效
+        int roamW = topRoamWidth();
+        boolean roamHover = inBox(mx, my, x, y0 + 3, roamW, 19);
+        float rht = anim.track("topRoam", roamHover, 16.0F);
+        int roamTop = ShipyardAnim.lerpColor(0xFF103846, 0xFF164D5E, rht);
+        int roamBot = ShipyardAnim.lerpColor(0xFF164F5E, 0xFF1E6A7D, rht);
+        int roamBd = ShipyardAnim.lerpColor(0xFF34C8AD, 0xFF5CEAD0, rht);
+        int roamFg = ShipyardAnim.lerpColor(0xFFD8FFF6, 0xFFF2FFFC, rht);
+        g.fillGradient(x, y0 + 3, x + roamW, y0 + 22, roamTop, roamBot);
+        double pulse = (Math.sin(System.currentTimeMillis() / 1100.0D) + 1.0D) * 0.5D;
+        int sweepW = 24;
+        int sweepX = x + 1 + (int) Math.round(pulse * Math.max(1, roamW - sweepW - 2));
+        int sweepAlpha = roamHover ? 0x26 : 0x16;
+        g.fillGradient(sweepX, y0 + 4, sweepX + sweepW, y0 + 21,
+                (sweepAlpha << 24) | 0x6FFFE8, (0x06 << 24) | 0x38D9C0);
+        frame(g, x, y0 + 3, roamW, 19, roamBd);
+        g.fill(x + 1, y0 + 4, x + 3, y0 + 21, roamBd);
+        ShipyardIcons.drawRoam(g, x + 12, y0 + 7, roamFg, roamBd);
+        g.drawString(font, "交互", x + 28, y0 + 9, roamFg, false);
+
+        int vx = x + roamW + 6;
         if (workspaceTab == WorkspaceTab.BUILD) {
             drawChip(g, mx, my, vx, y0 + 4, 20, 17, "透",
                     ShipyardClient.viewMode() == ShipyardClient.ViewMode.PERSPECTIVE, t.accent);
@@ -567,11 +735,17 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
         enableDesignScissor(g, x0 + 1, y0 + 2, x0 + RAIL_W - 1, y1 - 2);
         int y = y0 + 6 - railScroll;
+        int activeRailY = -1;
+        int activeRailCol = t.accent;
         g.drawCenteredString(font, "绘制", x0 + RAIL_W / 2, y, t.textDim);
         y += 12;
         for (ToolItem item : TOOLS) {
             if (item.assemblyGroup) {
                 continue;
+            }
+            if (ShipyardClient.toolMode() == item.mode) {
+                activeRailY = y;
+                activeRailCol = item.color;
             }
             drawToolRailButton(g, mx, my, x0, y, item);
             y += TOOL_H + 3;
@@ -584,8 +758,17 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             if (!item.assemblyGroup) {
                 continue;
             }
+            if (ShipyardClient.toolMode() == item.mode) {
+                activeRailY = y;
+                activeRailCol = item.color;
+            }
             drawToolRailButton(g, mx, my, x0, y, item);
             y += TOOL_H + 3;
+        }
+        if (activeRailY >= 0) {
+            int indX = x0 + (RAIL_W - TOOL_W) / 2;
+            int indY = Math.round(anim.slide("railIndY", activeRailY, 24.0F));
+            g.fill(indX, indY + 3, indX + 2, indY + TOOL_H - 3, activeRailCol);
         }
         g.disableScissor();
     }
@@ -600,18 +783,22 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         boolean active = ShipyardClient.toolMode() == item.mode;
         boolean hover = inBox(mx, my, x, y, TOOL_W, TOOL_H)
                 && my >= contentTop() + 2 && my < contentBottom() - 2;
-        g.fill(x, y, x + TOOL_W, y + TOOL_H, active ? t.accentSoft : hover ? t.bgHover : t.bgSlot);
-        frame(g, x, y, TOOL_W, TOOL_H, active ? item.color : hover ? t.borderStrong : t.border);
-        if (active) {
-            g.fill(x, y + 3, x + 2, y + TOOL_H - 3, item.color);
-        }
-        int iconCol = active ? item.color : t.text;
-        int iconDim = active ? item.color : t.textMuted;
-        int iconX = item.hotkey.isEmpty() ? x + (TOOL_W - 12) / 2 : x + 4;
+        float ht = anim.track("tool:" + item.mode.name(), hover, 18.0F);
+        float at = anim.track("toolAct:" + item.mode.name(), active, 18.0F);
+        int baseBg = ShipyardAnim.lerpColor(t.bgSlot, t.bgHover, ht);
+        int fill = ShipyardAnim.lerpColor(baseBg, t.accentSoft, at);
+        int idleBd = ShipyardAnim.lerpColor(t.border, t.borderStrong, ht);
+        int bd = ShipyardAnim.lerpColor(idleBd, item.color, at);
+        g.fill(x, y, x + TOOL_W, y + TOOL_H, fill);
+        frame(g, x, y, TOOL_W, TOOL_H, bd);
+        int iconCol = ShipyardAnim.lerpColor(t.text, item.color, Math.max(at, ht * 0.45F));
+        int iconDim = ShipyardAnim.lerpColor(t.textMuted, item.color, at);
+        int hoverNudge = (!active && ht > 0.4F) ? 1 : 0;
+        int iconX = (item.hotkey.isEmpty() ? x + (TOOL_W - 12) / 2 : x + 4) + hoverNudge;
         ShipyardIcons.drawTool(g, item.mode, iconX, y + 6, iconCol, iconDim);
         if (!item.hotkey.isEmpty()) {
             g.drawString(font, item.hotkey, x + TOOL_W - font.width(item.hotkey) - 2, y + 13,
-                    active ? item.color : t.textDim, false);
+                    ShipyardAnim.lerpColor(t.textDim, item.color, at), false);
         }
     }
 
@@ -713,9 +900,13 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             g.drawString(font, font.plainSubstrByWidth("可用于高空框选锚点，可撤销", cw), cx, cy, t.textDim, false);
         } else if (mode == ShipyardClient.ToolMode.WIRE) {
             BlockPos anchor = ShipyardClient.wireAnchor();
-            String st = anchor == null ? "等待右键选择起点设备"
-                    : "起点: " + anchor.getX() + "," + anchor.getY() + "," + anchor.getZ();
-            g.drawString(font, font.plainSubstrByWidth(st, cw), cx, cy, anchor == null ? t.textMuted : t.cyan, false);
+            BlockPos hovered = ShipyardClient.target();
+            int hoveredLinks = ShipyardClient.wireLinkCountFor(hovered);
+            String st = anchor != null
+                    ? "起点: " + anchor.getX() + "," + anchor.getY() + "," + anchor.getZ()
+                    : (hoveredLinks > 0 ? "悬停设备: 已连 " + hoveredLinks + " 线" : "等待右键选择起点设备");
+            g.drawString(font, font.plainSubstrByWidth(st, cw), cx, cy,
+                    anchor == null && hoveredLinks == 0 ? t.textMuted : t.cyan, false);
             cy += 15;
             drawChip(g, mx, my, cx, cy, cw, 17,
                     ShipyardClient.showWiring() ? "✓ 显示三维接线" : "显示三维接线",
@@ -970,62 +1161,78 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         drawChip(g, mx, my, x0 + palW - 22, y0 + 4, 18, 18, "▼", false, t.textMuted);
 
         // 分类芯片条（跟踪条件时动态前置「◎满足条件」专属页）
-        int catY = y0 + 25;
+        int catY = y0 + 24;
         int cx = x0 + 4;
         String trackedId = ShipyardClient.trackedRequirementId();
         if (trackedId != null) {
             String recLabel = "◎满足条件";
-            int rw = font.width(recLabel) + 10;
+            int rw = font.width(recLabel) + 8;
             drawChip(g, mx, my, cx, catY, rw, 13, recLabel, trackedTabActive, 0xFFFFD24C);
-            cx += rw + 3;
+            cx += rw + 2;
         }
         for (ShipyardPalette.Category cat : ShipyardPalette.Category.values()) {
-            int cw = font.width(cat.label()) + 10;
+            int cw = font.width(cat.label()) + 8;
             drawChip(g, mx, my, cx, catY, cw, 13, cat.label(), !trackedTabActive && category == cat, t.accent);
-            cx += cw + 3;
+            cx += cw + 2;
         }
         String stat = (trackedTabActive && trackedId != null ? "◎可用 " : "") + entries.size() + " 项";
         g.drawString(font, stat, x0 + palW - font.width(stat) - 6, catY + 3,
                 trackedTabActive && trackedId != null ? 0xFFFFD24C : t.textDim, false);
 
-        // 可滚动方块网格（整行显示，正好 2 行完整不裁切）
-        int gridTop = y0 + 40;
-        int gridBottom = y1 - 16;
-        int cols = Math.max(4, (palW - 10) / CELL);
-        int visibleRows = Math.max(1, (gridBottom - gridTop) / CELL);
+        // 可滚动方块网格（矢量像素级平滑滚动 + 右侧竖向滚动条）
+        int gridTop = dockGridTop(y0);
+        int gridBottom = dockGridBottom(y1);
+        int viewH = Math.max(CELL, gridBottom - gridTop);
+        int cols = dockGridCols(palW);
         int totalRows = Math.max(1, (entries.size() + cols - 1) / cols);
-        int maxScroll = Math.max(0, totalRows - visibleRows);
-        paletteScroll = Math.max(0, Math.min(paletteScroll, maxScroll));
+        int totalH = totalRows * CELL;
+        int maxScrollPx = Math.max(0, totalH - viewH);
+        paletteScroll = Math.max(0, Math.min(paletteScroll, maxScrollPx));
+        int scrollPx = Math.round(anim.slide("palScrollPx", paletteScroll, 24.0F));
+        currentPalScrollPx = scrollPx;
+        int startRow = Math.max(0, scrollPx / CELL);
+        int endRow = Math.min(totalRows - 1, (scrollPx + viewH - 1) / CELL);
 
         int recBorder = ShipyardClient.trackedBorderColor();
         int recTop = ShipyardClient.trackedGlowTop();
         int recBot = ShipyardClient.trackedGlowBottom();
-        enableDesignScissor(g, x0 + 3, gridTop, x0 + palW - 3, gridBottom);
-        int first = paletteScroll * cols;
-        for (int row = 0; row < visibleRows; row++) {
+        enableDesignScissor(g, x0 + 3, gridTop, x0 + palW - 9, gridBottom);
+        for (int row = startRow; row <= endRow; row++) {
             for (int col = 0; col < cols; col++) {
-                int idx = first + row * cols + col;
+                int idx = row * cols + col;
                 if (idx >= entries.size()) {
                     break;
                 }
                 ShipyardPalette.Entry cellEntry = entries.get(idx);
                 int gx = x0 + 5 + col * CELL;
-                int gy = gridTop + row * CELL;
+                int gy = gridTop + row * CELL - scrollPx;
                 boolean isSel = idx == selected;
                 boolean isRec = trackedId != null
                         && ShipyardPalette.satisfiesRequirement(cellEntry.state(), trackedId);
                 boolean hover = inBox(mx, my, gx, gy, CELL - 2, CELL - 2)
                         && my >= gridTop && my < gridBottom;
+                float ht = anim.trackKey(ShipyardAnim.Animator.chipKey(3, idx, 0, null), hover, 20.0F);
                 if (isRec && !isSel) {
-                    g.fill(gx, gy, gx + CELL - 2, gy + CELL - 2, hover ? t.bgHover : t.bgCard);
+                    g.fill(gx, gy, gx + CELL - 2, gy + CELL - 2,
+                            ShipyardAnim.lerpColor(t.bgCard, t.bgHover, ht));
                     g.fillGradient(gx, gy, gx + CELL - 2, gy + CELL - 2, recTop, recBot);
                 } else {
+                    int base = ShipyardAnim.lerpColor(t.bgCard, t.bgHover, ht);
                     g.fill(gx, gy, gx + CELL - 2, gy + CELL - 2,
-                            isSel ? t.accentSoft : hover ? t.bgHover : t.bgCard);
+                            isSel ? t.accentSoft : base);
                 }
-                int bd = isSel ? t.accent : isRec ? recBorder : hover ? t.borderStrong : t.border;
+                int bd = isSel ? t.accent : isRec ? recBorder : ShipyardAnim.lerpColor(t.border, t.borderStrong, ht);
                 frame(g, gx, gy, CELL - 2, CELL - 2, bd);
-                g.renderItem(cellEntry.icon(), gx + 1, gy + 1);
+                if (ht > 0.03F) {
+                    float scale = 1.0F + 0.10F * ht;
+                    g.pose().pushPose();
+                    g.pose().translate(gx + 9.0F, gy + 9.0F, 0.0F);
+                    g.pose().scale(scale, scale, 1.0F);
+                    g.renderItem(cellEntry.icon(), -8, -8);
+                    g.pose().popPose();
+                } else {
+                    g.renderItem(cellEntry.icon(), gx + 1, gy + 1);
+                }
                 if (isRec) {
                     g.fill(gx + CELL - 6, gy + 1, gx + CELL - 2, gy + 5, recBorder);
                 }
@@ -1033,11 +1240,22 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         }
         g.disableScissor();
 
+        // 右侧竖向滚动条（内容超出可视高度时显示）
+        if (maxScrollPx > 0) {
+            int sbX = x0 + palW - 6;
+            int sbH = Math.max(12, viewH - 2);
+            g.fill(sbX, gridTop + 1, sbX + 3, gridTop + 1 + sbH, t.bgCard);
+            int thumbH = Math.max(8, Math.round(sbH * (viewH / (float) totalH)));
+            float ratio = Math.min(1.0F, scrollPx / (float) maxScrollPx);
+            int thumbY = gridTop + 1 + Math.round((sbH - thumbH) * ratio);
+            g.fill(sbX, thumbY, sbX + 3, thumbY + thumbH, t.accent);
+        }
+
         // 底部滚动提示/最近快捷说明
-        String scrollInfo = totalRows > visibleRows
-                ? "滚轮翻页 " + (paletteScroll + 1) + "/" + (maxScroll + 1) + " · Q折叠"
+        String scrollInfo = maxScrollPx > 0
+                ? "滚轮滚动 · 共 " + totalRows + " 行 · Q折叠"
                 : "中键吸取方块 · Q折叠方块库";
-        g.drawString(font, scrollInfo, x0 + 6, y1 - 12, t.textDim, false);
+        g.drawString(font, scrollInfo, x0 + 6, y1 - 11, t.textDim, false);
 
         // 中间 6px 拖拽分栏把手
         boolean hoverSplit = inBox(mx, my, x0 + palW, y0, RESIZER_W, y1 - y0);
@@ -1048,16 +1266,36 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         g.fill(clipX, y0, x1, y1, glassBg());
         frame(g, clipX, y0, clipW, y1 - y0, t.border);
 
-        boolean showingClip = showClipboardInDock();
+        boolean showingLog = showLogInDock();
+        boolean showingClip = !showingLog && showClipboardInDock();
         int chY = y0 + 4;
-        drawChip(g, mx, my, clipX + 5, chY, 44, 15, "舱室预设", !showingClip, 0xFF9585FF);
-        drawChip(g, mx, my, clipX + 52, chY, 46, 15,
-                "剪贴板" + (ShipyardClient.hasClipboard() ? "·" + ShipyardClient.clipboardSize() : ""),
-                showingClip, t.accent);
+        if (ShipyardSettings.showBuildLog()) {
+            int avail = Math.max(102, clipW - 10);
+            int tab1W = Math.min(46, (avail - 6) / 3);
+            int tab2W = Math.min(48, (avail - 6) / 3);
+            int tab3W = Math.min(46, avail - 6 - tab1W - tab2W);
+            boolean compact = tab1W < 42;
+            drawChip(g, mx, my, clipX + 5, chY, tab1W, 15,
+                    compact ? "预设" : "舱室预设", !showingLog && !showingClip, 0xFF9585FF);
+            drawChip(g, mx, my, clipX + 8 + tab1W, chY, tab2W, 15,
+                    (compact ? "剪贴" : "剪贴板") + (ShipyardClient.hasClipboard() ? "·" + ShipyardClient.clipboardSize() : ""),
+                    showingClip, t.accent);
+            drawChip(g, mx, my, clipX + 11 + tab1W + tab2W, chY, tab3W, 15,
+                    compact ? "日志" : "造船日志", showingLog, t.cyan);
+        } else {
+            drawChip(g, mx, my, clipX + 5, chY, 44, 15, "舱室预设", !showingClip, 0xFF9585FF);
+            drawChip(g, mx, my, clipX + 52, chY, 46, 15,
+                    "剪贴板" + (ShipyardClient.hasClipboard() ? "·" + ShipyardClient.clipboardSize() : ""),
+                    showingClip, t.accent);
+        }
 
         int cbTop = y0 + 22;
         int cbBottom = y1 - 4;
-        if (!showingClip) {
+        if (showingLog) {
+            drawBuildLogDock(g, mx, my, clipX, x1, cbTop, cbBottom, clipW);
+        } else {
+            ShipyardClient.setHoveredLogEntry(null);
+            if (!showingClip) {
             List<ShipyardPresets.Preset> presets = ShipyardPresets.all();
             int maxP = Math.max(0, presets.size() - 2);
             clipPresetScroll = Math.max(0, Math.min(clipPresetScroll, maxP));
@@ -1066,8 +1304,9 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             for (ShipyardPresets.Preset preset : presets) {
                 boolean hover = inBox(mx, my, clipX + 5, py, clipW - 10, 30)
                         && my >= cbTop && my < cbBottom;
-                g.fill(clipX + 5, py, x1 - 5, py + 30, hover ? t.bgHover : t.bgCard);
-                frame(g, clipX + 5, py, clipW - 10, 30, hover ? 0xFF9585FF : t.border);
+                float ht = anim.track("preset:" + preset.name(), hover, 18.0F);
+                g.fill(clipX + 5, py, x1 - 5, py + 30, ShipyardAnim.lerpColor(t.bgCard, t.bgHover, ht));
+                frame(g, clipX + 5, py, clipW - 10, 30, ShipyardAnim.lerpColor(t.border, 0xFF9585FF, ht));
                 g.drawString(font, preset.name(), clipX + 10, py + 4, t.accent, false);
                 g.drawString(font, font.plainSubstrByWidth(preset.subtitle(), clipW - 20),
                         clipX + 10, py + 17, t.textMuted, false);
@@ -1088,7 +1327,93 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             drawChip(g, mx, my, ix + half + 4, cbTop + 20, half, 17, "存为预设", false, 0xFFFFD24C);
             drawChip(g, mx, my, ix, cbTop + 41, half, 17, "顺转 90°", false, t.accent);
             drawChip(g, mx, my, ix + half + 4, cbTop + 41, half, 17, "清空", false, 0xFFE06A5A);
+            }
         }
+    }
+
+    private void drawBuildLogDock(GuiGraphics g, int mx, int my,
+                                  int clipX, int x1, int cbTop, int cbBottom, int clipW) {
+        Theme t = theme();
+        List<com.opamb.barotrauma.network.ShipyardLogPacket.Entry> entries = ShipyardClient.buildLog();
+        int activeCount = 0;
+        int redoCount = 0;
+        for (com.opamb.barotrauma.network.ShipyardLogPacket.Entry e : entries) {
+            if (e.undone()) {
+                redoCount++;
+            } else {
+                activeCount++;
+            }
+        }
+        String summary = "记录 " + activeCount + "/" + ShipyardClient.serverUndoLimit() + " 步"
+                + (redoCount > 0 ? " · 可重做 " + redoCount : "");
+        g.drawString(font, font.plainSubstrByWidth(summary, clipW - 12), clipX + 6, cbTop + 1, t.textMuted, false);
+
+        int listTop = cbTop + 13;
+        if (entries.isEmpty()) {
+            ShipyardClient.setHoveredLogEntry(null);
+            g.drawCenteredString(font, "暂无编辑记录", clipX + clipW / 2, listTop + 18, t.textDim);
+            g.drawCenteredString(font, "每次放置/删除/填充会记于此", clipX + clipW / 2, listTop + 31, t.textDim);
+            return;
+        }
+        int rowH = 24;
+        int step = 26;
+        int viewH = Math.max(rowH, cbBottom - listTop);
+        int totalH = entries.size() * step;
+        int maxScroll = Math.max(0, totalH - viewH);
+        buildLogScroll = Math.max(0, Math.min(buildLogScroll, maxScroll));
+
+        enableDesignScissor(g, clipX + 3, listTop, x1 - 3, cbBottom);
+        int py = listTop - buildLogScroll;
+        com.opamb.barotrauma.network.ShipyardLogPacket.Entry hoveredEntry = null;
+        for (com.opamb.barotrauma.network.ShipyardLogPacket.Entry e : entries) {
+            if (py + rowH >= listTop && py <= cbBottom) {
+                boolean hover = inBox(mx, my, clipX + 5, py, clipW - 10, rowH)
+                        && my >= listTop && my < cbBottom;
+                if (hover) {
+                    hoveredEntry = e;
+                }
+                int bg = hover ? t.bgHover : (e.undone() ? t.bgSlot : t.bgCard);
+                int bd = hover ? t.cyan : (e.undone() ? t.border : t.borderStrong);
+                g.fill(clipX + 5, py, x1 - 5, py + rowH, bg);
+                frame(g, clipX + 5, py, clipW - 10, rowH, bd);
+                g.fill(clipX + 6, py + 2, clipX + 8, py + rowH - 2, e.undone() ? t.textDim : t.accent);
+
+                String line1 = "#" + e.stepNo() + " " + e.action() + " · " + e.changedCells() + "格"
+                        + (e.mirrored() ? " [镜像]" : "")
+                        + (e.undone() ? " [已撤销]" : "");
+                int c1 = e.undone() ? t.textDim : t.text;
+                int textW = e.undone() ? clipW - 18 : clipW - 36;
+                g.drawString(font, font.plainSubstrByWidth(line1, textW), clipX + 11, py + 3, c1, false);
+                if (!e.undone()) {
+                    drawChip(g, mx, my, x1 - 24, py + 2, 16, 11, "↩", false, t.accent);
+                }
+
+                String blockDesc = formatLogBlockSummary(e);
+                String posDesc = e.minPos().equals(e.maxPos())
+                        ? e.minPos().getX() + "," + e.minPos().getY() + "," + e.minPos().getZ()
+                        : e.minPos().getX() + "," + e.minPos().getY() + "," + e.minPos().getZ()
+                        + "~" + e.maxPos().getX() + "," + e.maxPos().getY() + "," + e.maxPos().getZ();
+                String line2 = blockDesc + " @ " + posDesc;
+                g.drawString(font, font.plainSubstrByWidth(line2, textW),
+                        clipX + 11, py + 13, e.undone() ? t.textDim : t.textMuted, false);
+            }
+            py += step;
+        }
+        g.disableScissor();
+        ShipyardClient.setHoveredLogEntry(hoveredEntry);
+    }
+
+    private String formatLogBlockSummary(com.opamb.barotrauma.network.ShipyardLogPacket.Entry e) {
+        String name = "方块";
+        if (e.blockId() != null && !e.blockId().isEmpty()) {
+            net.minecraft.resources.ResourceLocation rl = net.minecraft.resources.ResourceLocation.tryParse(e.blockId());
+            if (rl != null) {
+                name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getOptional(rl)
+                        .map(b -> b.getName().getString())
+                        .orElse(e.blockId());
+            }
+        }
+        return e.distinctBlocks() > 1 ? name + " 等" + e.distinctBlocks() + "种" : name;
     }
 
     private void drawFloatingPasteBar(GuiGraphics g, int mx, int my) {
@@ -1190,6 +1515,10 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         drawChip(g, mx, my, c1x + 10, iy, iw, 18, (dockOpen ? "✓ " : "") + "展开底部方块库 (Q)", dockOpen, t.accent);
         iy += 22;
         drawChip(g, mx, my, c1x + 10, iy, iw, 18, (inspectorOpen ? "✓ " : "") + "展开右侧属性栏 (I)", inspectorOpen, t.accent);
+        iy += 22;
+        drawChip(g, mx, my, c1x + 10, iy, iw, 18,
+                (ShipyardSettings.showBuildLog() ? "✓ " : "") + "右下角显示造船日志",
+                ShipyardSettings.showBuildLog(), t.cyan);
 
         // 卡 2：三维单方块网格与辅助线
         int c2x = c1x + colW + colGap;
@@ -1198,8 +1527,14 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         iy = cardY + 10;
         g.drawString(font, "单方块网格与辅助", c2x + 10, iy, t.cyan, false);
         iy += 16;
-        boolean gridOn = ShipyardClient.gridMode() != ShipyardClient.GridMode.OFF;
-        drawChip(g, mx, my, c2x + 10, iy, iw, 19, gridOn ? "✓ 单方块网格：开启 (G)" : "单方块网格：关闭 (G)", gridOn, t.cyan);
+        ShipyardClient.GridMode gm = ShipyardClient.gridMode();
+        boolean gridOn = gm != ShipyardClient.GridMode.OFF;
+        String gridLabel = switch (gm) {
+            case OFF -> "网格显示：关闭 (G)";
+            case ALL -> "✓ 网格：所有网格同时显示 (G)";
+            case AXES_AND_CURSOR -> "✓ 网格：XZ轴常亮 + 鼠标单格 (G)";
+        };
+        drawChip(g, mx, my, c2x + 10, iy, iw, 19, gridLabel, gridOn, t.cyan);
         iy += 28;
         g.drawString(font, "网格显眼度", c2x + 10, iy, t.textMuted, false);
         iy += 14;
@@ -1218,6 +1553,19 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         drawChip(g, mx, my, c2x + 10, iy, iw, 18, (ShipyardClient.showRuler() ? "✓ " : "") + "显示船体边界标尺框", ShipyardClient.showRuler(), 0xFF55D98C);
         iy += 22;
         drawChip(g, mx, my, c2x + 10, iy, iw, 18, (ShipyardClient.showWiring() ? "✓ " : "") + "显示三维设备连线", ShipyardClient.showWiring(), t.cyan);
+        iy += 22;
+        drawChip(g, mx, my, c2x + 10, iy, iw, 18,
+                (ShipyardSettings.world3dAnim() ? "✓ " : "") + "3D 视图动画（除脚手架）",
+                ShipyardSettings.world3dAnim(), t.accent);
+        iy += 24;
+        g.drawString(font, "鼠标单格网格半径", c2x + 10, iy, t.textMuted, false);
+        iy += 12;
+        int[] cRadii = {6, 10, 14, 18};
+        int cw4 = (iw - 9) / 4;
+        for (int i = 0; i < 4; i++) {
+            drawChip(g, mx, my, c2x + 10 + i * (cw4 + 3), iy, cw4, 18,
+                    cRadii[i] + " 格", ShipyardClient.cursorGridRadius() == cRadii[i], t.cyan);
+        }
 
         // 卡 3：船体分析可视化
         int c3x = c2x + colW + colGap;
@@ -1251,6 +1599,28 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                 ShipyardClient.sliceEnabled(), t.cyan);
         iy += 23;
         g.drawString(font, font.plainSubstrByWidth("隐藏 Y > " + ShipyardClient.workPlaneY() + " 的上方结构", iw), c3x + 10, iy, t.textDim, false);
+        iy += 18;
+        g.drawString(font, "试航 / 返航屏幕转场", c3x + 10, iy, t.textMuted, false);
+        iy += 14;
+        String[] transLabels = {"气闸", "声呐", "黑场", "关闭"};
+        int fw = (iw - 9) / 4;
+        for (int i = 0; i < 4; i++) {
+            drawChip(g, mx, my, c3x + 10 + i * (fw + 3), iy, fw, 18,
+                    transLabels[i], ShipyardSettings.testTransitionStyle() == i, t.accent);
+        }
+        g.drawCenteredString(font,
+                "⚠ 免责声明：当前造船厂的船体存放与逻辑都有可能在未来发生重大改变，请妥善保存您的产物。",
+                x0 + w / 2, y0 + h - 12, 0xFFE6B85C);
+        iy += 24;
+        g.drawString(font, "最大编辑记录（撤销步数）", c3x + 10, iy, t.textMuted, false);
+        iy += 14;
+        int minusW = 28;
+        int plusW = 28;
+        int valW = iw - minusW - plusW - 8;
+        drawChip(g, mx, my, c3x + 10, iy, minusW, 18, "-16", false, t.accent);
+        drawChip(g, mx, my, c3x + 10 + minusW + 4, iy, valW, 18,
+                ShipyardSettings.undoLimit() + " 步", true, t.accent);
+        drawChip(g, mx, my, c3x + 10 + minusW + 4 + valW + 4, iy, plusW, 18, "+16", false, t.accent);
     }
 
     private void drawComponentsWorkspace(GuiGraphics g, int mx, int my) {
@@ -1322,6 +1692,9 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
         g.fill(x0 + 12, y0 + 12, x0 + 15, y0 + 24, 0xFF55D98C);
         g.drawString(font, "船厂完整性与潜艇预算报告", x0 + 20, y0 + 14, t.text, false);
+        drawChip(g, mx, my, x0 + w - 188, y0 + 10, 86, 18,
+                ShipyardClient.floodPreviewEnabled() ? "✓ 模拟进水中" : "模拟进水预览",
+                ShipyardClient.floodPreviewEnabled(), t.cyan);
         drawChip(g, mx, my, x0 + w - 96, y0 + 10, 84, 18, "返回建造视口", false, t.accent);
 
         ShipyardStatusPacket status = ShipyardClient.status();
@@ -1341,9 +1714,21 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         drawStatCard(g, x0 + 16 + (cardW + gap), cardY, cardW, cardH, "舱室与水密",
                 status.compartments() + " 密封舱", "连海 " + status.openPockets(),
                 status.sealed() ? 0xFF7BE38B : 0xFFE6B85C);
-        drawStatCard(g, x0 + 16 + (cardW + gap) * 2, cardY, cardW, cardH, "压载占比",
+        String ballastHint = ballastPct < 12 ? "浮力偏大(难下潜)" : ballastPct <= 28 ? "浮力适中" : "压载偏重";
+        int bCardX = x0 + 16 + (cardW + gap) * 2;
+        drawStatCard(g, bCardX, cardY, cardW, cardH, "压载占比 · " + ballastHint,
                 ballastPct + "%", status.ballastVolume() + "/" + status.totalInteriorVolume(),
-                ballastPct >= 10 ? 0xFF7BE38B : 0xFFE6B85C);
+                ballastPct >= 12 && ballastPct <= 28 ? 0xFF7BE38B : 0xFFE6B85C);
+        int barX = bCardX + 46;
+        int barW = Math.max(24, cardW - 56);
+        int barY = cardY + 26;
+        g.fill(barX, barY, barX + barW, barY + 5, 0xFF1A2226);
+        int idealX0 = barX + Math.round(barW * (12.0F / 40.0F));
+        int idealX1 = barX + Math.round(barW * (28.0F / 40.0F));
+        g.fill(idealX0, barY, idealX1, barY + 5, 0x334CD980);
+        int fillW = Math.min(barW, Math.round(barW * Math.min(40, ballastPct) / 40.0F));
+        g.fill(barX, barY, barX + fillW, barY + 5,
+                ballastPct >= 12 && ballastPct <= 28 ? 0xFF55D98C : 0xFFE6B85C);
         drawStatCard(g, x0 + 16 + (cardW + gap) * 3, cardY, cardW, cardH, "电力与推进",
                 status.powerGenKw() + "/" + status.powerLoadKw() + "kW", "引擎 " + status.engineCount(),
                 status.powerGenKw() >= status.powerLoadKw() ? 0xFF7BE38B : 0xFFE6B85C);
@@ -1353,6 +1738,13 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         g.fill(x0 + 16, listY, x0 + w - 16, listY + listH, t.bgCard);
         frame(g, x0 + 16, listY, w - 32, listH, t.border);
         g.drawString(font, "全部校验项（点击带坐标条目自动跳转聚焦）", x0 + 24, listY + 7, t.textMuted, false);
+        String msText = "耗时 " + status.millis() + "ms";
+        g.drawString(font, msText, x0 + w - 168 - font.width(msText), listY + 7, t.textMuted, false);
+        boolean hasIssues = !status.disconnectedPos().isEmpty() || !status.leakPos().isEmpty();
+        drawChip(g, mx, my, x0 + w - 160, listY + 4, 68, 16, "预览修复",
+                !ShipyardClient.repairPreviewCells().isEmpty(), hasIssues ? t.cyan : t.textDim);
+        drawChip(g, mx, my, x0 + w - 88, listY + 4, 68, 16, "确认修复",
+                false, !ShipyardClient.repairPreviewCells().isEmpty() ? 0xFF55D98C : t.textDim);
 
         int ry = listY + 23;
         String trackedId = ShipyardClient.trackedRequirementId();
@@ -1450,11 +1842,23 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
     private void drawHelpModal(GuiGraphics g, int mx, int my) {
         Theme t = theme();
-        g.fill(edgeLeft(), edgeTop(), edgeRight(), edgeBottom(), 0xA8000000);
+        float openT = ShipyardAnim.easeOutCubic((anim.now() - helpOpenedMs) / 150.0F);
+        float scale = 0.95F + 0.05F * openT;
+        g.fill(edgeLeft(), edgeTop(), edgeRight(), edgeBottom(), ShipyardAnim.withAlpha(0xA8000000, openT));
         int mw = 460;
         int mh = 286;
         int mx0 = (designWidth() - mw) / 2;
         int my0 = (designHeight() - mh) / 2;
+        g.pose().pushPose();
+        if (scale < 0.999F) {
+            float cx = designWidth() * 0.5F;
+            float cy = designHeight() * 0.5F;
+            g.pose().translate(cx, cy, 0.0F);
+            g.pose().scale(scale, scale, 1.0F);
+            g.pose().translate(-cx, -cy, 0.0F);
+            RenderSystem.enableBlend();
+            ShipyardAnim.setShaderAlpha(openT);
+        }
         g.fill(mx0, my0, mx0 + mw, my0 + mh, t.bgGlass | 0xFF000000);
         frame(g, mx0, my0, mw, mh, t.accent);
 
@@ -1516,15 +1920,47 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             y += 28;
         }
         drawChip(g, mx, my, mx0 + mw - 74, my0 + mh - 28, 60, 18, "关闭 Esc", false, t.accent);
+        g.pose().popPose();
+        if (scale < 0.999F) {
+            ShipyardAnim.resetShaderColor();
+        }
     }
 
     private void drawChip(GuiGraphics g, int mx, int my, int x, int y, int w, int h,
                           String label, boolean active, int accent) {
         Theme t = theme();
         boolean hover = inBox(mx, my, x, y, w, h);
-        g.fill(x, y, x + w, y + h, active ? t.accentSoft : hover ? t.bgHover : t.bgSlot);
-        frame(g, x, y, w, h, active ? accent : hover ? t.borderStrong : t.border);
-        g.drawCenteredString(font, label, x + w / 2, y + (h - 8) / 2, active ? accent : t.textMuted);
+        float ht = anim.trackKey(ShipyardAnim.Animator.chipKey(1, x, y, label), hover, 20.0F);
+        float pt = anim.trackKey(ShipyardAnim.Animator.chipKey(2, x, y, label), hover && pointerDown, 28.0F);
+        ShipyardAnim.drawAnimatedChip(g, font, x, y, w, h, label, active, accent,
+                t.bgSlot, t.bgHover, t.accentSoft, t.border, t.borderStrong, t.textMuted, ht, pt);
+    }
+
+    private void drawCursorDragRuler(GuiGraphics g, int mx, int my) {
+        if (!ShipyardClient.dragActive()) {
+            return;
+        }
+        BlockPos a = ShipyardClient.dragAnchor();
+        BlockPos b = ShipyardClient.dragCurrent();
+        if (a == null || b == null) {
+            return;
+        }
+        Theme t = theme();
+        int dx = Math.abs(b.getX() - a.getX()) + 1;
+        int dy = Math.abs(b.getY() - a.getY()) + 1;
+        int dz = Math.abs(b.getZ() - a.getZ()) + 1;
+        byte mode = ShipyardClient.dragMode();
+        long est = ShipyardShapes.estimateCount(a, b, mode);
+        int limit = ShipyardShapes.maxVolumeForMode(mode);
+        boolean over = est > limit;
+        String text = dx + "×" + dy + "×" + dz + " · " + est + "格" + (over ? " (超限!)" : "");
+        int tw = font.width(text) + 12;
+        int th = 16;
+        int x = Math.min(screenDesignW() - tw - 6, mx + 14);
+        int y = Math.min(statusY() - th - 6, my + 14);
+        g.fill(x, y, x + tw, y + th, 0xEA10171A);
+        frame(g, x, y, tw, th, over ? 0xFFE85A4F : t.cyan);
+        g.drawString(font, text, x + 6, y + 4, over ? 0xFFFF9A90 : t.text, false);
     }
 
     private void drawGizmo(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -1546,7 +1982,8 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         graphics.fill(ox - 2, oy - 2, ox + 2, oy + 2, activeDrag ? theme().accent : 0xFFFFFFFF);
         for (int idx : order) {
             double projection = axes[idx][2];
-            int color = (idx == hover || idx == gizmoAxis) ? 0xFFFFFFFF : colors[idx];
+            float axisHot = anim.track("gizmoAxis:" + idx, idx == hover || idx == gizmoAxis, 20.0F);
+            int color = ShipyardAnim.lerpColor(colors[idx], 0xFFFFFFFF, axisHot);
             if (projection < 0.12D) {
                 graphics.fill(ox - 4, oy - 4, ox + 4, oy + 4, color);
                 graphics.drawString(font, labels[idx], ox + 7, oy + (idx - 1) * 9, color, false);
@@ -1554,7 +1991,7 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             }
             double nx = axes[idx][0];
             double ny = axes[idx][1];
-            double length = GIZMO_LEN * (0.55D + 0.45D * Math.min(1.0D, projection));
+            double length = GIZMO_LEN * (0.55D + 0.45D * Math.min(1.0D, projection)) + axisHot * 2.5D;
             // 负半轴淡淡圆点，增强三维球体旋转手感
             int bx = (int) Math.round(ox - nx * (length * 0.55D));
             int by = (int) Math.round(oy - ny * (length * 0.55D));
@@ -1563,7 +2000,8 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             int ex = (int) Math.round(ox + nx * length);
             int ey = (int) Math.round(oy + ny * length);
             drawAxisLine(graphics, ox, oy, ex, ey, color);
-            graphics.fill(ex - 2, ey - 2, ex + 3, ey + 3, color);
+            int dotR = axisHot > 0.4F ? 3 : 2;
+            graphics.fill(ex - dotR, ey - dotR, ex + dotR + 1, ey + dotR + 1, color);
             int labelX = (int) Math.round(ex + nx * 6.0D) - 2;
             int labelY = (int) Math.round(ey + ny * 6.0D) - 4;
             graphics.drawString(font, labels[idx], labelX, labelY, color, false);
@@ -1572,6 +2010,21 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
     @Override
     protected void renderOverlay(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (ShipyardClient.dragActive() && ShipyardClient.toolMode() == ShipyardClient.ToolMode.SCAFFOLD) {
+            BlockPos a = ShipyardClient.dragAnchor();
+            BlockPos b = ShipyardClient.dragCurrent();
+            if (a != null && b != null) {
+                int len = 1 + Math.max(Math.abs(b.getX() - a.getX()),
+                        Math.max(Math.abs(b.getY() - a.getY()), Math.abs(b.getZ() - a.getZ())));
+                String txt = len + " 格";
+                int tw = font.width(txt) + 10;
+                int bx = Math.max(4, Math.min(width - tw - 4, mouseX - tw / 2));
+                int by = Math.max(4, mouseY - 20);
+                graphics.fill(bx, by, bx + tw, by + 14, 0xE8121618);
+                frame(graphics, bx, by, tw, 14, 0xFFFFD24C);
+                graphics.drawCenteredString(font, txt, bx + tw / 2, by + 3, 0xFFFFE67A);
+            }
+        }
         if (panelsHidden || helpModalOpen || workspaceTab != WorkspaceTab.BUILD) {
             return;
         }
@@ -1603,15 +2056,17 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         }
 
         int palW = dockPaletteW();
-        int gridTop = y0 + 40;
-        int gridBottom = contentBottom() - 16;
-        if (mx >= x0 + 5 && mx < x0 + palW - 3 && my >= gridTop && my < gridBottom) {
-            int cols = Math.max(4, (palW - 10) / CELL);
+        int gridTop = dockGridTop(y0);
+        int gridBottom = dockGridBottom(contentBottom());
+        if (mx >= x0 + 5 && mx < x0 + palW - 9 && my >= gridTop && my < gridBottom) {
+            int cols = dockGridCols(palW);
+            int scrollPx = currentPalScrollPx;
+        currentPalScrollPx = scrollPx;
             int col = (int) ((mx - (x0 + 5)) / CELL);
-            int row = (int) ((my - gridTop) / CELL);
-            if (col >= 0 && col < cols) {
+            int row = (int) ((my - gridTop + scrollPx) / CELL);
+            if (col >= 0 && col < cols && row >= 0) {
                 List<ShipyardPalette.Entry> entries = filtered();
-                int idx = (paletteScroll + row) * cols + col;
+                int idx = row * cols + col;
                 if (idx >= 0 && idx < entries.size()) {
                     ShipyardPalette.Entry hoveredEntry = entries.get(idx);
                     String trackedId = ShipyardClient.trackedRequirementId();
@@ -1664,6 +2119,10 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
     @Override
     public boolean mouseClicked(double screenX, double screenY, int button) {
+        if (ShipyardTransitionOverlay.isActive()) {
+            return true;
+        }
+        pointerDown = true;
         lastScreenX = (int) screenX;
         lastScreenY = (int) screenY;
         double mx = designX(screenX);
@@ -1680,6 +2139,15 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                 helpModalOpen = false;
             }
             return true;
+        }
+
+        if (ShipyardClient.showOnboarding() && button == 0) {
+            int ox = edgeLeft() + 10;
+            int oy = contentBottom() - 78;
+            if (inBox(mx, my, ox + 150, oy + 4, 46, 14)) {
+                ShipyardClient.dismissOnboarding();
+                return true;
+            }
         }
 
         if (ShipyardClient.dragActive() && button == 1) {
@@ -1827,6 +2295,10 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             return true;
         }
         if (button == 2) {
+            if (hasAltDown()) {
+                ShipyardClient.pickMirrorCenterFromTarget();
+                return true;
+            }
             cameraDrag = true;
             middlePressed = true;
             middleDragged = false;
@@ -1841,6 +2313,7 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             BlockPos place = ShipyardClient.placePos();
             if (tool == ShipyardClient.ToolMode.SINGLE && hasAltDown()) {
                 dragPaintActive = true;
+                dragPaintStartedBatch = false;
                 lastPaintedPos = null;
             }
             if (entry != null && place != null) {
@@ -1848,6 +2321,7 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                 ModNetwork.sendToServer(ShipyardEditPacket.place(
                         place, rotated, ShipyardClient.mirrorAxis(), ShipyardClient.mirrorCoord()));
                 if (dragPaintActive) {
+                    dragPaintStartedBatch = true;
                     lastPaintedPos = place.immutable();
                 }
             }
@@ -1861,10 +2335,9 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         int y0 = topY();
         int w = screenDesignW();
         if (inBox(mx, my, x0, y0, w, TOP_H)) {
-            int x = x0 + 48;
+            int x = topTabStartX();
             for (WorkspaceTab tab : WorkspaceTab.values()) {
-                boolean isSet = tab == WorkspaceTab.SETTINGS;
-                int tw = font.width(tab.label) + (isSet ? 22 : 12);
+                int tw = topTabWidth(tab);
                 if (inBox(mx, my, x, y0 + 3, tw, 19)) {
                     workspaceTab = tab;
                     syncSearchLayout();
@@ -1872,16 +2345,19 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                 }
                 x += tw + 3;
             }
-            if (inBox(mx, my, x, y0 + 3, 48, 19)) {
+            int manageW = topManageWidth();
+            if (inBox(mx, my, x, y0 + 3, manageW, 19)) {
                 ShipyardClient.openLibrary();
                 return true;
             }
-            x += 51;
-            if (inBox(mx, my, x, y0 + 3, 44, 19)) {
+            x += manageW + 3;
+            int roamW = topRoamWidth();
+            if (inBox(mx, my, x, y0 + 3, roamW, 19)) {
+                ShipyardClient.setFirstPersonBuildMode(false);
                 ShipyardClient.closeEditor(true);
                 return true;
             }
-            int vx = x + 50;
+            int vx = x + roamW + 6;
             if (workspaceTab == WorkspaceTab.BUILD) {
                 if (inBox(mx, my, vx, y0 + 4, 20, 17)) {
                     ShipyardClient.setViewMode(ShipyardClient.ViewMode.PERSPECTIVE);
@@ -1914,7 +2390,15 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             }
             int rx = x0 + w - 4 - 56;
             if (inBox(mx, my, rx, y0 + 3, 56, 19)) {
-                ModNetwork.sendToServer(new ShipyardTestPacket(true));
+                if (!ShipyardTransitionOverlay.isActive()) {
+                    boolean enteringTest = !ShipyardClient.inTest();
+                    ShipyardStatePacket st = ShipyardClient.state();
+                    if (enteringTest && st != null && st.dirty() && !st.shipId().isEmpty()) {
+                        ModNetwork.sendToServer(com.opamb.barotrauma.network.ShipyardLibraryActionPacket.save(st.shipId()));
+                    }
+                    ShipyardTransitionOverlay.start(enteringTest);
+                    ModNetwork.sendToServer(new ShipyardTestPacket(enteringTest));
+                }
                 return true;
             }
             rx -= 53;
@@ -2051,6 +2535,19 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             syncSearchLayout();
             return true;
         }
+        iy += 22;
+        if (inBox(mx, my, c1x + 10, iy, iw, 18)) {
+            boolean next = !ShipyardSettings.showBuildLog();
+            ShipyardSettings.setShowBuildLog(next);
+            ModNetwork.sendToServer(ShipyardEditPacket.setBuildLog(next));
+            if (next) {
+                dockShowLog = true;
+                dockShowClipboard = null;
+            } else {
+                dockShowLog = false;
+            }
+            return true;
+        }
 
         // 卡 2：网格与辅助
         int c2x = c1x + colW + colGap;
@@ -2084,6 +2581,20 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             ShipyardClient.toggleWiring();
             return true;
         }
+        iy += 22;
+        if (inBox(mx, my, c2x + 10, iy, iw, 18)) {
+            ShipyardSettings.setWorld3dAnim(!ShipyardSettings.world3dAnim());
+            return true;
+        }
+        iy += 36;
+        int[] cRadii = {6, 10, 14, 18};
+        int cw4 = (iw - 9) / 4;
+        for (int i = 0; i < 4; i++) {
+            if (inBox(mx, my, c2x + 10 + i * (cw4 + 3), iy, cw4, 18)) {
+                ShipyardClient.setCursorGridRadius(cRadii[i]);
+                return true;
+            }
+        }
 
         // 卡 3：船体分析叠加层
         int c3x = c2x + colW + colGap;
@@ -2100,6 +2611,39 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         iy += 43;
         if (inBox(mx, my, c3x + 10, iy, iw, 19)) {
             ShipyardClient.toggleSlice();
+            return true;
+        }
+        iy += 55;
+        int fw = (iw - 9) / 4;
+        for (int i = 0; i < 4; i++) {
+            if (inBox(mx, my, c3x + 10 + i * (fw + 3), iy, fw, 18)) {
+                ShipyardSettings.setTestTransitionStyle(i);
+                return true;
+            }
+        }
+        iy += 38;
+        int minusW = 28;
+        int plusW = 28;
+        int valW = iw - minusW - plusW - 8;
+        int nextLimit = -1;
+        if (inBox(mx, my, c3x + 10, iy, minusW, 18)) {
+            nextLimit = Math.max(16, ShipyardSettings.undoLimit() - 16);
+        } else if (inBox(mx, my, c3x + 10 + minusW + 4, iy, valW, 18)) {
+            int[] presets = {32, 64, 128, 256, 512};
+            int cur = ShipyardSettings.undoLimit();
+            nextLimit = presets[0];
+            for (int p : presets) {
+                if (p > cur) {
+                    nextLimit = p;
+                    break;
+                }
+            }
+        } else if (inBox(mx, my, c3x + 10 + minusW + 4 + valW + 4, iy, plusW, 18)) {
+            nextLimit = Math.min(512, ShipyardSettings.undoLimit() + 16);
+        }
+        if (nextLimit > 0) {
+            ShipyardSettings.setUndoLimit(nextLimit);
+            ModNetwork.sendToServer(ShipyardEditPacket.setUndoLimit(ShipyardSettings.undoLimit()));
             return true;
         }
         return true;
@@ -2144,6 +2688,12 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         int x0 = edgeLeft() + 6;
         int y0 = contentTop();
         int w = screenDesignW() - 12;
+        if (inBox(mx, my, x0 + w - 188, y0 + 10, 86, 18)) {
+            ShipyardClient.toggleFloodPreview();
+            workspaceTab = WorkspaceTab.BUILD;
+            syncSearchLayout();
+            return true;
+        }
         if (inBox(mx, my, x0 + w - 96, y0 + 10, 84, 18)) {
             workspaceTab = WorkspaceTab.BUILD;
             syncSearchLayout();
@@ -2152,6 +2702,21 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         ShipyardStatusPacket status = ShipyardClient.status();
         if (status != null) {
             int listY = y0 + 38 + 54 + 10;
+            if (inBox(mx, my, x0 + w - 160, listY + 4, 68, 16)) {
+                ModNetwork.sendToServer(com.opamb.barotrauma.network.ShipyardRepairPacket.requestPreview());
+                workspaceTab = WorkspaceTab.BUILD;
+                syncSearchLayout();
+                return true;
+            }
+            if (inBox(mx, my, x0 + w - 88, listY + 4, 68, 16)) {
+                BlockState mat = ShipyardClient.selectedEntry() != null
+                        ? ShipyardClient.selectedEntry().state()
+                        : com.opamb.barotrauma.registry.ModBlocks.SUBMARINE_PLATING.get().defaultBlockState();
+                ModNetwork.sendToServer(com.opamb.barotrauma.network.ShipyardRepairPacket.requestApply(mat));
+                workspaceTab = WorkspaceTab.BUILD;
+                syncSearchLayout();
+                return true;
+            }
             int ry = listY + 23;
             for (ShipyardValidator.Requirement req : status.requirements()) {
                 boolean clickable = req.state() != ShipyardValidator.State.OK || req.target() != null;
@@ -2334,6 +2899,17 @@ public final class ShipyardEditorScreen extends ScaledScreen {
     }
 
     private boolean handleMirrorRowClick(double mx, double my, int x, int y, int w) {
+        if (inBox(mx, my, x, y, 16, 16)) {
+            int nextMode = (ShipyardClient.mirrorCenterMode() + 1) % 3;
+            if (nextMode == 2) {
+                ShipyardClient.pickMirrorCenterFromTarget();
+            } else {
+                ShipyardClient.setMirrorCenterMode(nextMode);
+            }
+            ShipyardClient.showToast("镜像中心：" + ShipyardClient.mirrorCenterLabel()
+                    + "（Alt+中键可对齐到准星方块）");
+            return true;
+        }
         int bx = x + 16;
         int bw = (w - 16 - 6) / 3;
         if (inBox(mx, my, bx, y, bw, 16)) {
@@ -2380,21 +2956,21 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                 syncSearchLayout();
                 return true;
             }
-            int catY = y0 + 25;
+            int catY = y0 + 24;
             int cx = x0 + 4;
             String trackedId = ShipyardClient.trackedRequirementId();
             if (trackedId != null) {
-                int rw = font.width("◎满足条件") + 10;
+                int rw = font.width("◎满足条件") + 8;
                 if (inBox(mx, my, cx, catY, rw, 13)) {
                     trackedTabActive = true;
                     paletteScroll = 0;
                     selectFirst();
                     return true;
                 }
-                cx += rw + 3;
+                cx += rw + 2;
             }
             for (ShipyardPalette.Category cat : ShipyardPalette.Category.values()) {
-                int cw = font.width(cat.label()) + 10;
+                int cw = font.width(cat.label()) + 8;
                 if (inBox(mx, my, cx, catY, cw, 13)) {
                     trackedTabActive = false;
                     category = cat;
@@ -2402,17 +2978,19 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                     selectFirst();
                     return true;
                 }
-                cx += cw + 3;
+                cx += cw + 2;
             }
-            int gridTop = y0 + 40;
-            int gridBottom = y1 - 16;
-            if (mx >= x0 + 5 && my >= gridTop && my < gridBottom) {
-                int cols = Math.max(4, (palW - 10) / CELL);
+            int gridTop = dockGridTop(y0);
+            int gridBottom = dockGridBottom(y1);
+            if (mx >= x0 + 5 && mx < x0 + palW - 9 && my >= gridTop && my < gridBottom) {
+                int cols = dockGridCols(palW);
+                int scrollPx = currentPalScrollPx;
+        currentPalScrollPx = scrollPx;
                 int col = (int) ((mx - (x0 + 5)) / CELL);
-                int row = (int) ((my - gridTop) / CELL);
-                if (col >= 0 && col < cols) {
+                int row = (int) ((my - gridTop + scrollPx) / CELL);
+                if (col >= 0 && col < cols && row >= 0) {
                     List<ShipyardPalette.Entry> entries = filtered();
-                    int idx = (paletteScroll + row) * cols + col;
+                    int idx = row * cols + col;
                     if (idx >= 0 && idx < entries.size()) {
                         selected = idx;
                         pushQuickBar(entries.get(idx));
@@ -2425,17 +3003,59 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
         if (mx >= clipX) {
             int chY = y0 + 4;
-            if (inBox(mx, my, clipX + 5, chY, 44, 15)) {
-                dockShowClipboard = Boolean.FALSE;
-                return true;
-            }
-            if (inBox(mx, my, clipX + 52, chY, 46, 15)) {
-                dockShowClipboard = Boolean.TRUE;
-                return true;
+            if (ShipyardSettings.showBuildLog()) {
+                int avail = Math.max(102, clipW - 10);
+                int tab1W = Math.min(46, (avail - 6) / 3);
+                int tab2W = Math.min(48, (avail - 6) / 3);
+                int tab3W = Math.min(46, avail - 6 - tab1W - tab2W);
+                if (inBox(mx, my, clipX + 5, chY, tab1W, 15)) {
+                    dockShowLog = false;
+                    dockShowClipboard = Boolean.FALSE;
+                    return true;
+                }
+                if (inBox(mx, my, clipX + 8 + tab1W, chY, tab2W, 15)) {
+                    dockShowLog = false;
+                    dockShowClipboard = Boolean.TRUE;
+                    return true;
+                }
+                if (inBox(mx, my, clipX + 11 + tab1W + tab2W, chY, tab3W, 15)) {
+                    dockShowLog = true;
+                    return true;
+                }
+            } else {
+                if (inBox(mx, my, clipX + 5, chY, 44, 15)) {
+                    dockShowLog = false;
+                    dockShowClipboard = Boolean.FALSE;
+                    return true;
+                }
+                if (inBox(mx, my, clipX + 52, chY, 46, 15)) {
+                    dockShowLog = false;
+                    dockShowClipboard = Boolean.TRUE;
+                    return true;
+                }
             }
             int cbTop = y0 + 22;
             int cbBottom = y1 - 4;
-            if (!showClipboardInDock()) {
+            if (showLogInDock()) {
+                int listTop = cbTop + 13;
+                int py = listTop - buildLogScroll;
+                for (com.opamb.barotrauma.network.ShipyardLogPacket.Entry e : ShipyardClient.buildLog()) {
+                    if (my >= listTop && my < cbBottom) {
+                        if (!e.undone() && inBox(mx, my, dockRight() - 24, py + 2, 16, 11)) {
+                            ModNetwork.sendToServer(ShipyardEditPacket.undoToStep(e.stepNo()));
+                            ShipyardClient.showToast("已回滚至 #" + e.stepNo() + " 之前");
+                            return true;
+                        }
+                        if (inBox(mx, my, clipX + 5, py, clipW - 10, 24)) {
+                            ShipyardClient.setFocus(e.centerPos());
+                            ShipyardClient.showToast("已定位至 #" + e.stepNo() + " " + e.action());
+                            return true;
+                        }
+                    }
+                    py += 26;
+                }
+                return true;
+            } else if (!showClipboardInDock()) {
                 List<ShipyardPresets.Preset> presets = ShipyardPresets.all();
                 int py = cbTop + 2 - clipPresetScroll * 34;
                 for (ShipyardPresets.Preset preset : presets) {
@@ -2499,6 +3119,7 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                     || workspaceTab != WorkspaceTab.BUILD
                     || overUiScreen((int) screenX, (int) screenY)) {
                 dragPaintActive = false;
+                dragPaintStartedBatch = false;
                 lastPaintedPos = null;
                 return true;
             }
@@ -2507,8 +3128,12 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             BlockPos place = ShipyardClient.placePos();
             if (entry != null && place != null && !place.equals(lastPaintedPos)) {
                 BlockState rotated = ShipyardClient.applyPlacementRotation(entry.state());
-                ModNetwork.sendToServer(ShipyardEditPacket.place(
-                        place, rotated, ShipyardClient.mirrorAxis(), ShipyardClient.mirrorCoord()));
+                ModNetwork.sendToServer(dragPaintStartedBatch
+                        ? ShipyardEditPacket.placeAppend(
+                                place, rotated, ShipyardClient.mirrorAxis(), ShipyardClient.mirrorCoord())
+                        : ShipyardEditPacket.place(
+                                place, rotated, ShipyardClient.mirrorAxis(), ShipyardClient.mirrorCoord()));
+                dragPaintStartedBatch = true;
                 lastPaintedPos = place.immutable();
             }
             return true;
@@ -2562,6 +3187,7 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
     @Override
     public boolean mouseReleased(double screenX, double screenY, int button) {
+        pointerDown = false;
         if (draggingRightResizer || draggingDockResizer) {
             draggingRightResizer = false;
             draggingDockResizer = false;
@@ -2569,11 +3195,16 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         }
         if (dragPaintActive && button == 1) {
             dragPaintActive = false;
+            dragPaintStartedBatch = false;
             lastPaintedPos = null;
             return true;
         }
         if (ShipyardClient.dragActive() && button == dragMouseButton) {
-            commitDrag();
+            if (overUiScreen(screenX, screenY)) {
+                ShipyardClient.cancelDrag();
+            } else {
+                commitDrag();
+            }
             dragMouseButton = -1;
             return true;
         }
@@ -2640,11 +3271,17 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             }
             if (dockOpen && inBox(mx, my, dockLeft(), dockY(), dockW(), DOCK_H)) {
                 if (mx < dockLeft() + dockPaletteW()) {
-                    int cols = Math.max(4, (dockPaletteW() - 10) / CELL);
-                    int visibleRows = Math.max(1, (contentBottom() - 16 - (dockY() + 40)) / CELL);
+                    int cols = dockGridCols(dockPaletteW());
+                    int viewH = Math.max(CELL, dockGridBottom(contentBottom()) - dockGridTop(dockY()));
                     int totalRows = Math.max(1, (filtered().size() + cols - 1) / cols);
-                    int maxScroll = Math.max(0, totalRows - visibleRows);
-                    paletteScroll = (int) Math.max(0, Math.min(maxScroll, paletteScroll - Math.signum(delta)));
+                    int maxScrollPx = Math.max(0, totalRows * CELL - viewH);
+                    paletteScroll = (int) Math.max(0, Math.min(maxScrollPx, paletteScroll - Math.signum(delta) * 14));
+                    return true;
+                }
+                if (showLogInDock()) {
+                    int viewH = Math.max(24, (contentBottom() - 4) - (dockY() + 35));
+                    int maxScroll = Math.max(0, ShipyardClient.buildLog().size() * 26 - viewH);
+                    buildLogScroll = (int) Math.max(0, Math.min(maxScroll, buildLogScroll - Math.signum(delta) * 26));
                     return true;
                 }
                 if (!showClipboardInDock()) {
@@ -2673,6 +3310,12 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (ShipyardTransitionOverlay.isActive()) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE && ShipyardTransitionOverlay.canEscCancel()) {
+                ShipyardTransitionOverlay.cancel();
+            }
+            return true;
+        }
         if (search != null && search.isFocused()) {
             if (keyCode == GLFW.GLFW_KEY_TAB || keyCode == GLFW.GLFW_KEY_ESCAPE) {
                 search.setFocused(false);
@@ -3048,15 +3691,20 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         }
         if (mode == ShipyardShapes.MODE_COPY) {
             boolean captured = ShipyardClient.captureClipboard(anchor, current);
+            if (captured) {
+                ShipyardAnim.triggerBoxVfx(anchor, current, 0xFF9585FF, 240L, false);
+            }
             if (captured && doCut) {
                 ModNetwork.sendToServer(ShipyardFillPacket.clear(
                         anchor, current, ShipyardShapes.MIRROR_NONE, 0));
+                ShipyardAnim.triggerBoxVfx(anchor, current, 0xFFE06A5A, 280L, true);
             }
             return;
         }
         if (mode == ShipyardShapes.MODE_CLEAR) {
             ModNetwork.sendToServer(ShipyardFillPacket.clear(
                     anchor, current, ShipyardClient.mirrorAxis(), ShipyardClient.mirrorCoord()));
+            ShipyardAnim.triggerBoxVfx(anchor, current, 0xFFE06A5A, 280L, true);
             return;
         }
         if (ShipyardClient.toolMode() == ShipyardClient.ToolMode.SCAFFOLD) {
@@ -3064,6 +3712,7 @@ public final class ShipyardEditorScreen extends ScaledScreen {
                     anchor, current, ShipyardShapes.MODE_LINE,
                     ShipyardClient.mirrorAxis(), ShipyardClient.mirrorCoord(),
                     net.minecraft.world.level.block.Blocks.YELLOW_STAINED_GLASS.defaultBlockState()));
+            ShipyardAnim.triggerScaffoldBoxVfx(anchor, current, 0xFFFFD24C, 240L, false);
             return;
         }
         ShipyardPalette.Entry entry = activeEntry(filtered());
@@ -3079,11 +3728,13 @@ public final class ShipyardEditorScreen extends ScaledScreen {
             ModNetwork.sendToServer(ShipyardFillPacket.replace(
                     anchor, current, ShipyardClient.mirrorAxis(), ShipyardClient.mirrorCoord(),
                     rotated, ShipyardClient.replaceFilter()));
+            ShipyardAnim.triggerBoxVfx(anchor, current, 0xFF4CD9A0, 280L, true);
             return;
         }
         ModNetwork.sendToServer(ShipyardFillPacket.of(
                 anchor, current, mode,
                 ShipyardClient.mirrorAxis(), ShipyardClient.mirrorCoord(), rotated));
+        ShipyardAnim.triggerBoxVfx(anchor, current, 0xFF6FD3FF, 280L, true);
     }
 
     private void sendPaste(BlockPos anchor) {
@@ -3106,6 +3757,21 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         }
         ModNetwork.sendToServer(new ShipyardPastePacket(
                 anchor, entries, ShipyardClient.mirrorAxis(), ShipyardClient.mirrorCoord()));
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (ShipyardClient.ClipboardBlock block : rotated) {
+            BlockPos p = anchor.offset(block.rel());
+            minX = Math.min(minX, p.getX());
+            minY = Math.min(minY, p.getY());
+            minZ = Math.min(minZ, p.getZ());
+            maxX = Math.max(maxX, p.getX());
+            maxY = Math.max(maxY, p.getY());
+            maxZ = Math.max(maxZ, p.getZ());
+        }
+        if (minX <= maxX) {
+            ShipyardAnim.triggerBoxVfx(new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ),
+                    0xFF9585FF, 320L, true);
+        }
     }
 
     private void pickBlock(int screenX, int screenY) {
@@ -3241,7 +3907,11 @@ public final class ShipyardEditorScreen extends ScaledScreen {
     }
 
     private static String gridShortLabel() {
-        return ShipyardClient.gridMode() == ShipyardClient.GridMode.OFF ? "关" : "开";
+        return switch (ShipyardClient.gridMode()) {
+            case OFF -> "关";
+            case ALL -> "全";
+            case AXES_AND_CURSOR -> "轴+鼠";
+        };
     }
 
     private static boolean inBox(double mouseX, double mouseY, int x, int y, int w, int h) {

@@ -39,7 +39,7 @@ public final class ShipyardValidator {
 
     private static final int MAX_DIAGNOSTIC_POS = 128;
     private static final int MAX_FLOOR_CELLS = 256;
-    private static final int MAX_WIRE_LINKS = 128;
+    private static final int MAX_WIRE_LINKS = 512;
     public static final byte WIRE_POWER = 0;
     public static final byte WIRE_TURRET = 1;
 
@@ -68,6 +68,7 @@ public final class ShipyardValidator {
     }
 
     public static Report validate(ServerLevel level, ShipyardSavedData.Plot plot) {
+        long t0 = System.nanoTime();
         long start = System.currentTimeMillis();
         Set<BlockPos> shipBlocks = new HashSet<>();
         int reactor = 0;
@@ -126,21 +127,42 @@ public final class ShipyardValidator {
             collectLeakPoints(geometry, shipBlocks, leakPos);
         }
 
-        // 补扫地块内全部已加载的船壳方块，捕捉远离主船体的孤立悬空分量（geometry.hull() 仅含最近连通块）。
-        long plotVol = (long) Math.max(1, plot.maxX - plot.minX + 1)
-                * Math.max(1, plot.maxY - plot.originY() + 1)
-                * Math.max(1, plot.maxZ - plot.minZ + 1);
-        if (plot.maxY >= plot.originY() && plotVol <= 262_144L) {
-            for (BlockPos p : BlockPos.betweenClosed(plot.minX, plot.originY(), plot.minZ,
-                    plot.maxX, plot.maxY, plot.maxZ)) {
-                if (!level.hasChunkAt(p)) {
-                    continue;
-                }
-                BlockState st = level.getBlockState(p);
-                if (ModShipBlocks.isShipBlock(st) && !ModShipBlocks.isEquipment(st)) {
-                    BlockPos imm = p.immutable();
-                    if (structuralBlocks.add(imm)) {
-                        shipBlocks.add(imm);
+        // 补扫地块内全部已加载的船壳方块，捕捉远离主船体的孤立悬空分量（按区块+非空段跳过空气，不再静默跳过大船）。
+        if (plot.maxY >= plot.originY()) {
+            int minCx = plot.minX >> 4;
+            int maxCx = plot.maxX >> 4;
+            int minCz = plot.minZ >> 4;
+            int maxCz = plot.maxZ >> 4;
+            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+            for (int cx = minCx; cx <= maxCx; cx++) {
+                int x0 = Math.max(plot.minX, cx << 4);
+                int x1 = Math.min(plot.maxX, (cx << 4) + 15);
+                for (int cz = minCz; cz <= maxCz; cz++) {
+                    var chunk = level.getChunk(cx, cz, net.minecraft.world.level.chunk.ChunkStatus.FULL, false);
+                    if (chunk == null) {
+                        continue;
+                    }
+                    int z0 = Math.max(plot.minZ, cz << 4);
+                    int z1 = Math.min(plot.maxZ, (cz << 4) + 15);
+                    for (int y = plot.originY(); y <= plot.maxY; y++) {
+                        int secIdx = chunk.getSectionIndex(y);
+                        if (secIdx >= 0 && secIdx < chunk.getSectionsCount()
+                                && chunk.getSection(secIdx).hasOnlyAir()) {
+                            y = ((y >> 4) << 4) + 15;
+                            continue;
+                        }
+                        for (int x = x0; x <= x1; x++) {
+                            for (int z = z0; z <= z1; z++) {
+                                cursor.set(x, y, z);
+                                BlockState st = chunk.getBlockState(cursor);
+                                if (ModShipBlocks.isShipBlock(st) && !ModShipBlocks.isEquipment(st)) {
+                                    BlockPos imm = cursor.immutable();
+                                    if (structuralBlocks.add(imm)) {
+                                        shipBlocks.add(imm);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -293,6 +315,7 @@ public final class ShipyardValidator {
         List<BlockPos> cappedDisconnected = disconnectedPos.size() > MAX_DIAGNOSTIC_POS
                 ? List.copyOf(disconnectedPos.subList(0, MAX_DIAGNOSTIC_POS))
                 : List.copyOf(disconnectedPos);
+        ShipyardMetrics.VALIDATE.record(System.nanoTime() - t0);
         return new Report(shipBlocks.size(), sizeX, sizeY, sizeZ,
                 compartments, openPockets, connected, sealed,
                 List.copyOf(req), System.currentTimeMillis() - start,

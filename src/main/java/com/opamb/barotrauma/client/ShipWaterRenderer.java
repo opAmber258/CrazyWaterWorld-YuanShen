@@ -164,7 +164,7 @@ public final class ShipWaterRenderer {
         }
         boolean firstPacket = snapshots.accept(packet, level.getGameTime());
         if (++packetCount % 40L == 0L) {
-            BarotraumaMod.LOGGER.info("[water] 收到水面包：physical={} ship={} boxes={} breaches={} streams={} sideFlows={} anchor=({},{},{})",
+            BarotraumaMod.LOGGER.debug("[water] 收到水面包：physical={} ship={} boxes={} breaches={} streams={} sideFlows={} anchor=({},{},{})",
                     packet.physical(), packet.shipId(), packet.boxes().length / 7,
                     packet.breaches().length / 9, packet.streams().length / ShipWaterStatePacket.STREAM_STRIDE,
                     packet.sideFlows().length / ShipWaterStatePacket.SIDE_FLOW_STRIDE,
@@ -311,7 +311,7 @@ public final class ShipWaterRenderer {
         // 运行日志降到 5 秒一条（原 1Hz）：长会话刷屏，日志体积和字符串分配都不划算。
         if (level.getGameTime() - lastDebugTick >= 100L) {
             lastDebugTick = level.getGameTime();
-            BarotraumaMod.LOGGER.info("[water] 画水面：ship={} physical={} boxes={} breaches={} streams={} sideFlows={} delta=({},{},{}) firstSurface={}",
+            BarotraumaMod.LOGGER.debug("[water] 画水面：ship={} physical={} boxes={} breaches={} streams={} sideFlows={} delta=({},{},{}) firstSurface={}",
                     data.shipId(), data.physical(), data.boxes().length / 7, data.breaches().length / 9,
                     data.streams().length / ShipWaterStatePacket.STREAM_STRIDE,
                     data.sideFlows().length / ShipWaterStatePacket.SIDE_FLOW_STRIDE,

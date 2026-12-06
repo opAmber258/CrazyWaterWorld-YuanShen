@@ -71,6 +71,11 @@ public final class ShipyardFpToolWheelScreen extends ScaledScreen {
     }
 
     @Override
+    protected long fadeDurationMs() {
+        return 0L;
+    }
+
+    @Override
     public void renderBackground(GuiGraphics g) {
         // 轻量半透明压暗，保留第一人称 3D 视野通透感
         float openT = Mth.clamp((System.currentTimeMillis() - openedAtMs) / 140.0F, 0.0F, 1.0F);
@@ -225,7 +230,7 @@ public final class ShipyardFpToolWheelScreen extends ScaledScreen {
         int hubY = Math.round(CY);
         ShipyardIcons.drawFpTool(g, focusTool, hubX - 6, hubY - 22,
                 scaleAlpha(hubAccent, alpha), scaleAlpha(TEXT_DIM, alpha));
-        String hubTitle = hoveredIndex >= 0 ? focusTool.label : (build ? activeTool.label : "纯漫游");
+        String hubTitle = hoveredIndex >= 0 ? focusTool.label : (build ? activeTool.label : "交互模式");
         g.drawCenteredString(font, hubTitle, hubX, hubY - 6, scaleAlpha(0xFFFFFFFF, alpha));
         String hubSub = hoveredIndex >= 0
                 ? (!pinnedOpen ? "松手切换" : "点击切换")
@@ -269,8 +274,8 @@ public final class ShipyardFpToolWheelScreen extends ScaledScreen {
                 ShipyardClient.fpAirPlace(), GREEN, alpha);
         drawChip(g, mx, my, ix + (chipW + 4) * 3, cy, chipW, 18, "自动配电", false, CYAN, alpha);
         drawChip(g, mx, my, ix + (chipW + 4) * 4, cy, chipW, 18, "清脚手架", false, GOLD, alpha);
-        drawChip(g, mx, my, ix + (chipW + 4) * 5, cy, chipW, 18, build ? "纯漫游" : "回建造",
-                !build, 0xFF8EA4BA, alpha);
+        drawChip(g, mx, my, ix + (chipW + 4) * 5, cy, chipW, 18, build ? "交互模式" : "回建造",
+                !build, 0xFF34C8AD, alpha);
     }
 
     private void handleHoldRelease(ShipyardClient.FpTool[] tools, long now) {

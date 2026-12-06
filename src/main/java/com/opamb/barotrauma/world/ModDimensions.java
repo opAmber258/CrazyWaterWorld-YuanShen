@@ -33,8 +33,8 @@ public final class ModDimensions {
             new ResourceLocation(BarotraumaMod.MOD_ID, "shipyard_test"));
 
     // ---- 造船厂地块（远离深海站点/对接口坐标，避免 DockingBay 的无维度判定）----
-    public static final int SHIPYARD_MIN_Y = -64;
-    public static final int SHIPYARD_HEIGHT = 384;
+    public static final int SHIPYARD_MIN_Y = 48;
+    public static final int SHIPYARD_HEIGHT = 320;
     /**
      * 地块原点基准 X；每个玩家沿 X 轴按 PLOT_SPACING 排开。
      *

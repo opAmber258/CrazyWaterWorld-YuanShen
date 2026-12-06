@@ -76,7 +76,7 @@
   "shipyard.message.left_fallback": "Return point was invalid; teleported to the overworld spawn",
   "shipyard.message.plot": "Plot %s: origin (%s, %s, %s), ship %s",
   "shipyard.message.status": "Shipyard foundation is ready; editor UI is under construction",
-  "shipyard.editor.title": "Shipyard Editor",
+  "shipyard.editor.title": "Shipyard v2.1",
   "shipyard.editor.palette": "Block palette",
   "shipyard.editor.search": "Search blocks",
   "shipyard.editor.hint": "LMB break / RMB place · MMB drag orbit · Shift pan · wheel zoom",

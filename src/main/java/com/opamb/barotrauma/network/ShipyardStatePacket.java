@@ -13,7 +13,7 @@ import java.util.function.Supplier;
 public record ShipyardStatePacket(int originX, int originY, int originZ,
                                   int minX, int minY, int minZ,
                                   int maxX, int maxY, int maxZ,
-                                  String shipId, boolean dirty) {
+                                  String shipId, boolean dirty, boolean onboarded) {
 
     public static ShipyardStatePacket of(ShipyardSavedData.Plot plot) {
         int cx = plot.originX();
@@ -21,9 +21,9 @@ public record ShipyardStatePacket(int originX, int originY, int originZ,
         int cz = plot.originZ();
         int radius = com.opamb.barotrauma.world.ModDimensions.SHIPYARD_PLOT_RADIUS;
         return new ShipyardStatePacket(cx, cy, cz,
-                cx - radius, cy - 8, cz - radius,
+                cx - radius, cy, cz - radius,
                 cx + radius, cy + radius, cz + radius,
-                plot.shipId, plot.dirty);
+                plot.shipId, plot.dirty, plot.onboarded);
     }
 
     public void encode(FriendlyByteBuf buf) {
@@ -38,13 +38,14 @@ public record ShipyardStatePacket(int originX, int originY, int originZ,
         buf.writeVarInt(maxZ);
         buf.writeUtf(shipId == null ? "" : shipId, 128);
         buf.writeBoolean(dirty);
+        buf.writeBoolean(onboarded);
     }
 
     public static ShipyardStatePacket decode(FriendlyByteBuf buf) {
         return new ShipyardStatePacket(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
                 buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
                 buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
-                buf.readUtf(128), buf.readBoolean());
+                buf.readUtf(128), buf.readBoolean(), buf.readBoolean());
     }
 
     public void handle(Supplier<NetworkEvent.Context> supplier) {

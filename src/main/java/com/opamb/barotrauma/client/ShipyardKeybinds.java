@@ -23,7 +23,7 @@ public final class ShipyardKeybinds {
         ROTATE_VERT("上下朝向交替", "朝向", GLFW.GLFW_KEY_T),
         MIRROR("切换对称镜像", "朝向", GLFW.GLFW_KEY_M),
         TOOL_SINGLE("单块放置", "工具", GLFW.GLFW_KEY_V),
-        TOOL_FILL("实心填充 / 第一人称切漫游", "工具", GLFW.GLFW_KEY_B),
+        TOOL_FILL("实心填充 / 第一人称切交互模式", "工具", GLFW.GLFW_KEY_B),
         TOOL_HOLLOW("空心方壳", "工具", GLFW.GLFW_KEY_N),
         TOOL_ELLIPSOID("椭球艇壳", "工具", GLFW.GLFW_KEY_O),
         TOOL_LINE("三维直线", "工具", GLFW.GLFW_KEY_L),

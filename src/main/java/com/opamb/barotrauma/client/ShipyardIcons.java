@@ -256,4 +256,52 @@ public final class ShipyardIcons {
         g.fill(x + 3, y + 5, x + 6, y + 8, dim);
         g.fill(x + 1, y + 8, x + 4, y + 11, col);
     }
+
+    /** 建造图标：工程锤与立体方格。 */
+    public static void drawBuild(GuiGraphics g, int x, int y, int col, int dim) {
+        g.fill(x + 2, y + 2, x + 8, y + 5, col);
+        g.fill(x + 1, y + 3, x + 3, y + 5, dim);
+        g.fill(x + 4, y + 5, x + 6, y + 11, dim);
+        g.fill(x + 7, y + 7, x + 11, y + 11, col);
+        g.fill(x + 8, y + 8, x + 10, y + 10, dim);
+    }
+
+    /** 组件图标：模块化 2×2 舱室方阵。 */
+    public static void drawComponents(GuiGraphics g, int x, int y, int col, int dim) {
+        g.fill(x + 1, y + 1, x + 5, y + 5, col);
+        g.fill(x + 7, y + 1, x + 11, y + 5, dim);
+        g.fill(x + 1, y + 7, x + 5, y + 11, dim);
+        g.fill(x + 7, y + 7, x + 11, y + 11, col);
+        g.fill(x + 5, y + 3, x + 7, y + 4, col);
+        g.fill(x + 3, y + 5, x + 4, y + 7, col);
+    }
+
+    /** 船只管理图标：潜艇艇体剪影（指挥塔 + 流线船身 + 尾翼）。 */
+    public static void drawShipManage(GuiGraphics g, int x, int y, int col, int dim) {
+        g.fill(x + 5, y + 2, x + 8, y + 5, col);
+        g.fill(x + 6, y + 1, x + 7, y + 2, dim);
+        g.fill(x + 2, y + 5, x + 10, y + 9, col);
+        g.fill(x + 1, y + 6, x + 2, y + 8, dim);
+        g.fill(x + 10, y + 6, x + 11, y + 8, dim);
+        g.fill(x + 1, y + 4, x + 2, y + 6, col);
+        g.fill(x + 4, y + 6, x + 6, y + 8, dim);
+    }
+
+    /** 漫游图标：第一人称视角准星与前进方向箭头。 */
+    public static void drawRoam(GuiGraphics g, int x, int y, int col, int dim) {
+        // 视角外框角标
+        g.fill(x + 1, y + 1, x + 4, y + 2, dim);
+        g.fill(x + 1, y + 1, x + 2, y + 4, dim);
+        g.fill(x + 8, y + 1, x + 11, y + 2, dim);
+        g.fill(x + 10, y + 1, x + 11, y + 4, dim);
+        g.fill(x + 1, y + 10, x + 4, y + 11, dim);
+        g.fill(x + 1, y + 8, x + 2, y + 11, dim);
+        g.fill(x + 8, y + 10, x + 11, y + 11, dim);
+        g.fill(x + 10, y + 8, x + 11, y + 11, dim);
+        // 中心向前的双层漫游箭头
+        g.fill(x + 5, y + 3, x + 7, y + 5, col);
+        g.fill(x + 4, y + 5, x + 8, y + 7, col);
+        g.fill(x + 3, y + 7, x + 5, y + 9, col);
+        g.fill(x + 7, y + 7, x + 9, y + 9, col);
+    }
 }

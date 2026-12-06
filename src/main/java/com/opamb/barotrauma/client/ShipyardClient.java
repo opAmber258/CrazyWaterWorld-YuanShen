@@ -45,8 +45,8 @@ public final class ShipyardClient {
 
     public enum GridMode {
         OFF,
-        LOCAL,
-        GLOBAL
+        ALL,
+        AXES_AND_CURSOR
     }
 
     public enum ToolMode {
@@ -103,6 +103,32 @@ public final class ShipyardClient {
         }
     }
 
+    /** 第一人称交互模式专用工具（不可破坏或放置方块）。 */
+    public enum InteractTool {
+        HAND("原生交互手", "1", 0xFF34C8AD, "右键直接开关舱门、爬梯、使用设备", "tool_hand.png"),
+        WIRE("设备连线器", "2", 0xFF6FD3FF, "右键绑定/解绑 · Shift+右键清空连线", "tool_wire.png"),
+        WRENCH("朝向扳手", "3", 0xFFF2A444, "右键顺时针旋转 · Shift+右键上下/合页翻转", "tool_wrench.png"),
+        TUNER("属性调节器", "4", 0xFF5AD4FF, "右键打开属性面板 · Shift+右键快切开关", "tool_tuner.png"),
+        PAINTER("属性涂刷器", "5", 0xFFB87EFF, "左键吸取状态/供电 · 右键刷入同类方块", "tool_painter.png"),
+        PROBE("诊断探针", "6", 0xFF55D98C, "右键体检舱室水密、供电与最近破口", "tool_probe.png");
+
+        public final String label;
+        public final String keyHint;
+        public final int color;
+        public final String desc;
+        public final net.minecraft.resources.ResourceLocation iconTexture;
+
+        InteractTool(String label, String keyHint, int color, String desc, String texName) {
+            this.label = label;
+            this.keyHint = keyHint;
+            this.color = color;
+            this.desc = desc;
+            this.iconTexture = new net.minecraft.resources.ResourceLocation(
+                    com.opamb.barotrauma.BarotraumaMod.MOD_ID,
+                    "textures/gui/shipyard_interact/" + texName);
+        }
+    }
+
     public record ClipboardBlock(BlockPos rel, BlockState state, net.minecraft.nbt.CompoundTag beTag) {
         public ClipboardBlock(BlockPos rel, BlockState state) {
             this(rel, state, null);
@@ -128,9 +154,14 @@ public final class ShipyardClient {
     private static boolean hideGuiPrevious;
     private static java.util.List<com.opamb.barotrauma.network.ShipyardLibraryListPacket.Entry> library
             = java.util.List.of();
+    private static int libraryTotalCount;
+    private static java.util.List<BlockPos> repairPreviewCells = java.util.List.of();
+    private static int lastSliceSectionY = Integer.MIN_VALUE;
+    private static boolean lastSliceEnabled;
+    private static Direction.Axis lastSliceAxis = Direction.Axis.Y;
 
     private static ViewMode viewMode = ViewMode.PERSPECTIVE;
-    private static GridMode gridMode = GridMode.LOCAL;
+    private static GridMode gridMode = GridMode.ALL;
     private static int gridRadius = 32;
     private static int gridIntensity = 1; // 0=柔和 1=标准 2=高对比
     private static ToolMode toolMode = ToolMode.SINGLE;
@@ -181,8 +212,22 @@ public final class ShipyardClient {
     private static String toastMessage = "";
     private static boolean toastIsError;
     private static long toastUntilMs;
+    private static int toastSeq;
     private static boolean firstPersonBuildMode = true;
     private static FpTool fpTool = FpTool.SINGLE;
+    private static InteractTool interactTool = InteractTool.HAND;
+    private static long interactToolSwitchMs;
+    private static long interactActionPulseMs;
+    private static int interactActionSlot = -1;
+    private static long modeSwitchMs;
+    private static net.minecraft.world.level.block.Block copiedConfigBlock;
+    private static net.minecraft.nbt.CompoundTag copiedConfigTag;
+    private static String copiedConfigLabel = "";
+    private static BlockPos probeTargetPos;
+    private static String probeTitle = "";
+    private static String probeDetail = "";
+    private static BlockPos probeLeakPos;
+    private static long probeUntilMs;
     private static final int[] FP_WAND_LIMITS = {4, 8, 16, 32, 64};
     private static int fpWandLimitIdx = 2;
     private static int fpReplaceRadius = 1; // 0..4 => 1x1..9x9
@@ -212,11 +257,6 @@ public final class ShipyardClient {
                     packet.originZ() + 0.5D);
             distance = 48.0D;
         }
-        // 进入造船厂默认直接打开编辑器；玩家按 Tab/Esc 退出后不会被再次自动打开。
-        if (!autoOpened && inShipyard() && Minecraft.getInstance().screen == null) {
-            autoOpened = true;
-            openEditor();
-        }
     }
 
     public static void acceptStatus(com.opamb.barotrauma.network.ShipyardStatusPacket packet) {
@@ -230,6 +270,9 @@ public final class ShipyardClient {
                     break;
                 }
             }
+        }
+        if (floodPreviewEnabled) {
+            recomputeFloodPreview();
         }
     }
 
@@ -273,6 +316,7 @@ public final class ShipyardClient {
 
     public static void acceptLibrary(com.opamb.barotrauma.network.ShipyardLibraryListPacket packet) {
         library = packet.entries();
+        libraryTotalCount = packet.totalCount();
         if (Minecraft.getInstance().screen instanceof ShipyardLibraryScreen screen) {
             screen.refresh();
         }
@@ -280,6 +324,10 @@ public final class ShipyardClient {
 
     public static java.util.List<com.opamb.barotrauma.network.ShipyardLibraryListPacket.Entry> library() {
         return library;
+    }
+
+    public static int libraryTotalCount() {
+        return libraryTotalCount;
     }
 
     public static void openLibrary() {
@@ -319,12 +367,127 @@ public final class ShipyardClient {
     }
 
     public static void toggleFirstPersonBuildMode() {
-        firstPersonBuildMode = !firstPersonBuildMode;
-        if (!firstPersonBuildMode) {
-            cancelDrag();
-            wireAnchor = null;
+        setFirstPersonBuildMode(!firstPersonBuildMode);
+    }
+
+    public static void setFirstPersonBuildMode(boolean buildMode) {
+        if (firstPersonBuildMode == buildMode) {
+            return;
         }
-        showToast(firstPersonBuildMode ? "第一人称：工程建造模式（" + fpTool.label + "）" : "第一人称：纯漫游检视模式");
+        firstPersonBuildMode = buildMode;
+        modeSwitchMs = System.currentTimeMillis();
+        cancelDrag();
+        wireAnchor = null;
+        if (inShipyard() && !editorActive()) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null) {
+                mc.gameRenderer.itemInHandRenderer.itemUsed(net.minecraft.world.InteractionHand.MAIN_HAND);
+            }
+        }
+        showToast(firstPersonBuildMode
+                ? "第一人称：工程建造模式（" + fpTool.label + "）"
+                : "第一人称：交互模式 · " + interactTool.label + "（不可破坏/放置）");
+    }
+
+    public static long modeSwitchMs() {
+        return modeSwitchMs;
+    }
+
+    public static InteractTool interactTool() {
+        return interactTool;
+    }
+
+    public static long interactToolSwitchMs() {
+        return interactToolSwitchMs;
+    }
+
+    public static long interactActionPulseMs() {
+        return interactActionPulseMs;
+    }
+
+    public static int interactActionSlot() {
+        return interactActionSlot;
+    }
+
+    public static void triggerInteractPulse() {
+        interactActionPulseMs = System.currentTimeMillis();
+        interactActionSlot = interactTool.ordinal();
+    }
+
+    public static void selectInteractTool(int idx) {
+        InteractTool[] all = InteractTool.values();
+        if (idx < 0 || idx >= all.length) {
+            return;
+        }
+        InteractTool next = all[idx];
+        boolean changed = next != interactTool || firstPersonBuildMode;
+        interactTool = next;
+        if (firstPersonBuildMode) {
+            setFirstPersonBuildMode(false);
+        }
+        if (changed) {
+            interactToolSwitchMs = System.currentTimeMillis();
+            wireAnchor = null;
+            if (inShipyard() && !editorActive()) {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.player != null) {
+                    mc.gameRenderer.itemInHandRenderer.itemUsed(net.minecraft.world.InteractionHand.MAIN_HAND);
+                }
+            }
+        }
+    }
+
+    public static void stepInteractTool(int delta) {
+        InteractTool[] all = InteractTool.values();
+        int next = Math.floorMod(interactTool.ordinal() + delta, all.length);
+        selectInteractTool(next);
+    }
+
+    public static void setCopiedConfig(net.minecraft.world.level.block.Block block,
+                                       net.minecraft.nbt.CompoundTag tag, String label) {
+        copiedConfigBlock = block;
+        copiedConfigTag = tag == null ? null : tag.copy();
+        copiedConfigLabel = label == null ? "" : label;
+    }
+
+    public static net.minecraft.world.level.block.Block copiedConfigBlock() {
+        return copiedConfigBlock;
+    }
+
+    public static net.minecraft.nbt.CompoundTag copiedConfigTag() {
+        return copiedConfigTag;
+    }
+
+    public static String copiedConfigLabel() {
+        return copiedConfigLabel;
+    }
+
+    public static void setProbeResult(BlockPos pos, String title, String detail, BlockPos leakPos) {
+        probeTargetPos = pos == null ? null : pos.immutable();
+        probeTitle = title == null ? "" : title;
+        probeDetail = detail == null ? "" : detail;
+        probeLeakPos = leakPos == null ? null : leakPos.immutable();
+        probeUntilMs = System.currentTimeMillis() + 4500L;
+    }
+
+    public static BlockPos probeTargetPos() {
+        return probeTargetPos;
+    }
+
+    public static String probeTitle() {
+        return probeTitle;
+    }
+
+    public static String probeDetail() {
+        return probeDetail;
+    }
+
+    public static BlockPos probeLeakPos() {
+        return probeLeakPos;
+    }
+
+    public static long probeUntilMs() {
+        return probeUntilMs;
     }
 
     public static FpTool fpTool() {
@@ -606,9 +769,27 @@ public final class ShipyardClient {
         }
     }
 
-    /** 第一人称主手视觉物品：建造模式手持当前工程槽方块（连线模式持螺丝刀，框删/漫游/空槽露右手）。 */
+    /** 第一人称主手视觉物品：建造模式手持当前工程槽方块，交互模式手持对应专属工具（原生手露右手）。 */
     public static net.minecraft.world.item.ItemStack firstPersonHeldVisual() {
-        if (!inShipyard() || editorActive() || !firstPersonBuildMode || fpTool == FpTool.BOX_ERASE) {
+        if (!inShipyard() || editorActive()) {
+            return net.minecraft.world.item.ItemStack.EMPTY;
+        }
+        if (!firstPersonBuildMode) {
+            return switch (interactTool) {
+                case HAND -> net.minecraft.world.item.ItemStack.EMPTY;
+                case WIRE -> new net.minecraft.world.item.ItemStack(
+                        com.opamb.barotrauma.registry.ModItems.SCREWDRIVER.get());
+                case WRENCH -> new net.minecraft.world.item.ItemStack(
+                        com.opamb.barotrauma.registry.ModItems.WRENCH.get());
+                case TUNER -> new net.minecraft.world.item.ItemStack(
+                        com.opamb.barotrauma.registry.ModItems.CONDITION_TOOL.get());
+                case PAINTER -> new net.minecraft.world.item.ItemStack(
+                        net.minecraft.world.item.Items.BRUSH);
+                case PROBE -> new net.minecraft.world.item.ItemStack(
+                        com.opamb.barotrauma.registry.ModItems.FLASHLIGHT.get());
+            };
+        }
+        if (fpTool == FpTool.BOX_ERASE) {
             return net.minecraft.world.item.ItemStack.EMPTY;
         }
         if (fpTool == FpTool.WIRE || toolMode == ToolMode.WIRE) {
@@ -756,6 +937,7 @@ public final class ShipyardClient {
         toastMessage = msg == null ? "" : msg;
         toastIsError = isError;
         toastUntilMs = System.currentTimeMillis() + (isError ? 4600L : 2600L);
+        toastSeq++;
         if (isError && toastMessage.contains("不连通") && !showDiagnostics) {
             showDiagnostics = true;
             ShipyardSettings.setShowDiagnostics(true);
@@ -768,6 +950,10 @@ public final class ShipyardClient {
 
     public static boolean isToastError() {
         return toastIsError;
+    }
+
+    public static int toastSeq() {
+        return toastSeq;
     }
 
     /** 第一人称准星射线拾取（射程可调，支持凌空起手与两点选区实时拉框），供虚影、法杖、替换刷与工程建造共用。 */
@@ -1007,6 +1193,136 @@ public final class ShipyardClient {
         }
     }
 
+    private static java.util.List<com.opamb.barotrauma.network.ShipyardLogPacket.Entry> buildLog = java.util.List.of();
+    private static int serverUndoLimit = 64;
+    private static com.opamb.barotrauma.network.ShipyardLogPacket.Entry hoveredLogEntry;
+
+    public static void updateBuildLog(com.opamb.barotrauma.network.ShipyardLogPacket packet) {
+        if (packet == null) {
+            return;
+        }
+        serverUndoLimit = packet.undoLimit();
+        buildLog = java.util.List.copyOf(packet.entries());
+    }
+
+    public static java.util.List<com.opamb.barotrauma.network.ShipyardLogPacket.Entry> buildLog() {
+        return buildLog;
+    }
+
+    public static int serverUndoLimit() {
+        return serverUndoLimit;
+    }
+
+    public static void setHoveredLogEntry(com.opamb.barotrauma.network.ShipyardLogPacket.Entry entry) {
+        hoveredLogEntry = entry;
+    }
+
+    public static com.opamb.barotrauma.network.ShipyardLogPacket.Entry hoveredLogEntry() {
+        return hoveredLogEntry;
+    }
+
+    private static boolean floodPreviewEnabled;
+    private static java.util.List<BlockPos> floodPreviewCells = java.util.List.of();
+
+    public static boolean floodPreviewEnabled() {
+        return floodPreviewEnabled;
+    }
+
+    public static java.util.List<BlockPos> floodPreviewCells() {
+        return floodPreviewCells;
+    }
+
+    public static void toggleFloodPreview() {
+        if (floodPreviewEnabled) {
+            floodPreviewEnabled = false;
+            floodPreviewCells = java.util.List.of();
+            showToast("已关闭模拟进水预览");
+            return;
+        }
+        recomputeFloodPreview();
+        floodPreviewEnabled = true;
+        showToast(floodPreviewCells.isEmpty()
+                ? "未检测到可进水封闭舱室"
+                : "模拟进水：将波及 " + floodPreviewCells.size() + " 格连通舱室");
+    }
+
+    private static void recomputeFloodPreview() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || status == null || status.minPos() == null || status.maxPos() == null) {
+            floodPreviewCells = java.util.List.of();
+            return;
+        }
+        java.util.Set<BlockPos> interior = new java.util.HashSet<>(status.dryFloorCells());
+        interior.addAll(status.ballastFloorCells());
+        BlockPos p = placePos();
+        BlockPos seed = p != null && interior.contains(p) ? p : null;
+        if (seed == null && !status.dryFloorCells().isEmpty()) {
+            seed = findNearest(status.dryFloorCells(), focus);
+        }
+        if (seed == null && !status.ballastFloorCells().isEmpty()) {
+            seed = findNearest(status.ballastFloorCells(), focus);
+        }
+        if (seed == null) {
+            floodPreviewCells = java.util.List.of();
+            return;
+        }
+        BlockPos min = status.minPos();
+        BlockPos max = status.maxPos();
+        java.util.ArrayDeque<BlockPos> queue = new java.util.ArrayDeque<>();
+        java.util.Set<BlockPos> visited = new java.util.HashSet<>();
+        queue.add(seed);
+        visited.add(seed);
+        while (!queue.isEmpty() && visited.size() < 4096) {
+            BlockPos cur = queue.poll();
+            for (Direction dir : Direction.values()) {
+                BlockPos next = cur.relative(dir);
+                if (visited.contains(next)) {
+                    continue;
+                }
+                if (next.getX() < min.getX() || next.getX() > max.getX()
+                        || next.getY() < min.getY() || next.getY() > max.getY()
+                        || next.getZ() < min.getZ() || next.getZ() > max.getZ()) {
+                    continue;
+                }
+                var bs = mc.level.getBlockState(next);
+                boolean passable = bs.isAir()
+                        || (bs.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN)
+                        && bs.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN));
+                if (passable) {
+                    visited.add(next);
+                    queue.add(next);
+                }
+            }
+        }
+        floodPreviewCells = java.util.List.copyOf(visited);
+    }
+
+    private static BlockPos findNearest(java.util.List<BlockPos> cells, Vec3 pos) {
+        BlockPos best = cells.get(0);
+        double bestDist = Double.MAX_VALUE;
+        for (BlockPos c : cells) {
+            double d = pos.distanceToSqr(c.getX() + 0.5D, c.getY() + 0.5D, c.getZ() + 0.5D);
+            if (d < bestDist) {
+                bestDist = d;
+                best = c;
+            }
+        }
+        return best;
+    }
+
+    public static int wireLinkCountFor(BlockPos pos) {
+        if (pos == null || status == null) {
+            return 0;
+        }
+        int count = 0;
+        for (var link : status.wireLinks()) {
+            if (pos.equals(link.from()) || pos.equals(link.to())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     public static void focusOnHovered() {
         if (target != null) {
             setFocus(target);
@@ -1036,9 +1352,14 @@ public final class ShipyardClient {
         }
         settingsSynced = true;
         ShipyardSettings.ensureLoaded();
-        gridMode = ShipyardSettings.gridEnabled() ? GridMode.LOCAL : GridMode.OFF;
+        gridMode = switch (ShipyardSettings.gridModeIndex()) {
+            case 0 -> GridMode.OFF;
+            case 2 -> GridMode.AXES_AND_CURSOR;
+            default -> GridMode.ALL;
+        };
         gridIntensity = Mth.clamp(ShipyardSettings.gridIntensity(), 0, 2);
         gridRadius = Mth.clamp(ShipyardSettings.gridRadius(), 12, 64);
+        cursorGridRadius = Mth.clamp(ShipyardSettings.cursorGridRadius(), 4, 24);
         showRuler = ShipyardSettings.showRuler();
         showWiring = ShipyardSettings.showWiring();
         showDiagnostics = ShipyardSettings.showDiagnostics();
@@ -1077,7 +1398,7 @@ public final class ShipyardClient {
             showToast("请将准星指向方块再对齐工作层");
             return;
         }
-        int next = Mth.clamp(p.getY() - state.originY(), -8, ModDimensions.SHIPYARD_PLOT_RADIUS);
+        int next = Mth.clamp(p.getY() - state.originY(), 0, ModDimensions.SHIPYARD_PLOT_RADIUS);
         workPlaneOffset = next;
         if (sliceEnabled) {
             refreshSliceChunks();
@@ -1085,15 +1406,47 @@ public final class ShipyardClient {
         showToast("工作层已对齐至 Y=" + workPlaneY());
     }
 
+    private static long gridRippleStartMs;
+
+    public static long gridRippleStartMs() {
+        return gridRippleStartMs;
+    }
+
+    public static float gridRippleProgress() {
+        if (gridRippleStartMs <= 0L) {
+            return -1.0F;
+        }
+        float t = (System.currentTimeMillis() - gridRippleStartMs) / 650.0F;
+        if (t >= 1.0F) {
+            gridRippleStartMs = 0L;
+            return -1.0F;
+        }
+        return Math.max(0.0F, t);
+    }
+
     public static void setGridMode(GridMode mode) {
         gridMode = mode == null ? GridMode.OFF : mode;
-        ShipyardSettings.setGridEnabled(gridMode != GridMode.OFF);
+        ShipyardSettings.setGridModeIndex(gridMode.ordinal());
+        gridRippleStartMs = System.currentTimeMillis();
     }
 
     public static void cycleGrid() {
-        gridMode = gridMode == GridMode.OFF ? GridMode.LOCAL : GridMode.OFF;
-        ShipyardSettings.setGridEnabled(gridMode != GridMode.OFF);
+        gridMode = switch (gridMode) {
+            case OFF -> GridMode.ALL;
+            case ALL -> GridMode.AXES_AND_CURSOR;
+            case AXES_AND_CURSOR -> GridMode.OFF;
+        };
+        ShipyardSettings.setGridModeIndex(gridMode.ordinal());
+        gridRippleStartMs = System.currentTimeMillis();
+        String label = switch (gridMode) {
+            case OFF -> "网格：关闭";
+            case ALL -> "网格：全部显示";
+            case AXES_AND_CURSOR -> "网格：XZ轴常亮 + 鼠标单格";
+        };
+        showToast(label);
     }
+
+    private static int cursorGridRadius = 10;
 
     public static int gridRadius() {
         return gridRadius;
@@ -1102,6 +1455,15 @@ public final class ShipyardClient {
     public static void setGridRadius(int radius) {
         gridRadius = Mth.clamp(radius, 12, 64);
         ShipyardSettings.setGridRadius(gridRadius);
+    }
+
+    public static int cursorGridRadius() {
+        return cursorGridRadius;
+    }
+
+    public static void setCursorGridRadius(int radius) {
+        cursorGridRadius = Mth.clamp(radius, 4, 24);
+        ShipyardSettings.setCursorGridRadius(cursorGridRadius);
     }
 
     public static int gridIntensity() {
@@ -1121,6 +1483,9 @@ public final class ShipyardClient {
         toolMode = mode == null ? ToolMode.SINGLE : mode;
         wireAnchor = null;
         pasteNudgeOffset = BlockPos.ZERO;
+        floodPreviewEnabled = false;
+        floodPreviewCells = java.util.List.of();
+        hoveredLogEntry = null;
         cancelDrag();
     }
 
@@ -1168,7 +1533,20 @@ public final class ShipyardClient {
 
     public static BlockState applyPlacementRotation(BlockState base) {
         BlockState rotated = ShipyardShapes.rotateState(base, rotationSteps);
-        if (rotated == null || verticalFacing == 0) {
+        if (rotated == null) {
+            return null;
+        }
+        if (verticalFacing == 0 && rotationSteps == 0
+                && hitDirection != null && hitDirection.getAxis().isHorizontal()
+                && com.opamb.barotrauma.registry.ModShipBlocks.isEquipment(rotated)) {
+            if (rotated.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
+                return rotated.setValue(BlockStateProperties.HORIZONTAL_FACING, hitDirection);
+            }
+            if (rotated.hasProperty(BlockStateProperties.FACING)) {
+                return rotated.setValue(BlockStateProperties.FACING, hitDirection);
+            }
+        }
+        if (verticalFacing == 0) {
             return rotated;
         }
         Direction vDir = verticalFacing == 1 ? Direction.UP : Direction.DOWN;
@@ -1557,7 +1935,7 @@ public final class ShipyardClient {
             refreshSliceChunks();
             return;
         }
-        int next = Mth.clamp(workPlaneOffset + delta, -8, ModDimensions.SHIPYARD_PLOT_RADIUS);
+        int next = Mth.clamp(workPlaneOffset + delta, 0, ModDimensions.SHIPYARD_PLOT_RADIUS);
         if (next != workPlaneOffset) {
             workPlaneOffset = next;
             if (sliceEnabled) {
@@ -1743,7 +2121,7 @@ public final class ShipyardClient {
                 }
             }
             if (best != null) {
-                ModNetwork.sendToServer(new com.opamb.barotrauma.network.ShipyardWirePacket(dev, best));
+                ModNetwork.sendToServer(new com.opamb.barotrauma.network.ShipyardWirePacket(dev, best, true));
                 count++;
                 if (count >= 16) {
                     break;
@@ -1780,6 +2158,18 @@ public final class ShipyardClient {
         int minY = Math.max(mc.level.getMinSection(), (state.originY() - 8) >> 4);
         int maxY = Math.min(mc.level.getMaxSection() - 1,
                 Math.min(state.originY() + 128, maxBlockY) >> 4);
+        int curSecY = Mth.clamp(workPlaneY() >> 4, minY, maxY);
+        if (sliceEnabled && sliceAxis == Direction.Axis.Y
+                && lastSliceEnabled && lastSliceAxis == Direction.Axis.Y
+                && lastSliceSectionY != Integer.MIN_VALUE) {
+            int yLo = Math.max(minY, Math.min(lastSliceSectionY, curSecY));
+            int yHi = Math.min(maxY, Math.max(lastSliceSectionY, curSecY));
+            minY = yLo;
+            maxY = yHi;
+        }
+        lastSliceEnabled = sliceEnabled;
+        lastSliceAxis = sliceAxis;
+        lastSliceSectionY = curSecY;
         for (int sx = minCx; sx <= maxCx; sx++) {
             for (int sz = minCz; sz <= maxCz; sz++) {
                 for (int sy = minY; sy <= maxY; sy++) {
@@ -1787,6 +2177,40 @@ public final class ShipyardClient {
                 }
             }
         }
+    }
+
+    private static boolean onboardingDismissed;
+
+    public static boolean showOnboarding() {
+        return !onboardingDismissed && state != null && !state.onboarded();
+    }
+
+    public static void dismissOnboarding() {
+        onboardingDismissed = true;
+        if (state != null && !state.onboarded()) {
+            ModNetwork.sendToServer(com.opamb.barotrauma.network.ShipyardEditPacket.markOnboarded());
+        }
+    }
+
+    public static void resetOnboarding() {
+        onboardingDismissed = false;
+    }
+
+    public static void acceptRepairPreview(java.util.List<BlockPos> cells) {
+        repairPreviewCells = cells == null ? java.util.List.of() : java.util.List.copyOf(cells);
+        if (repairPreviewCells.isEmpty()) {
+            showToast("暂无可预览的诊断修复格");
+        } else {
+            showToast("已预览 " + repairPreviewCells.size() + " 格修复路径，点击「确认修复」落地");
+        }
+    }
+
+    public static java.util.List<BlockPos> repairPreviewCells() {
+        return repairPreviewCells;
+    }
+
+    public static void clearRepairPreview() {
+        repairPreviewCells = java.util.List.of();
     }
 
     public static BlockPos wireAnchor() {
@@ -2233,7 +2657,7 @@ public final class ShipyardClient {
         int r = ModDimensions.SHIPYARD_PLOT_RADIUS;
         return Math.abs(pos.getX() - state.originX()) <= r
                 && Math.abs(pos.getZ() - state.originZ()) <= r
-                && pos.getY() >= state.originY() - 8
+                && pos.getY() >= state.originY()
                 && pos.getY() <= state.originY() + r;
     }
 
@@ -2277,6 +2701,9 @@ public final class ShipyardClient {
         }
         wireAnchor = null;
         pasteNudgeOffset = BlockPos.ZERO;
+        floodPreviewEnabled = false;
+        floodPreviewCells = java.util.List.of();
+        hoveredLogEntry = null;
         cancelDrag();
         pointerOverUi = false;
         if (teleportToFocus && inShipyard()) {
@@ -2313,7 +2740,10 @@ public final class ShipyardClient {
             }
             // 试航维度没有编辑器；Tab 直接请求返回船厂，避免只能手打命令。
             while (TOGGLE_EDITOR.consumeClick()) {
-                ModNetwork.sendToServer(new com.opamb.barotrauma.network.ShipyardTestPacket(false));
+                if (!ShipyardTransitionOverlay.isActive()) {
+                    ShipyardTransitionOverlay.start(false);
+                    ModNetwork.sendToServer(new com.opamb.barotrauma.network.ShipyardTestPacket(false));
+                }
             }
             return;
         }
@@ -2325,6 +2755,17 @@ public final class ShipyardClient {
             clearTarget();
             lastValidTarget = null;
             wireAnchor = null;
+            repairPreviewCells = java.util.List.of();
+            probeTitle = "";
+            probeDetail = "";
+            probeUntilMs = 0L;
+            probeLeakPos = null;
+            copiedConfigBlock = null;
+            copiedConfigTag = null;
+            copiedConfigLabel = "";
+            ShipyardGhostRenderer.clearCache();
+            ShipyardGridRenderer.reset();
+            buildLog = java.util.List.of();
             cancelDrag();
             pointerOverUi = false;
             if (editorOpen) {
@@ -2347,6 +2788,18 @@ public final class ShipyardClient {
                 mc.options.hideGui = hideGuiPrevious;
             }
             TOGGLE_EDITOR.consumeClick();
+            return;
+        }
+        if (ShipyardLaunchOverlay.isActive() || ShipyardTransitionOverlay.isActive()) {
+            TOGGLE_EDITOR.consumeClick();
+            return;
+        }
+        // 进入造船厂且加载/过场屏关闭后自动打开一次编辑器；退出后后续状态包不再触发自动打开。
+        if (!autoOpened && state != null) {
+            openEditor();
+            if (mc.screen instanceof ShipyardEditorScreen) {
+                autoOpened = true;
+            }
             return;
         }
         while (TOGGLE_EDITOR.consumeClick()) {

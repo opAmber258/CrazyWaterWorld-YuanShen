@@ -29,7 +29,7 @@ public final class ShipyardLibraryServer {
             return;
         }
         ShipyardSavedData data = ShipyardSavedData.get(level);
-        ShipyardSavedData.Plot plot = data.plot(player.getUUID());
+        ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
         if (plot == null) {
             return;
         }
@@ -40,8 +40,13 @@ public final class ShipyardLibraryServer {
                 sendList(player);
             }
             case 3 -> {
+                if (!plot.canEdit(player.getUUID())) {
+                    player.displayClientMessage(Component.translatable("shipyard.library.load_failed", id), false);
+                    return;
+                }
                 boolean ok = ShipLibrary.validId(id) && ShipyardStructureIO.load(level, plot, id);
                 if (ok) {
+                    plot.projectEpoch++;
                     ShipyardServer.clearPlayer(player.getUUID());
                     data.setDirty(player.getUUID(), false);
                     data.setDirty();
@@ -99,33 +104,55 @@ public final class ShipyardLibraryServer {
             return false;
         }
         ShipyardSavedData data = ShipyardSavedData.get(level);
-        ShipyardSavedData.Plot plot = data.plot(player.getUUID());
-        if (plot == null) {
+        ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
+        if (plot == null || !plot.canEdit(player.getUUID())) {
             return false;
         }
         String shipName = ShipLibrary.clip(name == null || name.isBlank()
                 ? "ship_" + plot.index : name);
+        if (!forceNewId && ShipLibrary.validId(plot.shipId)
+                && (name == null || name.isBlank() || name.equals(plot.shipId))) {
+            ShipLibrary.Entry existing = ShipLibrary.readMeta(ShipLibrary.directory(plot.shipId));
+            if (existing != null && !existing.name().isBlank()) {
+                shipName = existing.name();
+            }
+        }
         // 普通保存优先复用当前绑定的有效档案 ID（避免另存/改名后每次保存又派生新 ID），仅另存或未绑定时分配新 ID。
-        String shipId = (!forceNewId && ShipLibrary.validId(plot.shipId)
-                && Files.isDirectory(ShipLibrary.directory(plot.shipId)))
+        boolean reuseExisting = !forceNewId && ShipLibrary.validId(plot.shipId)
+                && Files.isDirectory(ShipLibrary.directory(plot.shipId));
+        String shipId = reuseExisting
                 ? plot.shipId
                 : uniqueId(slug(shipName), shipName, forceNewId ? "" : plot.shipId);
-        boolean ok = false;
-        if (canModify(player, shipId)) {
-            ShipyardValidator.Report report = ShipyardValidator.validate(level, plot);
-            boolean verified = report.connected() && report.sealed();
-            ok = ShipyardStructureIO.save(level, plot, shipId, shipName,
-                    player.getUUID().toString(), player.getGameProfile().getName(), verified);
+        if (!reuseExisting) {
+            try {
+                Files.createDirectories(ShipLibrary.directory(shipId));
+            } catch (java.io.IOException ignored) {
+            }
         }
-        if (ok) {
-            data.setShipId(player.getUUID(), shipId);
-            data.setDirty(player.getUUID(), false);
-            data.setDirty();
-            ModNetwork.sendToPlayer(player, ShipyardStatePacket.of(plot));
+        if (!canModify(player, shipId)) {
+            player.displayClientMessage(Component.translatable("shipyard.library.save_failed", shipId), false);
+            return false;
         }
-        player.displayClientMessage(Component.translatable(ok
-                ? "shipyard.library.saved" : "shipyard.library.save_failed", shipId), false);
-        return ok;
+        ShipyardServer.flushDirtyCoresNow();
+        ShipyardValidator.Report report = ShipyardValidator.validate(level, plot);
+        boolean verified = report.connected() && report.sealed();
+        final int expectedEpoch = plot.projectEpoch;
+        player.displayClientMessage(Component.literal("正在后台保存蓝图…").withStyle(net.minecraft.ChatFormatting.AQUA), true);
+        ShipyardStructureIO.saveAsync(level, plot, shipId, shipName,
+                player.getUUID().toString(), player.getGameProfile().getName(), verified, ok -> {
+                    if (ok && plot.projectEpoch == expectedEpoch) {
+                        plot.shipId = shipId;
+                        plot.dirty = false;
+                        data.setDirty();
+                        ModNetwork.sendToPlayer(player, ShipyardStatePacket.of(plot));
+                    }
+                    if (ok) {
+                        sendList(player);
+                    }
+                    player.displayClientMessage(Component.translatable(ok
+                            ? "shipyard.library.saved" : "shipyard.library.save_failed", shipId), false);
+                });
+        return true;
     }
 
     private static void startNewProject(ServerPlayer player, ServerLevel level,
@@ -291,6 +318,9 @@ public final class ShipyardLibraryServer {
             return true;
         }
         ShipLibrary.Entry existing = ShipLibrary.readMeta(dir);
+        if (existing != null && existing.sample()) {
+            return false;
+        }
         if (existing == null || existing.ownerUuid().isEmpty()) {
             return player.hasPermissions(2);
         }
