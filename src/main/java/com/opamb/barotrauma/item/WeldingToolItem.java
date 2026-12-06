@@ -1,7 +1,6 @@
 package com.opamb.barotrauma.item;
 
 import com.opamb.barotrauma.equipment.ItemSubSlot;
-import com.opamb.barotrauma.registry.ModItems;
 import com.opamb.barotrauma.registry.ModShipBlocks;
 import com.opamb.barotrauma.ship.ShipCores;
 import com.opamb.barotrauma.ship.vs.VsState;
@@ -51,8 +50,6 @@ public class WeldingToolItem extends Item {
 
     /** 每 2 tick（0.1 s）修多少血：25 HP/s，200 血的外壳约 8 秒。 */
     public static final float REPAIR_PER_APPLICATION = 2.5F;
-    /** 焊接时每多少 tick 扣 1 点燃料（原作 1/s；油箱 200 点 = 200 秒）。 */
-    private static final int FUEL_INTERVAL = 20;
     private static final double REACH = 5.0D;
 
     public WeldingToolItem(Properties properties) {
@@ -62,7 +59,7 @@ public class WeldingToolItem extends Item {
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
-        if (!hasFuel(stack)) {
+        if (!ToolConsumable.canFire(stack)) {
             player.displayClientMessage(Component.translatable("message.barotrauma.welding_empty")
                     .withStyle(ChatFormatting.RED), true);
             return InteractionResultHolder.fail(stack);
@@ -77,7 +74,7 @@ public class WeldingToolItem extends Item {
         if (player == null) {
             return InteractionResult.PASS;
         }
-        if (!hasFuel(context.getItemInHand())) {
+        if (!ToolConsumable.canFire(context.getItemInHand())) {
             player.displayClientMessage(Component.translatable("message.barotrauma.welding_empty")
                     .withStyle(ChatFormatting.RED), true);
             return InteractionResult.FAIL;
@@ -92,6 +89,12 @@ public class WeldingToolItem extends Item {
     }
 
     @Override
+    public boolean shouldCauseReequipAnimation(ItemStack oldStack, ItemStack newStack, boolean slotChanged) {
+        // Pressure updates change the contained stack's NBT during a sustained spray.
+        return slotChanged || !ItemStack.isSameItem(oldStack, newStack);
+    }
+
+    @Override
     public UseAnim getUseAnimation(ItemStack stack) {
         return UseAnim.BOW;
     }
@@ -101,7 +104,7 @@ public class WeldingToolItem extends Item {
         if (!(living instanceof Player player)) {
             return;
         }
-        if (!hasFuel(stack)) {
+        if (!ToolConsumable.canFire(stack)) {
             if (!level.isClientSide) {
                 player.displayClientMessage(Component.translatable("message.barotrauma.welding_empty")
                         .withStyle(ChatFormatting.RED), true);
@@ -115,49 +118,21 @@ public class WeldingToolItem extends Item {
             }
             return;
         }
-        if (player.tickCount % 2 != 0) {
-            return;
-        }
-        boolean repaired;
-        if (VsState.active()) {
-            repaired = VsState.tryRepair((ServerLevel) level, (ServerPlayer) player, REPAIR_PER_APPLICATION);
-        } else {
-            repaired = repairWorldBlock((ServerLevel) level, player);
-        }
-        if (!repaired) {
-            return;
-        }
-        if (player.tickCount % FUEL_INTERVAL == 0) {
-            consumeFuel(stack, player);
-            if (!hasFuel(stack)) {
-                player.stopUsingItem();
+        if (player.tickCount % 2 == 0) {
+            if (VsState.active()) {
+                VsState.tryRepair((ServerLevel) level, (ServerPlayer) player, REPAIR_PER_APPLICATION);
+            } else {
+                repairWorldBlock((ServerLevel) level, player);
             }
         }
-    }
-
-    /** 子格里的焊接油箱还有燃料吗。 */
-    private static boolean hasFuel(ItemStack tool) {
-        ItemStack fuel = ItemSubSlot.get(tool);
-        return !fuel.isEmpty()
-                && fuel.is(ModItems.WELDING_FUEL_TANK.get())
-                && fuel.getDamageValue() < fuel.getMaxDamage();
-    }
-
-    /** 消耗 1 点燃料；油箱耗尽就从子格里消失。创造模式不消耗。 */
-    private static void consumeFuel(ItemStack tool, Player player) {
-        if (player.getAbilities().instabuild) {
-            return;
+        if (remainingUseDuration % 10 == 0) {
+            level.playSound(null, player.getX(), player.getEyeY(), player.getZ(),
+                    SoundEvents.FIRE_AMBIENT, SoundSource.PLAYERS, 0.30F, 1.7F);
         }
-        ItemStack fuel = ItemSubSlot.get(tool);
-        if (fuel.isEmpty() || !fuel.is(ModItems.WELDING_FUEL_TANK.get())) {
-            return;
-        }
-        int damage = fuel.getDamageValue() + 1;
-        if (damage >= fuel.getMaxDamage()) {
-            ItemSubSlot.set(tool, ItemStack.EMPTY);
-        } else {
-            fuel.setDamageValue(damage);
-            ItemSubSlot.set(tool, fuel);
+        if (ToolConsumable.useTick(stack, player, 0)) {
+            player.displayClientMessage(Component.translatable("message.barotrauma.welding_empty")
+                    .withStyle(ChatFormatting.RED), true);
+            player.stopUsingItem();
         }
     }
 
@@ -175,11 +150,7 @@ public class WeldingToolItem extends Item {
         if (core == null || core.state() == null) {
             return false;
         }
-        boolean repaired = core.repairBlock(level, pos, REPAIR_PER_APPLICATION, (ServerPlayer) player);
-        if (repaired && player.tickCount % 10 == 0) {
-            level.playSound(null, pos, SoundEvents.FIRE_AMBIENT, SoundSource.PLAYERS, 0.35F, 1.7F);
-        }
-        return repaired;
+        return core.repairBlock(level, pos, REPAIR_PER_APPLICATION, (ServerPlayer) player);
     }
 
     /** 客户端焊接火花：只做视觉，真正的伤害在服务端。 */

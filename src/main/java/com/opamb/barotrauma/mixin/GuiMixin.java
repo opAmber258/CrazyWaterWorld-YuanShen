@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.mixin;
 
 import com.mojang.blaze3d.shaders.BlendMode;
+import com.opamb.barotrauma.item.TwoHanded;
 import com.opamb.barotrauma.world.ModDimensions;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
@@ -9,6 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.material.Fluid;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
@@ -71,26 +73,25 @@ public abstract class GuiMixin {
         ci.cancel();
     }
 
-    /**
-     * 双手持物品时，热键栏的选中框改画在左侧的双手格里，原版副手指示格也一起藏掉。
-     *
-     * <p>{@code renderHotbar} 里三次 {@code blit} 依次是：热键栏底图（182×22）、
-     * 选中框（0,22,24×22）、副手格（u=24/53, v=22, 29×24）。按贴图参数区分，
-     * 热键栏底图照常画。</p>
-     */
+    @Redirect(method = "renderHotbar",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/world/entity/player/Player;getOffhandItem()Lnet/minecraft/world/item/ItemStack;"))
+    private ItemStack barotrauma$vanillaOffhand(Player player) {
+        ItemStack offhand = player.getOffhandItem();
+        return TwoHanded.is(offhand) ? ItemStack.EMPTY : offhand;
+    }
+
+    /** The carry slot draws the selection while the hotbar is locked. */
     @Redirect(method = "renderHotbar",
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/client/gui/GuiGraphics;blit(Lnet/minecraft/resources/ResourceLocation;IIIIII)V"))
     private void barotrauma$hideHotbarSelectionWhenCarrying(GuiGraphics graphics, ResourceLocation location,
                                                             int x, int y, int u, int v,
                                                             int width, int height) {
-        Player player = Minecraft.getInstance().player;
-        if (player != null && com.opamb.barotrauma.item.TwoHanded.isCarrying(player)) {
-            boolean selection = v == 22 && u == 0 && width == 24;
-            boolean offhandIndicator = v == 22 && width == 29;
-            if (selection || offhandIndicator) {
-                return;
-            }
+        if (u == 0 && v == 22 && width == 24
+                && Minecraft.getInstance().getCameraEntity() instanceof Player player
+                && TwoHanded.is(player.getOffhandItem())) {
+            return;
         }
         graphics.blit(location, x, y, u, v, width, height);
     }

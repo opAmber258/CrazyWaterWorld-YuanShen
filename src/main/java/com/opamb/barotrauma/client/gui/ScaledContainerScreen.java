@@ -5,9 +5,11 @@ import com.opamb.barotrauma.menu.RepairMenu;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
 
 /**
  * 带物品槽的模组界面基类：照 {@link GuiScale} 的规范整体缩放。
@@ -113,6 +115,14 @@ public abstract class ScaledContainerScreen<T extends AbstractContainerMenu>
     }
 
     /** 屏幕 X → 设计 X（整数，给绘制/命中测试用）。 */
+    Rect2i tooltipAnchor(Slot slot) {
+        int left = Math.round(panelX + slot.x * uiScale);
+        int top = Math.round(panelY + slot.y * uiScale);
+        int right = Math.round(panelX + (slot.x + 16) * uiScale);
+        int bottom = Math.round(panelY + (slot.y + 16) * uiScale);
+        return new Rect2i(left, top, right - left, bottom - top);
+    }
+
     protected int designXi(double screenX) {
         return (int) Math.floor(designX(screenX));
     }
@@ -127,8 +137,12 @@ public abstract class ScaledContainerScreen<T extends AbstractContainerMenu>
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         // 全屏压暗不参与缩放。
         renderBackground(graphics);
-        int dx = designXi(mouseX);
-        int dy = designYi(mouseY);
+        // Use the same precise GUI mouse position as MouseHandler's click/drag events.
+        // Rounding in screen space first can put the hover highlight in a neighboring slot.
+        var window = minecraft.getWindow();
+        var mouse = minecraft.mouseHandler;
+        int dx = designXi(mouse.xpos() * window.getGuiScaledWidth() / window.getScreenWidth());
+        int dy = designYi(mouse.ypos() * window.getGuiScaledHeight() / window.getScreenHeight());
         graphics.pose().pushPose();
         graphics.pose().translate(panelX, panelY, 0.0F);
         graphics.pose().scale(uiScale, uiScale, 1.0F);

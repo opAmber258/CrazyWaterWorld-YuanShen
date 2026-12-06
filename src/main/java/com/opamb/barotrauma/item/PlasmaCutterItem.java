@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionResultHolder;
@@ -67,27 +68,13 @@ public class PlasmaCutterItem extends Item {
     private static final int VEIN_CUT_APPLICATIONS = 40;
     /** 切烂一扇门/一个舱口要多少次应用：60 次 = 6 秒。 */
     private static final int FIXTURE_CUT_APPLICATIONS = 60;
-    /**
-     * 每成功应用多少次切割扣 1 点氧气（原作 1/s；这里按真正切到的次数结算）。
-     *
-     * <p>不能用 {@code player.tickCount % 20}：生存玩家可以在扣氧的 tick 之前把准星
-     * 移开让 MISS 提前返回，反复蹭出船壳伤害却不耗氧。</p>
-     */
-    private static final int OXYGEN_CUTS_PER_UNIT = PlasmaCutterCredit.CUTS_PER_UNIT;
     private static final double REACH = 4.5D;
 
     /** 服务端每名玩家当前的切割目标；换目标/松手就清零。 */
     private static final Map<UUID, CutTarget> CUTS = new HashMap<>();
 
-    /**
-     * 已成功切割、还没结算成氧气的应用次数。
-     *
-     * <p>松手/换目标都不清零（否则反复瞄一下就能白嫖），只有扣氧时减去结算部分；
-     * 退出时只清内存缓存；次数已写进玩家持久数据，重登后继续累计。</p>
-     */
-    private static final Map<UUID, Integer> OXYGEN_CREDIT = new HashMap<>();
-    /** 未结算次数写进玩家持久数据，退出/重登不丢。 */
-    private static final String TAG_OXYGEN_CREDIT = "BarotraumaCutterOxygenCredit";
+    // Before fuel was charged per active tick, each saved cutting application represented two ticks.
+    private static final String LEGACY_CREDIT = "BarotraumaCutterOxygenCredit";
 
     private record CutLocation(ResourceKey<Level> dimension, BlockPos pos, BlockState state) {}
 
@@ -104,7 +91,7 @@ public class PlasmaCutterItem extends Item {
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
-        if (!hasOxygen(stack)) {
+        if (!ToolConsumable.canFire(stack)) {
             player.displayClientMessage(Component.translatable("message.barotrauma.plasma_no_oxygen")
                     .withStyle(ChatFormatting.RED), true);
             return InteractionResultHolder.fail(stack);
@@ -119,7 +106,7 @@ public class PlasmaCutterItem extends Item {
         if (player == null) {
             return InteractionResult.PASS;
         }
-        if (!hasOxygen(context.getItemInHand())) {
+        if (!ToolConsumable.canFire(context.getItemInHand())) {
             player.displayClientMessage(Component.translatable("message.barotrauma.plasma_no_oxygen")
                     .withStyle(ChatFormatting.RED), true);
             return InteractionResult.FAIL;
@@ -134,6 +121,12 @@ public class PlasmaCutterItem extends Item {
     }
 
     @Override
+    public boolean shouldCauseReequipAnimation(ItemStack oldStack, ItemStack newStack, boolean slotChanged) {
+        // Pressure updates change the contained stack's NBT during a sustained spray.
+        return slotChanged || !ItemStack.isSameItem(oldStack, newStack);
+    }
+
+    @Override
     public UseAnim getUseAnimation(ItemStack stack) {
         return UseAnim.BOW;
     }
@@ -143,7 +136,7 @@ public class PlasmaCutterItem extends Item {
         if (!(living instanceof Player player)) {
             return;
         }
-        if (!hasOxygen(stack)) {
+        if (!ToolConsumable.canFire(stack)) {
             if (!level.isClientSide) {
                 player.displayClientMessage(Component.translatable("message.barotrauma.plasma_no_oxygen")
                         .withStyle(ChatFormatting.RED), true);
@@ -158,32 +151,26 @@ public class PlasmaCutterItem extends Item {
             }
             return;
         }
-        if (player.tickCount % 2 != 0) {
-            return;
-        }
         ServerLevel server = (ServerLevel) level;
-        CutResult result = cutSomething(server, (ServerPlayer) player);
-        if (result == CutResult.MISS) {
-            // 没切到东西：清掉半截进度，别让下次瞄到同一格时直接完成。
-            clearProgress((ServerPlayer) player, server);
-            return;
+        ServerPlayer serverPlayer = (ServerPlayer) player;
+        if (player.tickCount % 2 == 0 && cutSomething(server, serverPlayer) == CutResult.MISS) {
+            clearProgress(serverPlayer, server);
         }
-        if (result == CutResult.DENIED) {
-            // 被拒绝的目标保留记录：按住不放时不再每 2 tick 重发破坏事件。
-            return;
+        if (remainingUseDuration % 10 == 0) {
+            level.playSound(null, player.getX(), player.getEyeY(), player.getZ(),
+                    SoundEvents.FIRE_AMBIENT, SoundSource.PLAYERS, 0.25F, 1.2F);
         }
-        // 只有真正切到东西的应用才计数；累计到 10 次扣 1 点氧气。
-        // 计数同时写进玩家持久数据：退出/重登后还没结算的次数不能白丢。
-        int carried = OXYGEN_CREDIT.computeIfAbsent(player.getUUID(),
-                id -> player.getPersistentData().getInt(TAG_OXYGEN_CREDIT));
-        int[] credit = PlasmaCutterCredit.applyCredit(carried);
-        OXYGEN_CREDIT.put(player.getUUID(), credit[0]);
-        player.getPersistentData().putInt(TAG_OXYGEN_CREDIT, credit[0]);
-        if (credit[1] != 0) {
-            consumeOxygen(stack, player);
-            if (!hasOxygen(stack)) {
-                player.stopUsingItem();
-            }
+        int previousTicks = 0;
+        if (!player.getAbilities().instabuild && player.getPersistentData().contains(LEGACY_CREDIT)) {
+            previousTicks = Mth.clamp(player.getPersistentData().getInt(LEGACY_CREDIT),
+                    0, ToolConsumable.TICKS_PER_POINT / 2 - 1) * 2;
+            player.getPersistentData().remove(LEGACY_CREDIT);
+        }
+        if (ToolConsumable.useTick(stack, player, previousTicks)) {
+            clearProgress(serverPlayer, server);
+            player.displayClientMessage(Component.translatable("message.barotrauma.plasma_no_oxygen")
+                    .withStyle(ChatFormatting.RED), true);
+            player.stopUsingItem();
         }
     }
 
@@ -376,10 +363,9 @@ public class PlasmaCutterItem extends Item {
         }
     }
 
-    /** 玩家退出时清掉服务端残留的切割/拒绝记录；未结算的扣氧计数留在持久数据里。 */
+    /** 玩家退出时清掉服务端残留的切割/拒绝记录。 */
     public static void clearPlayer(UUID player) {
         CUTS.remove(player);
-        OXYGEN_CREDIT.remove(player);
     }
 
     /** 方块船上的舱门/舱口（物理船上的由 {@link VsState#tryCut} 处理）。 */
@@ -464,32 +450,6 @@ public class PlasmaCutterItem extends Item {
             Block.popResource(level, pos, drop);
         }
         return true;
-    }
-
-    /** 子格里的氧气瓶还有氧气吗（原作 plasmacutter 只接受 oxygensource）。 */
-    private static boolean hasOxygen(ItemStack tool) {
-        ItemStack tank = ItemSubSlot.get(tool);
-        return !tank.isEmpty()
-                && tank.is(com.opamb.barotrauma.equipment.EquipmentTags.OXYGEN_TANK)
-                && tank.getDamageValue() < tank.getMaxDamage();
-    }
-
-    /** 消耗 1 点氧气；氧气瓶耗尽就从子格里消失。创造模式不消耗。 */
-    private static void consumeOxygen(ItemStack tool, Player player) {
-        if (player.getAbilities().instabuild) {
-            return;
-        }
-        ItemStack tank = ItemSubSlot.get(tool);
-        if (tank.isEmpty() || !tank.is(com.opamb.barotrauma.equipment.EquipmentTags.OXYGEN_TANK)) {
-            return;
-        }
-        int damage = tank.getDamageValue() + 1;
-        if (damage >= tank.getMaxDamage()) {
-            ItemSubSlot.set(tool, ItemStack.EMPTY);
-        } else {
-            tank.setDamageValue(damage);
-            ItemSubSlot.set(tool, tank);
-        }
     }
 
     /** 客户端切割火花：只做视觉，真正的进度在服务端。 */

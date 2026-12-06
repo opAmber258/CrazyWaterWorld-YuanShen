@@ -3,6 +3,7 @@ package com.opamb.barotrauma.equipment;
 import com.opamb.barotrauma.item.BatteryCellItem;
 import com.opamb.barotrauma.item.DivingSuitItem;
 import com.opamb.barotrauma.item.FlashlightItem;
+import com.opamb.barotrauma.item.PlasmaCutterItem;
 import com.opamb.barotrauma.item.WeldingToolItem;
 import com.opamb.barotrauma.registry.ModItems;
 import net.minecraft.nbt.CompoundTag;
@@ -28,7 +29,7 @@ public final class ItemSubSlot {
         return !host.isEmpty()
                 && (host.getItem() instanceof DivingSuitItem
                 || host.getItem() instanceof WeldingToolItem
-                || host.getItem() instanceof com.opamb.barotrauma.item.PlasmaCutterItem
+                || host.getItem() instanceof PlasmaCutterItem
                 || host.getItem() instanceof FlashlightItem);
     }
 
@@ -75,7 +76,7 @@ public final class ItemSubSlot {
         if (host.getItem() instanceof WeldingToolItem) {
             return candidate.is(ModItems.WELDING_FUEL_TANK.get());
         }
-        if (host.getItem() instanceof com.opamb.barotrauma.item.PlasmaCutterItem) {
+        if (host.getItem() instanceof PlasmaCutterItem) {
             // 原作 plasmacutter 的容器只该放氧气瓶；焊接油箱放进去会炸（1.13.5
             // tools.xml 里对 weldingfueltank 有 OnUse 爆炸效果），所以这里直接拒绝。
             return candidate.is(EquipmentTags.OXYGEN_TANK);
@@ -97,7 +98,14 @@ public final class ItemSubSlot {
             set(host, ItemStack.EMPTY);
             return contained;
         }
-        if (!contained.isEmpty() || !accepts(host, carried)) return null;
+        if (!accepts(host, carried)) return null;
+        if (!contained.isEmpty()) {
+            // A one-item cursor can receive the old tank even if the inventory is full.
+            if (carried.getCount() != 1 || !(host.getItem() instanceof WeldingToolItem
+                    || host.getItem() instanceof PlasmaCutterItem)) return null;
+            set(host, carried);
+            return contained;
+        }
         set(host, carried);
         return carried.getCount() == 1 ? ItemStack.EMPTY : carried.copyWithCount(carried.getCount() - 1);
     }
@@ -105,7 +113,7 @@ public final class ItemSubSlot {
     /** 空子格上画的两字符提示。 */
     public static String hint(ItemStack host) {
         if (host.getItem() instanceof DivingSuitItem
-                || host.getItem() instanceof com.opamb.barotrauma.item.PlasmaCutterItem) {
+                || host.getItem() instanceof PlasmaCutterItem) {
             return "O2";
         }
         if (host.getItem() instanceof WeldingToolItem) {

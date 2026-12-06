@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.network;
 
 import com.opamb.barotrauma.menu.CrateMenu;
+import com.opamb.barotrauma.equipment.CarriedCrateSlots;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -9,11 +10,7 @@ import net.minecraftforge.network.NetworkEvent;
 import java.util.function.Supplier;
 
 /**
- * 背包界面里右键箱子物品 → 打开箱子容器界面。
- *
- * <p>只发背包菜单的槽位下标；服务端校验那个槽位上确实是带容器的箱子，
- * 再按同一个下标开 {@link CrateMenu}（客户端也从 {@code inventoryMenu}
- * 的同一下标取箱子，两边共用同一份 NBT）。</p>
+ * Selects the crate whose slots are shown in the player's inventory.
  */
 public record OpenCratePacket(int menuIndex) {
 
@@ -37,8 +34,18 @@ public record OpenCratePacket(int menuIndex) {
             if (menu == null || menu != player.inventoryMenu) {
                 return;
             }
-            CrateMenu.open(player, message.menuIndex);
+            if (menu.getCarried().isEmpty()) openInventory(player, message.menuIndex);
         });
         context.setPacketHandled(true);
+    }
+
+    public static void openInventory(ServerPlayer player, int index) {
+        if (player.containerMenu != player.inventoryMenu || !player.isAlive() || player.isSpectator()) return;
+        if (player.isCreative()) {
+            CrateMenu.open(player, index);
+        } else if (CarriedCrateSlots.of(player.inventoryMenu).select(index)) {
+            ModNetwork.sendToPlayer(player, new OpenCrateInventoryPacket(index));
+            player.inventoryMenu.broadcastChanges();
+        }
     }
 }

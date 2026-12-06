@@ -2,6 +2,7 @@ package com.opamb.barotrauma.network;
 
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.item.WrenchItem;
+import com.opamb.barotrauma.registry.ModBlocks;
 import com.opamb.barotrauma.ship.vs.VsPilot;
 import com.opamb.barotrauma.ship.vs.VsState;
 import net.minecraft.core.BlockPos;
@@ -64,17 +65,11 @@ public record ShipUseBlockPacket(BlockPos yardPos, Direction face, InteractionHa
                 WrenchItem.dismantleBlock(player, message.yardPos);
                 return;
             }
-            if (!VsState.active() || !VsPilot.isYardBlock(message.yardPos)) {
-                BarotraumaMod.LOGGER.info("[ship-use] 拒绝 {}：active={} yard={}",
-                        message.yardPos, VsState.active(),
-                        VsPilot.isYardBlock(message.yardPos));
-                return;
-            }
-            // 客户端给的 worldHit 是**船坞坐标**里的命中点（VS2 把射线打在船坞方块上），
-            // 直接拿它和玩家眼睛比会得到 3.1e7 格，所有右键都会被拒。服务端自己把
-            // 船坞方块换算回世界坐标再验距离。
-            // 命中偏移必须是 [0,1] 的有限值：NaN 会让下面的距离比较失效，
-            // 越界值又可以把“命中点”伪造到玩家身边，从而远程 use 任意船坞方块。
+            boolean physical = VsState.active() && VsPilot.isYardBlock(message.yardPos);
+            if (!level.hasChunkAt(message.yardPos)) return;
+            BlockState state = level.getBlockState(message.yardPos);
+            if (state.isAir() || (!physical && !state.is(ModBlocks.CRATE_SHELF.get()))) return;
+            // Validate the offset before transforming it with the live ship pose.
             double hitX = message.hitX;
             double hitY = message.hitY;
             double hitZ = message.hitZ;
@@ -86,30 +81,16 @@ public record ShipUseBlockPacket(BlockPos yardPos, Direction face, InteractionHa
                         message.yardPos, hitX, hitY, hitZ);
                 return;
             }
-            Vec3 check = null;
-            BlockPos assembly = VsPilot.toAssembly(message.yardPos);
-            Vec3 cellWorld = assembly == null ? null : VsPilot.assemblyToWorld(assembly);
-            if (cellWorld != null) {
-                // cellWorld 是方块中心；相对命中点 0..1，减 0.5 变到中心坐标系。
-                check = cellWorld.add(hitX - 0.5D, hitY - 0.5D, hitZ - 0.5D);
-            }
-            double distance = check == null
-                    ? Double.MAX_VALUE
-                    : player.getEyePosition().distanceToSqr(check);
-            double maxDistance = MAX_DISTANCE + 1.0D;
+            Vec3 localHit = Vec3.atLowerCornerOf(message.yardPos).add(hitX, hitY, hitZ);
+            Vec3 check = VsPilot.shipyardPointToWorld(level, message.yardPos, localHit);
+            double distance = player.getEyePosition().distanceToSqr(check);
+            double maxDistance = physical ? MAX_DISTANCE + 1.0D : player.getBlockReach();
             if (!Double.isFinite(distance) || distance > maxDistance * maxDistance) {
                 BarotraumaMod.LOGGER.info("[ship-use] 拒绝 {}：距离 {}/{} 格（世界命中点 {}）",
-                        message.yardPos, check == null ? "未知" : Math.sqrt(distance),
+                        message.yardPos, Math.sqrt(distance),
                         maxDistance, check);
                 return;
             }
-            BlockState state = level.getBlockState(message.yardPos);
-            if (state.isAir()) {
-                BarotraumaMod.LOGGER.info("[ship-use] 拒绝 {}：船坞方块是空气", message.yardPos);
-                return;
-            }
-            Vec3 localHit = Vec3.atLowerCornerOf(message.yardPos)
-                    .add(hitX, hitY, hitZ);
             BlockHitResult hit = new BlockHitResult(localHit, message.face, message.yardPos, false);
             BarotraumaMod.LOGGER.info("[ship-use] 执行 {} @ {}", state.getBlock(), message.yardPos);
             var held = player.getItemInHand(message.hand);

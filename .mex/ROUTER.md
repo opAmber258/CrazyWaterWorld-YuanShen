@@ -42,7 +42,7 @@ edges:
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-12-05
+last_updated: 2026-12-06
 ---
 
 # Session Bootstrap
@@ -74,6 +74,9 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 ## Current Project State
 
 - **造船厂交互重构与全面审查加固（2026-12-05，任务分支 `feat/shipyard-interact-polish-20261205`，协议升至 **68**）**：在协议 67 基础上合入造船厂全新入口与交互体系（`ShipyardTitleMenu` / `ShipyardLaunchOverlay` / `ShipyardTransitionOverlay` / `ShipyardInteractPacket` / `ShipyardCampaignLauncher`）、诊断修复预览与执行（`ShipyardRepairService` / `ShipyardRepairPacket`）、结构日志与分步回滚（`ShipyardLogPacket` / `ShipyardEditPacket` action 5–8）、多方块属性面板（`ShipyardBlockPropertyScreen`）、教程演示与动画（`ShipyardManualDemo` / `ShipyardAnim` / `ShipyardBuiltins` / `ShipyardMetrics` / `ShipyardTestScenario`）及区块票据管理（`ShipyardChunkTickets`）；同步完成三轮深层审查全部 P1/P2/P3 修复（主控 BE 快照无损旋转、批次/异步保存代次隔离、10 分钟过期写锁、防刷掉落与预算节流、单格修复与空气覆盖安全校验等）。详见 [docs/SHIPYARD.md](../docs/SHIPYARD.md) 与 [docs/MULTI_HARNESS.md](../docs/MULTI_HARNESS.md)。
+- **基础交互 6.2（儒艮箱架已实机复测）**。箱子货架右键优先取命中层，空层取最近的有箱层。双手持栏被占用时箱子留原层。儒艮生存样本已验证取箱、打开取出有损耗的工具、放回和再取。柜子继续使用 Minecraft 槽位操作。双手栏采用方案 A。E 背包空光标右键直接开箱，使用按下时的原版槽位命中。协议 68 修复物理船同一按键收到原版和模组两次货架交互，以及世界高度误判货架层号；出航存档副本通过第 1、4 层取放和邻架落地箱拾取。见 [基础交互盘点](../docs/ROUND_6_2_INTERACTIONS.md)。
+- **工具耗材 6.3**。耗尽保留罐；每秒喷射扣 1 点，即使对空。儒艮生存副本已验证具名罐保存重登和完整更换，切割机空氧气瓶可取回。生存 E 背包按住拖动可合成同种半满罐，供给罐回原位。焊枪及切割机的占用耗材格单击交换整罐，旧罐回光标。原作 1.15.34.1／27058199，模组协议 69。见 [工具耗材验收](../docs/ROUND_6_3_TOOL_CONSUMABLES.md)。
+- **物品提示与随身箱**。物品提示显示名称、说明、耐久和适用箱包的文字汇总。生存 E 背包的随身箱默认在左侧显示真实槽位，可拖动标题栏，右键可复位。被面板部分盖住的格只裁剪重叠部分。耐久合成支持箱内拖放和箱子／快捷栏之间的双向拖放。生存抱箱对空气右键打开 E 背包，协议 70。原作 1.15.34.1／27058199。见 [随身箱实装](../docs/ITEM_TOOLTIPS.md#当前交互物品栏左侧的随身箱)。
 
 - **寒冷深穴边境（第 6 轮，已实测单人快捷到站后付费及跨界加载）**。协议 67，联盟与分离派均在本派声望达到 20 或船员银行支付 2,000 后开放本站锁边。第一条跨界边直接加载山脊群系的冷区过渡预设。见 [边境机制](../docs/ROUND_6_BORDER.md) 与 [整章连续性](../docs/COLD_CAVERNS_CHAPTER_ACCEPTANCE.md)。
 

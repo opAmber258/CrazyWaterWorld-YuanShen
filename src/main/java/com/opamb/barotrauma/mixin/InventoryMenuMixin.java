@@ -2,6 +2,7 @@ package com.opamb.barotrauma.mixin;
 
 import com.opamb.barotrauma.equipment.BagManager;
 import com.opamb.barotrauma.equipment.BagSlots;
+import com.opamb.barotrauma.equipment.CarriedCrateSlots;
 import com.opamb.barotrauma.equipment.EquipmentData;
 import com.opamb.barotrauma.equipment.EquipmentInventory;
 import com.opamb.barotrauma.equipment.EquipmentSlot;
@@ -57,6 +58,15 @@ public abstract class InventoryMenuMixin {
         BagSlots.install(menu, owner);
         // 47：双手持独立栏位（绑在副手容器上，只收双手持物品）。
         accessor.barotrauma$addSlot(new com.opamb.barotrauma.equipment.HandsSlot(owner.getInventory()));
+        var crate = new CarriedCrateSlots(owner);
+        for (int i = 0; i < CarriedCrateSlots.MAX_CAPACITY; i++) {
+            accessor.barotrauma$addSlot(new CarriedCrateSlots.Cell(crate, i));
+        }
+    }
+
+    @Inject(method = "removed", at = @At("TAIL"))
+    private void barotrauma$resetCrateSelection(Player player, CallbackInfo ci) {
+        CarriedCrateSlots.of((InventoryMenu) (Object) this).resetSelection();
     }
 
     @Inject(method = "quickMoveStack", at = @At("HEAD"), cancellable = true)
@@ -104,7 +114,18 @@ public abstract class InventoryMenuMixin {
         int hotbarEnd = 45;
 
         boolean movedAny;
-        if (index == 0) {
+        if (slot instanceof CarriedCrateSlots.Cell) {
+            movedAny = accessor.barotrauma$moveItemStackTo(stack, bagStart, bagEnd, false);
+            if (!stack.isEmpty()) {
+                movedAny |= accessor.barotrauma$moveItemStackTo(stack, hotbarStart, hotbarEnd, false);
+            }
+            if (!movedAny) return ItemStack.EMPTY;
+        } else if ((index >= bagStart && index < bagEnd || index >= hotbarStart && index < hotbarEnd)
+                && CarriedCrateSlots.of((InventoryMenu) menu).canPlaceItem(0, stack)
+                && accessor.barotrauma$moveItemStackTo(stack, CarriedCrateSlots.START,
+                        CarriedCrateSlots.START + CarriedCrateSlots.of((InventoryMenu) menu).capacity(), false)) {
+            // Shift-click between the open crate and the normal inventory.
+        } else if (index == 0) {
             // 合成结果：背包 → 热键栏，并触发 onQuickCraft。
             movedAny = accessor.barotrauma$moveItemStackTo(stack, bagStart, bagEnd, false);
             if (!stack.isEmpty()) {
