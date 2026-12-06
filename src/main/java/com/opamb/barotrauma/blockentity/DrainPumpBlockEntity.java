@@ -2,6 +2,7 @@ package com.opamb.barotrauma.blockentity;
 
 import com.opamb.barotrauma.registry.ModBlockEntities;
 import com.opamb.barotrauma.ship.ConditionComponent;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.PowerConsumer;
 import com.opamb.barotrauma.ship.PowerGrid;
 import com.opamb.barotrauma.ship.RepairTarget;
@@ -68,6 +69,7 @@ public class DrainPumpBlockEntity extends BlockEntity implements PowerConsumer, 
     private BlockPos boundBox;
     /** 耐久：普通泵 0.125/s、小泵 0.2/s，宽限 60–270/240 秒（原作 pump.xml）。 */
     private final ConditionComponent condition;
+    private final DeviceConditionSmoke smoke;
 
     public DrainPumpBlockEntity(BlockPos pos, BlockState state) {
         this(ModBlockEntities.DRAIN_PUMP.get(), pos, state);
@@ -78,6 +80,9 @@ public class DrainPumpBlockEntity extends BlockEntity implements PowerConsumer, 
         boolean small = state.is(com.opamb.barotrauma.registry.ModBlocks.SMALL_PUMP.get());
         this.condition = new ConditionComponent(100.0D,
                 small ? 0.2D : 0.125D, 60, small ? 240 : 270, 0.0D, 0.8D);
+        smoke = new DeviceConditionSmoke(small ? DeviceConditionSmoke.Mount.SMALL
+                : type == ModBlockEntities.BALLAST_PUMP.get() ? DeviceConditionSmoke.Mount.BALLAST
+                : DeviceConditionSmoke.Mount.DRAIN);
     }
 
     /** 不同泵的满流量。 */
@@ -211,6 +216,7 @@ public class DrainPumpBlockEntity extends BlockEntity implements PowerConsumer, 
         if (!(level instanceof ServerLevel server)) {
             return;
         }
+        be.smoke.tick(server, pos, state, be.conditionFraction());
         be.gridPowered = false;
         ShipState ship = resolveShip(server, pos);
         if (ship == null) {

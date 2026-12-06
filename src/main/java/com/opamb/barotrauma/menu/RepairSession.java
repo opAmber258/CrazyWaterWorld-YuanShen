@@ -1,5 +1,6 @@
 package com.opamb.barotrauma.menu;
 
+import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.blockentity.BatteryBlockEntity;
 import com.opamb.barotrauma.blockentity.DrainPumpBlockEntity;
 import com.opamb.barotrauma.blockentity.JunctionBoxBlockEntity;
@@ -17,6 +18,7 @@ import com.opamb.barotrauma.ship.vs.VsPilot;
 import com.opamb.barotrauma.ship.vs.VsState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -80,7 +82,15 @@ public final class RepairSession {
         if (pauseTicks > 0) pauseTicks--;
         if (repairing) {
             if (!canContinue()) {
-                stop();
+                if (valid() && !target.isFull() && target.requiredTool() == RepairTarget.Tool.WRENCH
+                        && !RepairInteractions.hasTool(owner, target.requiredTool())) {
+                    log("tool_lost");
+                    // 原作取消设备选择。用快捷栏上方的提示说明退出原因。
+                    stopWrenchRepair(target.canRepair() ? "wrench_lost" : "wrench_lost_above_threshold");
+                } else {
+                    stop();
+                }
+                return;
             } else {
                 if (cooldown > 0) {
                     if (--cooldown == 0) {
@@ -91,7 +101,7 @@ public final class RepairSession {
                     pointer *= 0.9D;
                 }
                 target.applyRepair(target.maxCondition() / durationSeconds(successFactor()) / 20.0D);
-                if (target.isFull()) stop();
+                if (target.isFull()) complete();
             }
         }
         refresh();
@@ -115,6 +125,7 @@ public final class RepairSession {
         pointer = 1.0D;
         cooldown = 0;
         result = 0;
+        log("start");
         refresh();
     }
 
@@ -129,7 +140,7 @@ public final class RepairSession {
         if (pointer <= target.conditionFraction()) {
             target.applyRepair(successFactor() * 3.0D);
             result = 1;
-            if (target.isFull()) stop();
+            if (target.isFull()) complete();
         } else {
             result = -1;
             ServerLevel level = (ServerLevel) owner.level();
@@ -146,6 +157,31 @@ public final class RepairSession {
         cooldown = 0;
         pointer = 1.0D;
         refresh();
+    }
+
+    private void complete() {
+        log("complete");
+        if (target.requiredTool() == RepairTarget.Tool.WRENCH) {
+            stopWrenchRepair("completed");
+        } else {
+            stop();
+        }
+    }
+
+    private void stopWrenchRepair(String message) {
+        stop();
+        if (owner instanceof ServerPlayer player && player.containerMenu instanceof DeviceMenu menu
+                && menu.repair() == this) {
+            player.closeContainer();
+            player.displayClientMessage(Component.translatable("gui.barotrauma.repair." + message), true);
+        }
+    }
+
+    private void log(String action) {
+        if (target.requiredTool() != RepairTarget.Tool.WRENCH) return;
+        BarotraumaMod.LOGGER.info("[repair] {} device={} pos={} condition={}/{} player={}", action,
+                target.getClass().getSimpleName(), pos.toShortString(), target.condition(),
+                target.maxCondition(), owner.getScoreboardName());
     }
 
     private boolean canContinue() {

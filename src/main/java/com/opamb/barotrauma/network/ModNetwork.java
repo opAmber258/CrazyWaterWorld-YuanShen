@@ -54,7 +54,7 @@ public final class ModNetwork {
     // 68：造船厂交互重构——新增 ShipyardLogPacket / ShipyardRepairPacket / ShipyardInteractPacket，扩展 ShipyardEditPacket action 5–8。
     // 69：背包中按住拖动转移燃料或氧气。
     // 70：生存物品栏增加随身货箱槽位，开箱响应指定同一个宿主槽。
-    private static final String PROTOCOL = "70";
+    private static final String PROTOCOL = "72";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

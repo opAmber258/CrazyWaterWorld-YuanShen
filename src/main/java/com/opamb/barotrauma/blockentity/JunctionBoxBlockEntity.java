@@ -2,6 +2,7 @@ package com.opamb.barotrauma.blockentity;
 
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.registry.ModBlockEntities;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.PowerConnection;
 import com.opamb.barotrauma.ship.PowerGrid;
 import com.opamb.barotrauma.world.StarterOutpost;
@@ -67,6 +68,8 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
     private BlockPos cachedCorePos;
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
+    private final DeviceConditionSmoke smoke = new DeviceConditionSmoke(DeviceConditionSmoke.Mount.JUNCTION_BOX);
+
     public JunctionBoxBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.JUNCTION_BOX.get(), pos, state);
     }
@@ -76,6 +79,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
         if (!(level instanceof ServerLevel server) || be.isRemoved()) {
             return;
         }
+        be.smoke.tick(server, pos, state, be.conditionFraction());
         // 先判断这个盒子是否真的属于活动物理船：物理船 A 活动时，
         // 方块船 B 的盒子不能减 A 的船坞偏移，否则 tracksHullBlock 会拒绝、设备断电。
         boolean physical = VsState.isPhysical(server, pos);
