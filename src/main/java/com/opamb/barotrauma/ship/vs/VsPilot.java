@@ -2398,7 +2398,7 @@ public final class VsPilot {
         if (yardOffsetX == Integer.MIN_VALUE) {
             return;
         }
-        if (!(block.getBlock() instanceof HullBlock)) {
+        if (!(block.getBlock() instanceof HullBlock hull)) {
             // 兜底：不是船壳类方块就退回原来的删除逻辑（正常不会走到）。
             state.hullDamage().clear(original);
             level.setBlock(original.offset(yardOffsetX, yardOffsetY, yardOffsetZ),
@@ -2412,7 +2412,7 @@ public final class VsPilot {
         level.setBlock(original.offset(yardOffsetX, yardOffsetY, yardOffsetZ), breached, 3);
         snapshot.put(original, breached);
         level.playSound(null, BlockPos.containing(toWorld(original)),
-                net.minecraft.sounds.SoundEvents.NETHERITE_BLOCK_BREAK,
+                hull.getBreachSound(),
                 net.minecraft.sounds.SoundSource.PLAYERS, 0.8F, 0.9F);
         rebuildGeometry(level, List.of(original));
         if (player != null) {

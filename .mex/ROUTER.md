@@ -42,7 +42,7 @@ edges:
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-12-06
+last_updated: 2026-12-07
 ---
 
 # Session Bootstrap
@@ -100,6 +100,7 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
   - **服务端安全与试航加固**：按 `masterPos` 精确解析多方块归属（修复单格拆除误删相邻批量多方块），两阶段删除修复多方块撤销；大面积清场走 `PlotClearTask`（8192 格/tick + `PLOT_GENERATION` 代次取消）；试航改为 `PendingLaunch` 两阶段发射、登出/停服自动停泊清理、重登滞留自动送回船厂，`/barotrauma ship vs dock` 在试航维联动 `ShipyardTestService.stop`；`/barotrauma shipyard leave|plot|status` 对非 OP 玩家开放。
   - **去怪与去雨**：`shipyard.json` 群系改 `minecraft:the_void`；`ShipyardChunkGenerator.getMobsAt` 返回空；`ShipyardManager` 拦截并清理非训练人偶/NPC 的 `Mob`；`LevelFluidGuardMixin` 在造船厂/试航维度恒定无天气。
   - **验证状态**：新增 `ShipyardValidatorTest` 与 `ShipyardShapesTest` 边界用例，全量 L1 单测与 `build -x test` 通过。详情见 `docs/SHIPYARD.md`。
+- **水泥墙（2026-12-04）**：四款水泥墙使用加权放置差分、装甲板耐久和混凝土破坏音效。白平滑水泥墙沿用旧注册 ID `smooth_cement_wall`，灰色平滑款使用 `gray_smooth_cement_wall`。见 [装饰墙方块约定](../docs/DECOR_WALL_BLOCKS.md)。
 - **独立造船厂系统（2026-11-27，任务分支 `feat/shipyard-20261126`）**：
   新增独立编辑维度 `barotrauma:shipyard` 与试航海水维度 `barotrauma:shipyard_test`（`ModDimensions`、`ShipyardChunkGenerator`），每玩家独立地块（`ShipyardSavedData`、`ShipyardPlot`、`ShipyardManager`、`ShipyardCommand`）。客户端编辑器 `ShipyardEditorScreen`（`640×360` `ScaledScreen` 悬浮 HUD）提供 12 种建模/连线工具（单块/`Alt` 连绘、填充、方壳、椭球艇壳、舱壁、直线、替换、框删、复制、剪切、旋转翻转微调粘贴、编辑器内连线绑定）、舱室预制件、分类方块库、Y 轴剖面（`ShipyardSliceMixin`）、舱室分区 3D 着色、多方块虚影与朝向箭头、问题优先校验卡（含压载%/发电负载/引擎预算与点击定位）、Gizmo 轴向视角。服务端支持原子撤销/重做、镜像对称、大船防抖校验（16 tick）、跨存档船库 `ShipLibrary`（`SCHEMA=2` 记录 `ownerUuid`/`ownerName`/`verified`）及试航分批清场（`>16384` 格每 tick 8192 格），`ModNetwork.PROTOCOL` 升至 **49**。详情见 `docs/SHIPYARD.md`。
 - **舱内微光、儒艮供电与玩家界面复核（2026-11-26）**：舱内中性光图混合调整至 0.105（名义 20/255）。儒艮引擎 600 kW、堆 3000 kW，导航终端含两颗 5 kW 背光。电池按可用输出并联分担，最后 1 kW·min 按余量降充电速率。电池面板显示实际有功流量和断线，配电箱面板区分本地电压与全船读数。已装配物理船允许从单台引擎直接设置正反推力，舵台接管会清掉本机设定；水泵有独立启停。协议 **41–42**。玩家界面按机电仪表、物资与战役服务、人体诊断重新布局，维修段保留在设备面板下方。详细证据见 [PLAN.md](../PLAN.md)。

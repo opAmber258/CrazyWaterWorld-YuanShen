@@ -1,6 +1,8 @@
 package com.opamb.barotrauma.block;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -34,6 +36,10 @@ public class HullBlock extends Block {
     public HullBlock(Properties properties) {
         super(properties);
         registerDefaultState(stateDefinition.any().setValue(BREACHED, false));
+    }
+
+    public SoundEvent getBreachSound() {
+        return SoundEvents.NETHERITE_BLOCK_BREAK;
     }
 
     public static boolean isBreached(BlockState state) {

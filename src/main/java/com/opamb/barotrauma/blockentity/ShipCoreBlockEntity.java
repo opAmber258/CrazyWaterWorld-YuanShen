@@ -503,7 +503,7 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
      */
     private void breachBlock(ServerLevel level, BlockPos pos, BlockState block,
                              @Nullable ServerPlayer player) {
-        if (!(block.getBlock() instanceof HullBlock)) {
+        if (!(block.getBlock() instanceof HullBlock hull)) {
             // 理论上不会发生；保留一个兜底，避免旧存档里的异常方块卡住 0% 状态。
             if (state != null) {
                 state.hullDamage().clear(pos);
@@ -516,7 +516,7 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
             state.hullDamage().setHealth(pos, 0.0F);
         }
         level.setBlock(pos, block.setValue(HullBlock.BREACHED, true), 3);
-        level.playSound(null, pos, SoundEvents.NETHERITE_BLOCK_BREAK,
+        level.playSound(null, pos, hull.getBreachSound(),
                 SoundSource.PLAYERS, 0.8F, 0.9F);
         ShipState next = rescan(level);
         next.addBreaches(List.of(pos));

@@ -1,30 +1,28 @@
 package com.opamb.barotrauma.block;
 
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 
-/**
- * 平滑水泥墙：潜渊症风格的水泥舱壁装饰墙，{@link HullBlock} 船壳类型
- * （带 breached 状态，数值与潜艇装甲板一致，破坏音效为原版混凝土的 STONE，见 ModBlocks 注册处）。
- *
- * <p>放置时按固定概率权重从 6 张差分贴图里随机一张写进 blockstate 的
- * {@link #VARIANT}，之后该位置保持不变；挖掉重放会重新掷骰。权重为
- * 标准 50%（100/200），竖纹 1 / 竖纹 2 各 2.5%（各 5/200），横纹 1-3 各 15%（各 30/200）。
- * 手持物品形态固定显示标准贴图（item model 直接引用标准模型）。
- * 无合成方式，仅「潜渊症」创造页签获取。</p>
- */
-public class SmoothCementWallBlock extends HullBlock {
+/** 放置时为水泥船壳墙选定并保存一个贴图差分。 */
+public class CementWallBlock extends HullBlock {
 
-    /** 贴图差分：0 = 标准；1-2 = 竖纹 1-2；3-5 = 横纹 1-3。 */
+    /** 模型 0 是物品与默认方块状态共用的标准贴图。 */
     public static final IntegerProperty VARIANT = IntegerProperty.create("variant", 0, 5);
 
-    public SmoothCementWallBlock(BlockBehaviour.Properties properties) {
+    public enum Finish { SMOOTH, ROUGH }
+
+    private final Finish finish;
+
+    public CementWallBlock(BlockBehaviour.Properties properties, Finish finish) {
         super(properties);
+        this.finish = finish;
         registerDefaultState(defaultBlockState().setValue(VARIANT, 0));
     }
 
@@ -39,8 +37,20 @@ public class SmoothCementWallBlock extends HullBlock {
         return defaultBlockState().setValue(VARIANT, pickWeightedVariant(context.getLevel().random));
     }
 
-    /** 掷骰（分母 200）：标准 50%，竖纹各 2.5%，横纹各 15%。 */
-    private static int pickWeightedVariant(RandomSource random) {
+    @Override
+    public SoundEvent getBreachSound() {
+        return SoundType.STONE.getBreakSound();
+    }
+
+    /** 平滑墙按 200 份分配，普通墙按 100 份分配。 */
+    private int pickWeightedVariant(RandomSource random) {
+        if (finish == Finish.ROUGH) {
+            int roll = random.nextInt(100);
+            if (roll < 80) {
+                return roll / 40;
+            }
+            return 2 + (roll - 80) / 5;
+        }
         int roll = random.nextInt(200);
         if (roll < 100) {
             return 0;
