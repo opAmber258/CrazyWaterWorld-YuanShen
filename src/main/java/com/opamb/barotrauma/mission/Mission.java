@@ -42,6 +42,8 @@ public final class Mission {
     private boolean clientTaken;
     /** 货运任务实际装到船上的箱数（接取时确定，0 = 还没装/不是货运）。 */
     private int cargoTotal;
+    private int cargoUnits;
+    private UUID cargoAssignment;
     /** 货运任务每箱报酬（接取时从货物清单抄一份，方便存档/结算）。 */
     private int cargoPerCrate;
     /** 站务员在哪个站发放的（-1 = 还没发放）。 */
@@ -54,6 +56,9 @@ public final class Mission {
     private int mineralCount;
     /** 原作 resourceHandoverAmount：结算时上交的比例（25%）。 */
     private double mineralHandover;
+    private java.util.List<MineralRequirement> minerals = java.util.List.of();
+
+    public record MineralRequirement(String item, int count) {}
 
     public Mission(int id, MissionType type, BlockPos target, int radius, int reward) {
         this(id, type, target, radius, reward, 0L);
@@ -68,6 +73,28 @@ public final class Mission {
         this.radius = radius;
         this.reward = reward;
         this.deadlineTicks = Math.max(0L, deadlineTicks);
+    }
+
+    private static final int TEMPLATE_BITS = 8;
+    private static final int TEMPLATE_MASK = (1 << TEMPLATE_BITS) - 1;
+
+    public static int templateId(int contractId) { return contractId & TEMPLATE_MASK; }
+
+    public static int contractSerial(int contractId) { return contractId >>> TEMPLATE_BITS; }
+
+    public static int contractId(int serial, int templateId) {
+        if (serial <= 0 || serial > Integer.MAX_VALUE >>> TEMPLATE_BITS
+                || templateId <= 0 || templateId > TEMPLATE_MASK) {
+            throw new IllegalArgumentException("Invalid contract identity");
+        }
+        return serial << TEMPLATE_BITS | templateId;
+    }
+
+    public Mission instantiate(int contractId) {
+        Mission mission = new Mission(contractId, type, target, radius, reward, deadlineTicks);
+        mission.setMineral(mineralItem, mineralCount, mineralHandover);
+        mission.minerals = minerals;
+        return mission;
     }
 
     public State state() {
@@ -126,9 +153,17 @@ public final class Mission {
         this.cargoPerCrate = Math.max(0, perCrate);
     }
 
+    public UUID cargoAssignment() {
+        return cargoAssignment;
+    }
+
     public int cargoTotal() {
         return cargoTotal;
     }
+
+    public int cargoUnits() { return cargoUnits; }
+
+    void setCargoUnits(int units) { cargoUnits = units; }
 
     public int cargoPerCrate() {
         return cargoPerCrate;
@@ -166,7 +201,17 @@ public final class Mission {
         this.mineralItem = itemId == null ? "" : itemId;
         this.mineralCount = Math.max(0, count);
         this.mineralHandover = Math.max(0.0D, Math.min(1.0D, handover));
+        this.minerals = this.mineralCount > 0 && !this.mineralItem.isEmpty()
+                ? java.util.List.of(new MineralRequirement(this.mineralItem, this.mineralCount)) : java.util.List.of();
     }
+
+    public void addMineral(MineralRequirement requirement) {
+        var requirements = new java.util.ArrayList<>(minerals);
+        requirements.add(requirement);
+        minerals = java.util.List.copyOf(requirements);
+    }
+
+    public java.util.List<MineralRequirement> minerals() { return minerals; }
 
     /** 要采的矿物注册名；空 = 不是采矿任务。 */
     public String mineralItem() {
@@ -204,6 +249,9 @@ public final class Mission {
         }
         state = State.ACTIVE;
         assignedTo = player;
+        if (type == MissionType.DELIVERY || type == MissionType.URGENT_DELIVERY) {
+            cargoAssignment = UUID.randomUUID();
+        }
         assignedAtGameTime = gameTime;
         deadlineAtGameTime = deadlineTicks > 0L ? gameTime + deadlineTicks : 0L;
         return true;
@@ -215,7 +263,9 @@ public final class Mission {
         assignedTo = null;
         assignedAtGameTime = 0;
         deadlineAtGameTime = 0;
+        cargoAssignment = null;
         cargoTotal = 0;
+        cargoUnits = 0;
         cargoPerCrate = 0;
     }
 
@@ -225,7 +275,9 @@ public final class Mission {
         assignedTo = null;
         assignedAtGameTime = 0;
         deadlineAtGameTime = 0;
+        cargoAssignment = null;
         cargoTotal = 0;
+        cargoUnits = 0;
         cargoPerCrate = 0;
         originNode = -1;
         destinationNode = -1;
@@ -237,7 +289,9 @@ public final class Mission {
         assignedTo = null;
         assignedAtGameTime = 0;
         deadlineAtGameTime = 0;
+        cargoAssignment = null;
         cargoTotal = 0;
+        cargoUnits = 0;
         cargoPerCrate = 0;
         originNode = -1;
         destinationNode = -1;
@@ -257,6 +311,10 @@ public final class Mission {
         assignedTo = null;
         assignedAtGameTime = 0;
         deadlineAtGameTime = 0;
+        cargoAssignment = null;
+        cargoTotal = 0;
+        cargoUnits = 0;
+        cargoPerCrate = 0;
         return true;
     }
 
@@ -300,9 +358,11 @@ public final class Mission {
         if (deadlineAtGameTime > 0L) {
             tag.putLong("deadlineAt", deadlineAtGameTime);
         }
+        if (cargoAssignment != null) tag.putUUID("cargoAssignment", cargoAssignment);
         if (cargoTotal > 0) {
             tag.putInt("cargoTotal", cargoTotal);
             tag.putInt("cargoPerCrate", cargoPerCrate);
+            tag.putInt("cargoUnits", cargoUnits);
         }
         if (originNode >= 0) {
             tag.putInt("originNode", originNode);
@@ -319,7 +379,9 @@ public final class Mission {
         assignedTo = tag.hasUUID("assignedTo") ? tag.getUUID("assignedTo") : null;
         assignedAtGameTime = tag.getLong("assignedAt");
         deadlineAtGameTime = tag.getLong("deadlineAt");
+        cargoAssignment = tag.hasUUID("cargoAssignment") ? tag.getUUID("cargoAssignment") : null;
         cargoTotal = tag.getInt("cargoTotal");
+        cargoUnits = Math.max(0, tag.getInt("cargoUnits"));
         cargoPerCrate = tag.getInt("cargoPerCrate");
         originNode = tag.contains("originNode") ? tag.getInt("originNode") : -1;
         destinationNode = tag.contains("destinationNode") ? tag.getInt("destinationNode") : -1;

@@ -775,5 +775,23 @@
   "visual_reviews": {
     "head": "PASS",
     "whole_model": "PASS"
+  },
+  "prior_evidence_scope": "The geometry, texture, native and visual_reviews entries above document the earlier hammer-face revision.",
+  "tail_rig_revision": {
+    "author_bones": 21,
+    "runtime_bones": 24,
+    "cubes": 149,
+    "native_geometry_bones_match": true,
+    "native_animation_matches": true,
+    "native_preview_frames": {
+      "cruise": 60,
+      "fast": 30
+    },
+    "runtime_client_visual_check": false,
+    "sha256": {
+      "hammerhead.bbmodel": "aeebb41d24131ccb485aa0cadb36b33ef42fe68b6c98973ef7f56a761d08271d",
+      "hammerhead.geo.json": "b0c5128ac520ed5a8f242c046a15cb478d0d8a511c57552dcbbce5270fd96f15",
+      "hammerhead.animation.json": "4c8f6ebe8be916929bebab13cde0dac538bf8b2d1887d530c12d09f23bab4e3a"
+    }
   }
 }

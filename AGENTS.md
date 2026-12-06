@@ -8,10 +8,24 @@
 - 规则只维护在 `docs/ASSET_DELIVERY_CONVENTION.md`；执行顺序见 `.mex/patterns/deliver-model-asset.md` 与 `publish.md`；建档/迁移命令按需查 `docs/ASSET_VALIDATION.md`。
 - 验证摘要只维护一份 validation；README 写设计说明并链接验证，Discussion 使用生成条目。制作仍遵守工作目录级 art-vault 规则。
 
+## 还原基准（每次还原任务必守）
+
+本项目目标是逐项还原《潜渊症》**最新正式版**。每次开始还原任务：
+
+- 先确认参考版本，并把**具体版本号**写进任务记录。同一次任务全程用同一版本核对。2026-12-04 核对的本机安装版为 `1.15.34.1`（Steam buildid `27058199`），开工时仍需确认最新正式版。
+- 已批准四项改编，各项仅覆盖以下范围。
+  1. 信号并入机器。
+  2. 绑定电网。机器的功耗、启停条件和故障表现仍按原作逐项核对。
+  3. 三维航道。航行空间采用三维表达，战役海图、航线难度、设施生成与探索揭示仍按原作核对。
+  4. 容器界面采用 Minecraft Java 版槽位操作。柜子、工具箱、货箱等沿用左键拿放、右键拆分或放一件、Shift + 单击快移、数字键与快捷栏交换。容器容量、可容纳物品、耐久和内容持久化仍按原作核对。
+- 仓库里的旧计划、注释、固定值、简化实现和占位内容只代表当前进度；已有代码与测试**不等于**批准了某项差异。
+- 流程（证据顺序、差异清单、三档验收、什么时候必须问）见 `.mex/patterns/original-fidelity.md`。
+
 ## 防遗忘机制（仓库内，务必遵守）
 
 - **PR 模板**：`.github/pull_request_template.md`，每个 PR 都必须回答"MEX 是否更新"。
 - **CI 门禁**：`.github/workflows/mex-guard.yml`——改了 `src/` 或 `tools/` 却没改 `.mex/` 或 `docs/` 的 PR 会变红；例外是给 PR 加 `mex-skip` 标签并在说明里写一行原因。
+- **Multi-Harness / 代码审查文档落盘**：当用户要求将改动与技术路径写入 Multi-Harness（或代码审查摘要）时，必须直接写入仓库工作区 `docs/MULTI_HARNESS.md`，不得只写在对话 Artifact 目录中。
 - **发布命令**：`.zcode/commands/publish.md`（`/publish` 或用户说"走流程"）。纯美术资产以资产文档与 Discussion 记账并直推 `main`；代码、共享工具及规则变更仍按通用流程做 MEX 记账并走 PR。
 
 ## 界面规范（新增/改动 GUI 必读）

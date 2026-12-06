@@ -47,7 +47,14 @@ public final class ModNetwork {
     // 47：支持椭球艇壳/材质替换刷（ShipyardFillPacket 过滤状态）及船体包围盒标尺坐标。
     // 48-49：ShipyardStatusPacket 增加舱室着色/潜艇压载与供电预算/连线拓扑，新增 ShipyardWirePacket。
     // 50：TurretFirePacket 同步电磁炮的扳机按下与松开（本分支在 43 基础上引入，合并造船厂后顺延到 50）。
-    private static final String PROTOCOL = "50";
+    // 51：ShipyardLibraryActionPacket 扩展重命名/复制/校验与所有权操作码（action 6–9）。
+    // 52：新增 CorpseDragPacket，玩家按键请求抓住或松开尸体。
+    // 53–55：新增旁观状态/动作包（CrewSpectatorState/Action），状态包带本地化死亡原因。
+    // 64：方块船水面和船壳耐久以核心坐标标识来源，船壳包附源维度。
+    // 68：造船厂交互重构——新增 ShipyardLogPacket / ShipyardRepairPacket / ShipyardInteractPacket，扩展 ShipyardEditPacket action 5–8。
+    // 69：背包中按住拖动转移燃料或氧气。
+    // 70：生存物品栏增加随身货箱槽位，开箱响应指定同一个宿主槽。
+    private static final String PROTOCOL = "72";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
@@ -116,9 +123,15 @@ public final class ModNetwork {
         CHANNEL.messageBuilder(ItemSubSlotPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(ItemSubSlotPacket::encode).decoder(ItemSubSlotPacket::decode)
                 .consumerNetworkThread(ItemSubSlotPacket::handle).add();
+        CHANNEL.messageBuilder(TankDragPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
+                .encoder(TankDragPacket::encode).decoder(TankDragPacket::decode)
+                .consumerNetworkThread(TankDragPacket::handle).add();
         CHANNEL.messageBuilder(OpenCratePacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(OpenCratePacket::encode).decoder(OpenCratePacket::decode)
                 .consumerNetworkThread(OpenCratePacket::handle).add();
+        CHANNEL.messageBuilder(OpenCrateInventoryPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(OpenCrateInventoryPacket::encode).decoder(OpenCrateInventoryPacket::decode)
+                .consumerNetworkThread(OpenCrateInventoryPacket::handle).add();
         CHANNEL.messageBuilder(CrateSlotPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(CrateSlotPacket::encode).decoder(CrateSlotPacket::decode)
                 .consumerNetworkThread(CrateSlotPacket::handle).add();
@@ -219,6 +232,26 @@ CHANNEL.messageBuilder(LightColorPacket.class, nextId++, net.minecraftforge.netw
         CHANNEL.messageBuilder(ShipyardWirePacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(ShipyardWirePacket::encode).decoder(ShipyardWirePacket::decode)
                 .consumerNetworkThread(ShipyardWirePacket::handle).add();
+        CHANNEL.messageBuilder(CorpseDragPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
+                .encoder(CorpseDragPacket::encode).decoder(CorpseDragPacket::decode)
+                .consumerNetworkThread(CorpseDragPacket::handle).add();
+        CHANNEL.messageBuilder(CrewSpectatorStatePacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(CrewSpectatorStatePacket::encode).decoder(CrewSpectatorStatePacket::decode)
+                .consumerNetworkThread(CrewSpectatorStatePacket::handle).add();
+        CHANNEL.messageBuilder(CrewSpectatorActionPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
+                .encoder(CrewSpectatorActionPacket::encode).decoder(CrewSpectatorActionPacket::decode)
+                .consumerNetworkThread(CrewSpectatorActionPacket::handle).add();
+        CHANNEL.messageBuilder(ShipyardLogPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ShipyardLogPacket::encode).decoder(ShipyardLogPacket::decode)
+                .consumerNetworkThread(ShipyardLogPacket::handle).add();
+        // 双向包：C2S 请求预览/应用，S2C 回传预览格。方向必须传 null，否则客户端收到回包时
+        // Forge 的 validatePacketDirection 断言失败会直接断开连接。
+        CHANNEL.messageBuilder(ShipyardRepairPacket.class, nextId++, null)
+                .encoder(ShipyardRepairPacket::encode).decoder(ShipyardRepairPacket::decode)
+                .consumerNetworkThread(ShipyardRepairPacket::handle).add();
+        CHANNEL.messageBuilder(ShipyardInteractPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
+                .encoder(ShipyardInteractPacket::encode).decoder(ShipyardInteractPacket::decode)
+                .consumerNetworkThread(ShipyardInteractPacket::handle).add();
     }
 
     public static <MSG> void sendToAll(MSG message) {

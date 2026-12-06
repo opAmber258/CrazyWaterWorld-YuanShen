@@ -41,8 +41,9 @@ public final class LevelSelector {
         List<Integer> weights = new ArrayList<>(3);
         // 类型分布的唯一真值在 LevelParams：commonness 是权重，min/maxDifficulty 是门槛。
         for (LevelType type : LevelType.values()) {
+            if (!type.isConnection()) continue;
             LevelParams params = type.params();
-            if (!type.isConnection() || params.commonness() <= 0) {
+            if (params.commonness() <= 0) {
                 continue;
             }
             add(types, weights, type, params.commonness(),

@@ -37,4 +37,16 @@ class MissionCatalogTest {
             assertEquals(offers.get(i - 1).id(), spec.id());
         }
     }
+
+    @Test
+    void 洞穴合同保留两种矿物及旧货运编号() {
+        assertEquals("cargochemicals", MissionCatalog.offer(1).id());
+        assertEquals("uraniumcollection_small", MissionCatalog.offer(8).id());
+        var spec = MissionCatalog.offers().stream().filter(item -> item.id().equals("ilmenitechamositecollection"))
+                .findFirst().orElseThrow();
+        assertEquals("cave", spec.spawnType());
+        assertEquals(4, spec.mineralCount());
+        assertEquals(java.util.List.of(new Mission.MineralRequirement("barotrauma:chamosite", 4)), spec.additionalMinerals());
+        assertEquals(2400, spec.reward());
+    }
 }

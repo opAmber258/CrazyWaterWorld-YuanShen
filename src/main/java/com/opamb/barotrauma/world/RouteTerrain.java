@@ -53,8 +53,9 @@ final class RouteTerrain {
         ux = dx / length;
         uz = dz / length;
         LevelParams params = level.type().params();
-        halfWidth = params.terrainCrossWidth() * 0.5D;
-        endMargin = Math.max(EDGE, (params.terrainWidth() - length) * 0.5D);
+        int width = params.terrainWidthForConnection(level.originalWidth());
+        halfWidth = Math.round(width * 0.8D) * 0.5D;
+        endMargin = Math.max(EDGE, (width - length) * 0.5D);
         height = params.terrainHeight();
         radius = params.terrainTunnelRadius();
         endOffset = MissionInstance.destinationY(template) - MissionInstance.ANCHOR_Y;

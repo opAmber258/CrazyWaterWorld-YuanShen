@@ -82,7 +82,8 @@ public final class CoilgunBolt extends Projectile {
 
     @Override
     protected boolean canHitEntity(net.minecraft.world.entity.Entity target) {
-        return target instanceof LivingEntity && super.canHitEntity(target)
+        return (target instanceof LivingEntity || target instanceof HammerheadEntity.HammerheadPart)
+                && super.canHitEntity(target)
                 && (!(getOwner() instanceof ServerPlayer shooter && target instanceof ServerPlayer victim)
                 || shooter.canHarmPlayer(victim));
     }

@@ -37,7 +37,7 @@ public final class ObjectiveOverlay {
     @SubscribeEvent
     public static void onRenderGui(RenderGuiEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || minecraft.level == null
+        if (minecraft.player == null || minecraft.player.isSpectator() || minecraft.level == null
                 || minecraft.options.hideGui) {
             return;
         }
@@ -100,18 +100,17 @@ public final class ObjectiveOverlay {
         }
         if (mission.type == com.opamb.barotrauma.mission.MissionType.MINERAL) {
             String destination = mission.destinationNode() >= 0
-                    ? Component.translatable("campaign.barotrauma.node."
-                            + mission.destinationNode()).getString()
+                    ? CampaignClient.locationName(mission.destinationNode())
                     : "目的站";
             return "任务 #" + mission.id + "：采集 "
-                    + mineralName(mission.mineralItem()) + " ×" + mission.mineralCount()
+                    + mission.minerals().stream().map(ore -> mineralName(ore.item()) + " ×" + ore.count())
+                            .collect(java.util.stream.Collectors.joining("、"))
                     + "，送到 " + destination + "（靠泊后结算）" + deadline;
         }
         if (cargo) {
             int crates = mission.cargoTotal() > 0 ? mission.cargoTotal() : 1;
             String destination = mission.destinationNode() >= 0
-                    ? Component.translatable("campaign.barotrauma.node."
-                            + mission.destinationNode()).getString()
+                    ? CampaignClient.locationName(mission.destinationNode())
                     : "目的站";
             return "任务 #" + mission.id + "：" + crates + " 箱货物送到 " + destination
                     + "（靠泊后自动结算）" + deadline;

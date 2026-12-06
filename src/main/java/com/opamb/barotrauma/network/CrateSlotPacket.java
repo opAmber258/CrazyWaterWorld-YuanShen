@@ -19,16 +19,17 @@ import java.util.function.Supplier;
  * <p>客户端只发"双手格 + 箱子第几格 + 左右键"；服务端校验该槽确实是双手格、
  * 上面是带容器的箱子，再和光标物品交换。左键整堆、右键 1 个（取出时右键拆一半）。</p>
  */
-public record CrateSlotPacket(int menuIndex, int crateSlot, int button) {
+public record CrateSlotPacket(int containerId, int menuIndex, int crateSlot, int button) {
 
     public static void encode(CrateSlotPacket message, FriendlyByteBuf buf) {
+        buf.writeVarInt(message.containerId);
         buf.writeVarInt(message.menuIndex);
         buf.writeVarInt(message.crateSlot);
         buf.writeByte(message.button);
     }
 
     public static CrateSlotPacket decode(FriendlyByteBuf buf) {
-        return new CrateSlotPacket(buf.readVarInt(), buf.readVarInt(), buf.readByte());
+        return new CrateSlotPacket(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readByte());
     }
 
     public static void handle(CrateSlotPacket message, Supplier<NetworkEvent.Context> supplier) {
@@ -41,7 +42,8 @@ public record CrateSlotPacket(int menuIndex, int crateSlot, int button) {
             AbstractContainerMenu menu = player.containerMenu;
             // 双手格现在也在加工台/柜子等界面里，不再限定必须打开背包菜单；
             // 下面会校验这个下标确实是 HandsSlot、上面确实是带容器的箱子。
-            if (menu == null) {
+            if (menu == null || menu.containerId != message.containerId || !menu.stillValid(player)
+                    || !player.isAlive() || player.isSpectator() || message.button < 0 || message.button > 1) {
                 return;
             }
             if (message.menuIndex < 0 || message.menuIndex >= menu.slots.size()) {
@@ -54,7 +56,7 @@ public record CrateSlotPacket(int menuIndex, int crateSlot, int button) {
             }
             // 箱子界面里那格双手位是只读展示；它背后有自己的 CrateContainer 缓存，
             // 绕过它改 NBT 会让两份内容不一致。
-            if (!slot.mayPickup(player)) {
+            if (!slot.isActive() || !slot.mayPickup(player)) {
                 return;
             }
             ItemStack host = slot.getItem();

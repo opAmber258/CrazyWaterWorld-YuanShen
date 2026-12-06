@@ -3,6 +3,7 @@
   "specs": [
     {
       "id": "cargochemicals",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "CARGO",
       "text": "cargochemicals",
       "nameZh": "化学品运输",
@@ -59,6 +60,7 @@
     },
     {
       "id": "cargoconstructionminerals",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "CARGO",
       "text": "cargoconstructionminerals",
       "nameZh": "矿业中心建材运输",
@@ -101,6 +103,7 @@
     },
     {
       "id": "cargomeditems",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "CARGO",
       "text": "cargomeditems",
       "nameZh": "医疗物资运输",
@@ -143,6 +146,7 @@
     },
     {
       "id": "cargosecurityminerals",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "CARGO",
       "text": "cargosecurityminerals",
       "nameZh": "矿业中心原材料运输",
@@ -157,6 +161,7 @@
     },
     {
       "id": "cargovolatilecompoundn",
+      "reputation": {"faction": "separatists", "amount": 5, "opposing": -5},
       "kind": "CARGO",
       "text": "cargovolatilecompoundn",
       "nameZh": "易爆货物",
@@ -327,15 +332,19 @@
       "id": "diamondcollection",
       "kind": "MINERAL",
       "text": "diamondcollection",
-      "nameZh": "diamondcollection",
-      "nameEn": "diamondcollection",
+      "nameZh": "开采钻石",
+      "nameEn": "Mining diamond",
       "reward": 1600,
       "difficulty": 2,
       "minLevelDifficulty": 0,
       "maxLevelDifficulty": 100,
-      "spawnType": "none",
+      "spawnType": "cave",
       "fromType": "Outpost",
-      "toType": "City"
+      "toType": "City",
+      "mineralItem": "barotrauma:diamond",
+      "mineralCount": 8,
+      "handover": 0.25,
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1}
     },
     {
       "id": "fulguriumcollection",
@@ -355,15 +364,19 @@
       "id": "galenacollection",
       "kind": "MINERAL",
       "text": "galenacollection",
-      "nameZh": "galenacollection",
-      "nameEn": "galenacollection",
+      "nameZh": "开采方铅矿",
+      "nameEn": "Mining galena",
       "reward": 1600,
       "difficulty": 2,
       "minLevelDifficulty": 0,
       "maxLevelDifficulty": 100,
-      "spawnType": "none",
+      "spawnType": "cave",
       "fromType": "Outpost",
-      "toType": "City"
+      "toType": "City",
+      "mineralItem": "barotrauma:galena",
+      "mineralCount": 8,
+      "handover": 0.25,
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1}
     },
     {
       "id": "ilmenitechamositecollection",
@@ -375,23 +388,32 @@
       "difficulty": 2,
       "minLevelDifficulty": 0,
       "maxLevelDifficulty": 100,
-      "spawnType": "none",
+      "spawnType": "cave",
       "fromType": "Outpost",
-      "toType": "City"
+      "toType": "City",
+      "mineralItem": "barotrauma:ilmenite",
+      "mineralCount": 4,
+      "handover": 0.25,
+      "additionalMinerals": [{"item": "barotrauma:chamosite", "count": 4}],
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1}
     },
     {
       "id": "langbeinitecollection",
       "kind": "MINERAL",
       "text": "langbeinitecollection",
-      "nameZh": "langbeinitecollection",
-      "nameEn": "langbeinitecollection",
+      "nameZh": "开采钾镁矾",
+      "nameEn": "Mining langbeinite",
       "reward": 2100,
       "difficulty": 2,
       "minLevelDifficulty": 0,
       "maxLevelDifficulty": 100,
-      "spawnType": "none",
+      "spawnType": "cave",
       "fromType": "Outpost",
-      "toType": "City"
+      "toType": "City",
+      "mineralItem": "barotrauma:langbeinite",
+      "mineralCount": 6,
+      "handover": 0.33,
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1}
     },
     {
       "id": "physicoriumcollection",
@@ -409,6 +431,7 @@
     },
     {
       "id": "pyromorphitecollection",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "MINERAL",
       "text": "pyromorphitecollection",
       "nameZh": "开采磷氯铅矿",
@@ -426,6 +449,7 @@
     },
     {
       "id": "quartzcollection",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "MINERAL",
       "text": "quartzcollection",
       "nameZh": "开采石英",
@@ -473,15 +497,19 @@
       "id": "triphylitecollection",
       "kind": "MINERAL",
       "text": "triphylitecollection",
-      "nameZh": "triphylitecollection",
-      "nameEn": "triphylitecollection",
+      "nameZh": "开采磷铁锂矿",
+      "nameEn": "Mining triphylite",
       "reward": 2100,
       "difficulty": 2,
       "minLevelDifficulty": 0,
       "maxLevelDifficulty": 100,
-      "spawnType": "none",
+      "spawnType": "cave",
       "fromType": "Outpost",
-      "toType": "City"
+      "toType": "City",
+      "mineralItem": "barotrauma:triphylite",
+      "mineralCount": 6,
+      "handover": 0.33,
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1}
     },
     {
       "id": "uraniumcollection",
@@ -493,12 +521,17 @@
       "difficulty": 2,
       "minLevelDifficulty": 0,
       "maxLevelDifficulty": 100,
-      "spawnType": "none",
+      "spawnType": "cave",
       "fromType": "Outpost",
-      "toType": "City"
+      "toType": "City",
+      "mineralItem": "barotrauma:uraniumore",
+      "mineralCount": 8,
+      "handover": 0.25,
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1}
     },
     {
       "id": "uraniumcollection_small",
+      "reputation": {"faction": "location", "amount": 1, "opposing": -1},
       "kind": "MINERAL",
       "text": "uraniumcollection_small",
       "nameZh": "开采铀矿",
@@ -558,6 +591,7 @@
     },
     {
       "id": "salvageartifactcave",
+      "reputation": {"faction": "location", "amount": 2, "opposing": -2},
       "kind": "SALVAGE",
       "text": "salvagethermalartifactcave",
       "nameZh": "打捞一件异星遗物",

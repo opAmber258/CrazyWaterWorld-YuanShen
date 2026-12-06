@@ -23,6 +23,9 @@ public final class ModCreativeTabs {
                     .icon(() -> new ItemStack(ModItems.OXYGEN_TANK.get()))
                     .displayItems((params, output) -> {
                         output.accept(ModItems.OXYGEN_TANK.get());
+                        output.accept(ModItems.SWIM_BLADDER.get());
+                        output.accept(ModItems.ALIEN_BLOOD.get());
+                        output.accept(ModItems.HAMMERHEAD_RIBS.get());
                         output.accept(ModItems.DIVING_SUIT.get());
                         output.accept(ModItems.GLASS_DIVING_SUIT.get());
                         output.accept(ModItems.DEEP_PERMIT.get());

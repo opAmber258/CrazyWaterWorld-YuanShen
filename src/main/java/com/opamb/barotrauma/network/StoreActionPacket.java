@@ -18,7 +18,7 @@ import java.util.function.Supplier;
  * <p>{@code deliverImmediately} 对应原作购买确认的两个选项：{@code true}=现在拿
  * （进角色背包），{@code false}=送到潜艇（放进船上钢柜/货架）。</p>
  */
-public record StoreActionPacket(int action, List<Line> lines, boolean deliverImmediately) {
+public record StoreActionPacket(int merchantEntityId, int action, List<Line> lines, boolean deliverImmediately) {
 
     public static final int BUY = 1;
     public static final int SELL = 2;
@@ -31,6 +31,7 @@ public record StoreActionPacket(int action, List<Line> lines, boolean deliverImm
     }
 
     public void encode(FriendlyByteBuf buf) {
+        buf.writeVarInt(merchantEntityId);
         buf.writeVarInt(action);
         buf.writeVarInt(lines.size());
         for (Line line : lines) {
@@ -42,6 +43,7 @@ public record StoreActionPacket(int action, List<Line> lines, boolean deliverImm
     }
 
     public static StoreActionPacket decode(FriendlyByteBuf buf) {
+        int merchantEntityId = buf.readVarInt();
         int action = buf.readVarInt();
         int count = buf.readVarInt();
         if (count < 0 || count > MAX_LINES) {
@@ -51,7 +53,7 @@ public record StoreActionPacket(int action, List<Line> lines, boolean deliverImm
         for (int i = 0; i < count; i++) {
             lines.add(new Line(buf.readUtf(128), buf.readVarInt(), buf.readVarInt()));
         }
-        return new StoreActionPacket(action, List.copyOf(lines), buf.readBoolean());
+        return new StoreActionPacket(merchantEntityId, action, List.copyOf(lines), buf.readBoolean());
     }
 
     public void handle(Supplier<NetworkEvent.Context> supplier) {

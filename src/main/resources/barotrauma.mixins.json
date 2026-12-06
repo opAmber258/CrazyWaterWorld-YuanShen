@@ -5,7 +5,9 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "barotrauma.refmap.json",
   "mixins": [
+    "CampaignSpectatorPacketsMixin",
     "AbstractContainerMenuAccessor",
+    "BlockItemPlacementMixin",
     "CoilgunCollisionMixin",
     "EntityPickMixin",
     "EntitySwimmingMixin",
@@ -19,7 +21,8 @@
     "ServerPlayerMixin",
     "ShipBreakMixin",
     "SlotMixin",
-    "SlotPositionAccessor"
+    "SlotPositionAccessor",
+    "WorldDimensionsMixin"
   ],
   "client": [
     "AbstractContainerScreenAccessor",
@@ -33,6 +36,7 @@
     "ItemEntityRendererMixin",
     "ItemInHandRendererAccessor",
     "ItemInHandRendererMixin",
+    "LevelLoadingScreenAccessor",
     "LightTextureMixin",
     "LivingEntityRendererMixin",
     "LocalPlayerMixin",

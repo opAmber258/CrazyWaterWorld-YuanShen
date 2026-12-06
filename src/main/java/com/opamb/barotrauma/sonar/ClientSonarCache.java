@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.sonar;
 
 import com.opamb.barotrauma.ship.NavigationMode;
+import com.opamb.barotrauma.world.MineralVeins;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
@@ -8,6 +9,7 @@ import org.joml.Quaternionfc;
 
 import java.util.ArrayDeque;
 import java.util.Collection;
+import java.util.List;
 
 /**
  * 客户端缓存的最近一次声纳扫描帧。
@@ -54,6 +56,7 @@ public final class ClientSonarCache {
     private static int waypointY;
     private static int waypointZ;
     private static String waypointLabel = "";
+    private static List<MineralVeins.Objective> mineralObjectives = List.of();
 
     private ClientSonarCache() {
     }
@@ -66,7 +69,8 @@ public final class ClientSonarCache {
                               int dockStateValue, int dockDistanceValue, String dockLabelValue,
                               boolean physicalValue, Vec3 hullOffsetValue, Quaternionf hullRotationValue,
                               boolean waypointSet, int wx, int wy, int wz, String waypointName,
-                              long shipId, Vec3 anchor, int routeDistance, float damage) {
+                              long shipId, Vec3 anchor, int routeDistance, float damage,
+                              List<MineralVeins.Objective> objectives) {
         if (id != menuId) {
             return;
         }
@@ -111,6 +115,7 @@ public final class ClientSonarCache {
         waypointY = wy;
         waypointZ = wz;
         waypointLabel = waypointName;
+        mineralObjectives = List.copyOf(objectives);
     }
 
     public static long physicalShipId() {
@@ -277,6 +282,11 @@ public final class ClientSonarCache {
         waypointY = 0;
         waypointZ = 0;
         waypointLabel = "";
+        mineralObjectives = List.of();
+    }
+
+    public static List<MineralVeins.Objective> mineralObjectives() {
+        return mineralObjectives;
     }
 
     public static Collection<SonarPulse> pulses() {

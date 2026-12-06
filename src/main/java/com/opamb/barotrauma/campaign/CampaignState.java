@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.campaign;
 
 import com.opamb.barotrauma.data.MissionSavedData;
+import com.opamb.barotrauma.world.DockingBay;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -18,17 +19,25 @@ import java.util.Set;
 public final class CampaignState extends SavedData {
 
     public static final String NAME = "barotrauma_campaign";
-    /** 原版战役初始资金 2,500 马克；先作为设计默认值。 */
-    private static final int INITIAL_CREDITS = 2500;
+    /** 1.15.33.2 中等启动资金减去现有起始艇儒艮号的船价。 */
+    private static final int INITIAL_CREDITS = 8500 - 5000;
 
     private int currentNode = CampaignMap.START_NODE;
     private int credits = INITIAL_CREDITS;
     private int roundsCompleted;
+    private int worldSteps;
+    private final CampaignSettlement settlement = new CampaignSettlement();
+    private long roundSerial;
     private java.util.List<String> selectedMissions = java.util.List.of();
     private final Set<Integer> visited = new LinkedHashSet<>();
+    private final Set<Long> passed = new LinkedHashSet<>();
+    private GeneratedCampaignMap map;
+    private boolean initializedMap;
     private final RoundState round = new RoundState();
     @Nullable
     private CompoundTag snapshot;
+    private final java.util.EnumMap<CampaignFaction, Integer> reputation =
+            new java.util.EnumMap<>(CampaignFaction.class);
     /** 旧版按玩家余额是否已迁入；标记放在战役存档顶层，不参与回档快照。 */
     private boolean legacyCreditsMigrated;
     /**
@@ -64,6 +73,58 @@ public final class CampaignState extends SavedData {
         setDirty();
     }
 
+    public void initializeMap(long worldSeed, boolean legacyFixture) {
+        if (initializedMap) return;
+        if (!legacyFixture) map = GeneratedCampaignMap.generate(Long.toString(worldSeed));
+        initializedMap = true;
+        setDirty();
+    }
+
+    public GeneratedCampaignMap map() { return map; }
+
+    CampaignBorder.Result requestPassage(boolean pay) {
+        var station = node(currentNode);
+        var faction = CampaignBorder.faction(station);
+        if (round.phase() != RoundPhase.AT_NODE || faction == null
+                || !CampaignBorder.hasLockedExit(map, station)) return CampaignBorder.Result.UNAVAILABLE;
+
+        boolean free = reputation(faction) >= CampaignBorder.REQUIRED_REPUTATION;
+        if (!free && !pay) return CampaignBorder.Result.OFFER;
+        if (!free && credits < CampaignBorder.PRICE) return CampaignBorder.Result.INSUFFICIENT;
+
+        var updated = map.unlockAt(station);
+        if (!free) credits -= CampaignBorder.PRICE;
+        map = updated;
+        setDirty();
+        return free ? CampaignBorder.Result.REPUTATION : CampaignBorder.Result.PAID;
+    }
+
+    boolean settleBeacon(int from, int to, boolean transmitting) {
+        if (!transmitting) return false;
+        var edge = map == null ? null : map.edge(from, to);
+        if (edge == null || !edge.survey().beacon() || edge.beaconActive()) return false;
+        map = map.activateBeacon(edge);
+        addCredits(1500);
+        return true;
+    }
+
+    void removeUnplacedBeacon(int from, int to) {
+        var edge = map == null ? null : map.edge(from, to);
+        if (edge == null || !edge.survey().beacon() || edge.beaconActive()) return;
+        map = map.removeBeacon(edge);
+        setDirty();
+    }
+
+    public MapNode node(int node) {
+        return map == null ? CampaignMap.node(node) : map.node(node);
+    }
+
+    public boolean connects(int from, int to) {
+        if (map == null) return CampaignMap.connects(from, to);
+        var edge = map.edge(from, to);
+        return edge != null && edge.navigable();
+    }
+
     public int currentNode() {
         return currentNode;
     }
@@ -72,12 +133,86 @@ public final class CampaignState extends SavedData {
         return credits;
     }
 
+    public int reputation(CampaignFaction faction) {
+        return reputation.getOrDefault(faction, faction.initialReputation());
+    }
+
+    /** 地点声望读取当前统治派系，和 1.15.33.2 的 Location.Reputation 一致。 */
+    public int locationReputation(MapNode location) {
+        CampaignFaction faction = CampaignFaction.fromId(location.faction());
+        return faction == null ? 0 : reputation(faction);
+    }
+
+    @Nullable
+    public MapNode currentStation(DockingBay.Site site) {
+        MapNode location = node(currentNode);
+        return location != null && location.type() == NodeType.OUTPOST
+                && site != null && site.equals(CampaignManager.currentSite(this)) ? location : null;
+    }
+
+    public java.util.Map<CampaignFaction, Integer> factionReputations() {
+        var values = new java.util.EnumMap<CampaignFaction, Integer>(CampaignFaction.class);
+        for (CampaignFaction faction : CampaignFaction.values()) values.put(faction, reputation(faction));
+        return java.util.Map.copyOf(values);
+    }
+
+    void rewardMissionReputation(com.opamb.barotrauma.mission.Mission mission) {
+        var spec = com.opamb.barotrauma.mission.MissionCatalog.offer(mission.id);
+        if (spec == null || spec.reputation() == null) return;
+        MapNode origin = node(mission.originNode());
+        var reward = spec.reputation();
+        CampaignFaction faction = reward.resolve(origin == null ? "" : origin.faction());
+        if (faction == null) return;
+        if (reward.amount() != 0) changeReputation(faction, reward.amount());
+        if (reward.opposing() != 0) changeReputation(faction.opposing(), reward.opposing());
+    }
+
+    /** OP acceptance fixture at the current, still locked Cold Caverns checkpoint. */
+    public boolean setBorderTestReputation(int value) {
+        var station = node(currentNode);
+        if (round.phase() != RoundPhase.AT_NODE || !CampaignBorder.hasLockedExit(map, station)) return false;
+        reputation.put(CampaignBorder.faction(station), CampaignFaction.clampReputation(value));
+        setDirty();
+        return true;
+    }
+
+    private void changeReputation(CampaignFaction faction, int delta) {
+        reputation.put(faction, CampaignFaction.clampReputation(reputation(faction) + delta));
+        setDirty();
+    }
+
     public int roundsCompleted() {
         return roundsCompleted;
     }
 
+    public int worldSteps() { return worldSteps; }
+
+    boolean wasSettled(int node) { return settlement.wasSettled(node); }
+
+    void progressWorld(int steps) {
+        if (steps <= 0) return;
+        if (map != null) {
+            for (int step = 0; step < steps; step++) {
+                map = settlement.progress(map, visited, currentNode, round.destination(),
+                        () -> java.util.concurrent.ThreadLocalRandom.current().nextDouble());
+            }
+        }
+        worldSteps = saturatedAdd(worldSteps, steps);
+        for (CampaignFaction faction : CampaignFaction.values()) {
+            int value = reputation(faction);
+            if (value < -50) changeReputation(faction, Math.min(steps, -50 - value));
+        }
+        setDirty();
+    }
+
+    long roundSerial() { return roundSerial; }
+
     public Set<Integer> visited() {
         return Set.copyOf(visited);
+    }
+
+    public Set<Long> passed() {
+        return Set.copyOf(passed);
     }
 
     public RoundState round() {
@@ -153,7 +288,9 @@ public final class CampaignState extends SavedData {
 
     public void beginTravel(int destination, long gameTime,
                             boolean startHasOutpost, boolean endHasOutpost) {
+        initializedMap = true;
         round.beginTravel(currentNode, destination, gameTime, startHasOutpost, endHasOutpost);
+        roundSerial++;
         setDirty();
     }
 
@@ -169,7 +306,10 @@ public final class CampaignState extends SavedData {
     }
 
     void finishTravel(int node, boolean station) {
-        if (node != currentNode && CampaignMap.isValid(node)) {
+        if (node != currentNode && node(node) != null) {
+            if (connects(currentNode, node)) {
+                passed.add(CampaignMap.edgeKey(currentNode, node));
+            }
             currentNode = node;
             visited.add(node);
             roundsCompleted++;
@@ -179,6 +319,7 @@ public final class CampaignState extends SavedData {
         }
         selectedMissions = java.util.List.of();
         round.arrive(currentNode);
+        roundSerial++;
         // 抵达已经提交，出发前快照失效——不清掉的话 rollback() 还能撤销一次已完成的抵达。
         snapshot = null;
         setDirty();
@@ -214,24 +355,47 @@ public final class CampaignState extends SavedData {
         tag.putInt("currentNode", currentNode);
         tag.putInt("credits", credits);
         tag.putInt("roundsCompleted", roundsCompleted);
+        tag.putInt("worldSteps", worldSteps);
+        tag.put("settlement", settlement.save());
+        tag.putLong("roundSerial", roundSerial);
         tag.putIntArray("visited", visited.stream().mapToInt(Integer::intValue).toArray());
+        tag.putLongArray("passed", passed.stream().mapToLong(Long::longValue).toArray());
         tag.put("round", round.save());
+        CompoundTag factions = new CompoundTag();
+        reputation.forEach((faction, value) -> factions.putInt(faction.id(), value));
+        tag.put("factionReputation", factions);
         return tag;
     }
 
     private void loadCore(CompoundTag tag) {
-        currentNode = CampaignMap.isValid(tag.getInt("currentNode"))
+        currentNode = node(tag.getInt("currentNode")) != null
                 ? tag.getInt("currentNode") : CampaignMap.START_NODE;
         credits = Math.max(0, tag.getInt("credits"));
         roundsCompleted = Math.max(0, tag.getInt("roundsCompleted"));
+        worldSteps = tag.contains("worldSteps") ? Math.max(0, tag.getInt("worldSteps")) : roundsCompleted;
+        settlement.load(tag.getList("settlement", net.minecraft.nbt.Tag.TAG_COMPOUND));
+        roundSerial = tag.getLong("roundSerial");
         visited.clear();
         for (int id : tag.getIntArray("visited")) {
-            if (CampaignMap.isValid(id)) {
+            if (node(id) != null) {
                 visited.add(id);
             }
         }
         visited.add(currentNode);
-        round.load(tag.getCompound("round"));
+        passed.clear();
+        for (long edge : tag.getLongArray("passed")) {
+            int first = (int) (edge >>> 32);
+            int second = (int) edge;
+            if (first < second && connects(first, second)) passed.add(edge);
+        }
+        round.load(tag.getCompound("round"), id -> node(id) != null);
+        reputation.clear();
+        CompoundTag factions = tag.getCompound("factionReputation");
+        for (CampaignFaction faction : CampaignFaction.values()) {
+            if (factions.contains(faction.id(), net.minecraft.nbt.Tag.TAG_INT)) {
+                reputation.put(faction, CampaignFaction.clampReputation(factions.getInt(faction.id())));
+            }
+        }
         selectedMissions = java.util.List.of();
         // 旧版名单可能是占位任务。新航次只恢复展示用的已勾选名单，任务仍由 MissionSavedData 持有。
         if (round.connection() && round.isDiving()) {
@@ -247,6 +411,8 @@ public final class CampaignState extends SavedData {
     @Override
     public CompoundTag save(CompoundTag tag) {
         tag.put("core", saveCore());
+        tag.putBoolean("initializedMap", initializedMap);
+        if (map != null) tag.put("map", map.save());
         tag.putBoolean("legacyCreditsMigrated", legacyCreditsMigrated);
         tag.putInt("nextInstanceSlot", nextInstanceSlot);
         if (snapshot != null) {
@@ -257,6 +423,9 @@ public final class CampaignState extends SavedData {
 
     static CampaignState load(CompoundTag tag) {
         CampaignState state = new CampaignState();
+        if (tag.contains("map")) state.map = GeneratedCampaignMap.load(tag.getCompound("map"));
+        // 旧档没有此标记，保持原地图。先于首登自动保存的新档会显式保留未初始化标记。
+        state.initializedMap = !tag.contains("initializedMap") || tag.getBoolean("initializedMap");
         if (tag.contains("core")) {
             state.loadCore(tag.getCompound("core"));
         }

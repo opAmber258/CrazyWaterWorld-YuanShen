@@ -473,6 +473,9 @@ public final class ModBlocks {
             () -> new com.opamb.barotrauma.block.MineralVeinBlock(veinProperties(),
                     ModItems.URANIUM_ORE));
 
+    public static final RegistryObject<Block> MINERAL_DEPOSIT = BLOCKS.register("mineral_deposit",
+            () -> new com.opamb.barotrauma.block.MineralDepositBlock(veinProperties().noCollission().noOcclusion()));
+
     /** 矿脉共用属性：硬，但切割机约 4 秒一块。 */
     private static BlockBehaviour.Properties veinProperties() {
         return BlockBehaviour.Properties.of()

@@ -21,6 +21,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ul>
  */
 class MissionGrantTest {
+    @Test
+    void stationsCanIssueTheSameTemplateWithoutSharingItsDestinationOrState() {
+        MissionSavedData data = new MissionSavedData();
+        int first = data.grantStationEvents(0, List.of(1), 1, (mission, to) -> mission.id == 1).get(0);
+        int second = data.grantStationEvents(2, List.of(4), 1, (mission, to) -> mission.id == 1).get(0);
+        assertTrue(first != second);
+        UUID player = UUID.randomUUID();
+        assertTrue(data.accept(player, first, 0, 1, 0));
+        var restored = MissionSavedData.load(data.save(new net.minecraft.nbt.CompoundTag()));
+        assertEquals(first, restored.activeMission(player).id);
+        assertEquals(1, restored.activeMission(player).destinationNode());
+        assertEquals(4, restored.offerDestination(2, second));
+        restored.finish(player, restored.activeMission(player));
+        assertEquals(List.of(second), restored.offerIds(2));
+    }
+
+    @Test
+    void unselectedOfferExpiresAfterThreeAwayStepsAcrossSave() {
+        MissionSavedData data = new MissionSavedData();
+        int id = data.grantBatch(0, List.of(1), 1).get(0);
+        data.progressOffers(0, 5);
+        assertEquals(1, data.offerDestination(0, id));
+        data.progressOffers(1, 2);
+        var restored = MissionSavedData.load(data.save(new net.minecraft.nbt.CompoundTag()));
+        assertEquals(1, restored.offerDestination(0, id));
+        restored.progressOffers(1, 1);
+        assertEquals(-1, restored.offerDestination(0, id));
+    }
+
 
     @Test
     void 每次访问最多三条并绑定目的地() {

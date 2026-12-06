@@ -6,9 +6,7 @@ import java.util.Map;
  * 医疗诊所收费。原作公式：
  * {@code (1 - Reputation/100 * 0.1) * (BaseHealCost + Strength * HealCostMultiplier)}。
  *
- * <p>本模组暂不做声望，所以只保留后半段；大多数病症 BaseHealCost=0、
- * HealCostMultiplier=1，例外见 {@link #MULTIPLIERS}（数值来自原作
- * {@code Content/Afflictions.xml}）。</p>
+ * 病症倍率见 {@link #MULTIPLIERS}，地点费用使用统治派系声望。
  */
 public final class ClinicPricing {
 
@@ -29,11 +27,17 @@ public final class ClinicPricing {
         return MULTIPLIERS.getOrDefault(afflictionId, 1.0D);
     }
 
-    /** 治疗一条病症的价格：强度 × 倍率，四舍五入；强度 ≤0 返回 0。 */
+    /** 治疗一条病症的价格：强度 × 倍率，再应用地点费用修正；强度 ≤0 返回 0。 */
     public static int healCost(String afflictionId, double strength) {
+        return healCost(afflictionId, strength, 0);
+    }
+
+    public static int healCost(String afflictionId, double strength, int reputation) {
         if (!Double.isFinite(strength) || strength <= 0.0D) {
             return 0;
         }
-        return Math.max(0, (int) Math.round(strength * multiplier(afflictionId)));
+        int price = (int) (strength * multiplier(afflictionId));
+        float factor = 1.0F - Math.max(-100, Math.min(100, reputation)) / 100.0F * 0.1F;
+        return (int) Math.ceil(factor * price);
     }
 }

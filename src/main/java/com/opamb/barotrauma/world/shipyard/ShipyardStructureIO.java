@@ -59,25 +59,174 @@ public final class ShipyardStructureIO {
         if (!validSize(sizeX, sizeY, sizeZ)) {
             return false;
         }
+        long t0 = System.nanoTime();
         StructureTemplate template = new StructureTemplate();
         template.fillFromWorld(level, new BlockPos(minX, minY, minZ),
                 new Vec3i(sizeX, sizeY, sizeZ), false, Blocks.AIR);
+        CompoundTag tag = template.save(new CompoundTag());
+        tag.putIntArray("BaroOrigin", new int[]{minX, minY, minZ});
+        tag.putInt("BaroSchema", 2);
+        stripScaffoldsFromTag(tag);
+        TagCounts counts = countFromTag(tag);
+        long mainNs = System.nanoTime() - t0;
+        ShipyardMetrics.LAST_SAVE_MAIN_MS.set((int) (mainNs / 1_000_000L));
+        boolean ok = writeTagAndMeta(id, name, sizeX, sizeY, sizeZ, tag, counts, ownerUuid, ownerName, verified);
+        ShipyardMetrics.SAVE.record(System.nanoTime() - t0);
+        return ok;
+    }
+
+    private static final java.util.concurrent.ExecutorService IO_EXECUTOR =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "barotrauma-shipyard-io");
+                t.setDaemon(true);
+                return t;
+            });
+
+    public static void saveAsync(ServerLevel level, ShipyardSavedData.Plot plot, String id, String name,
+                                 String ownerUuid, String ownerName, boolean verified,
+                                 java.util.function.Consumer<Boolean> onComplete) {
+        if (plot == null || !ShipLibrary.validId(id)) {
+            onComplete.accept(false);
+            return;
+        }
+        int minX = plot.minX;
+        int minZ = plot.minZ;
+        int minY = Math.max(plot.minY, plot.originY());
+        int sizeX = Math.max(1, plot.maxX - minX + 1);
+        int sizeY = Math.max(1, plot.maxY - minY + 1);
+        int sizeZ = Math.max(1, plot.maxZ - minZ + 1);
+        if (!validSize(sizeX, sizeY, sizeZ)) {
+            onComplete.accept(false);
+            return;
+        }
+        long t0 = System.nanoTime();
+        StructureTemplate template = new StructureTemplate();
+        template.fillFromWorld(level, new BlockPos(minX, minY, minZ),
+                new Vec3i(sizeX, sizeY, sizeZ), false, Blocks.AIR);
+        CompoundTag tag = template.save(new CompoundTag());
+        tag.putIntArray("BaroOrigin", new int[]{minX, minY, minZ});
+        tag.putInt("BaroSchema", 2);
+        long mainNs = System.nanoTime() - t0;
+        ShipyardMetrics.LAST_SAVE_MAIN_MS.set((int) (mainNs / 1_000_000L));
+        net.minecraft.server.MinecraftServer server = level.getServer();
+        IO_EXECUTOR.submit(() -> {
+            stripScaffoldsFromTag(tag);
+            TagCounts counts = countFromTag(tag);
+            boolean ok = writeTagAndMeta(id, name, sizeX, sizeY, sizeZ, tag, counts,
+                    ownerUuid, ownerName, verified);
+            ShipyardMetrics.SAVE.record(System.nanoTime() - t0);
+            if (server != null) {
+                server.execute(() -> onComplete.accept(ok));
+            }
+        });
+    }
+
+    private static boolean writeTagAndMeta(String id, String name, int sizeX, int sizeY, int sizeZ,
+                                           CompoundTag tag, TagCounts counts,
+                                           String ownerUuid, String ownerName, boolean verified) {
         try {
             Path dir = ShipLibrary.directory(id);
             Files.createDirectories(dir);
             Path temp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
-            CompoundTag tag = template.save(new CompoundTag());
             NbtIo.writeCompressed(tag, temp.toFile());
             Files.move(temp, ShipLibrary.structurePath(id),
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
             ShipLibrary.Entry entry = new ShipLibrary.Entry(id, name, sizeX, sizeY, sizeZ,
-                    countShipBlocks(level, plot), deviceCounts(level, plot), System.currentTimeMillis(), dir,
+                    counts.shipBlocks(), counts.devices(), System.currentTimeMillis(), dir,
                     ownerUuid == null ? "" : ownerUuid, ownerName == null ? "" : ownerName, verified);
             return ShipLibrary.writeMeta(dir, entry);
         } catch (IOException | RuntimeException ignored) {
             return false;
         }
+    }
+
+    private record TagCounts(int shipBlocks, Map<String, Integer> devices) {
+    }
+
+    private static TagCounts countFromTag(CompoundTag tag) {
+        ListTag palette = tag.getList("palette", Tag.TAG_COMPOUND);
+        ListTag blocks = tag.getList("blocks", Tag.TAG_COMPOUND);
+        int palSize = palette.size();
+        boolean[] isShip = new boolean[palSize];
+        String[] shortNames = new String[palSize];
+        for (int i = 0; i < palSize; i++) {
+            String fullName = palette.getCompound(i).getString("Name");
+            ResourceLocation rl = ResourceLocation.tryParse(fullName);
+            if (rl != null) {
+                Block b = BuiltInRegistries.BLOCK.get(rl);
+                if (ModShipBlocks.isShipBlock(b.defaultBlockState())) {
+                    isShip[i] = true;
+                    shortNames[i] = rl.getPath();
+                }
+            }
+        }
+        int total = 0;
+        Map<String, Integer> devices = new LinkedHashMap<>();
+        for (int i = 0; i < blocks.size(); i++) {
+            int st = blocks.getCompound(i).getInt("state");
+            if (st >= 0 && st < palSize && isShip[st]) {
+                total++;
+                devices.merge(shortNames[st], 1, Integer::sum);
+            }
+        }
+        return new TagCounts(total, devices);
+    }
+
+    /** 将 StructureTemplate 内的方块实体绝对坐标（PowerBox / TurretPos）按新旧原点差值平移。 */
+    public static void rebaseBlockEntityTags(CompoundTag tag, int dx, int dy, int dz) {
+        if (dx == 0 && dy == 0 && dz == 0) {
+            return;
+        }
+        ListTag blocks = tag.getList("blocks", Tag.TAG_COMPOUND);
+        for (int i = 0; i < blocks.size(); i++) {
+            CompoundTag b = blocks.getCompound(i);
+            if (!b.contains("nbt", Tag.TAG_COMPOUND)) {
+                continue;
+            }
+            CompoundTag nbt = b.getCompound("nbt");
+            if (nbt.contains("PowerBox", Tag.TAG_LONG)) {
+                BlockPos oldPos = BlockPos.of(nbt.getLong("PowerBox"));
+                nbt.putLong("PowerBox", oldPos.offset(dx, dy, dz).asLong());
+            }
+            if (nbt.contains("TurretPos", Tag.TAG_LONG)) {
+                BlockPos oldPos = BlockPos.of(nbt.getLong("TurretPos"));
+                nbt.putLong("TurretPos", oldPos.offset(dx, dy, dz).asLong());
+            }
+        }
+    }
+
+    /** 过滤蓝图中的临时脚手架（YELLOW / WHITE_STAINED_GLASS、ORANGE_CONCRETE），避免保存后载入被白名单拒绝。 */
+    private static void stripScaffoldsFromTag(CompoundTag tag) {
+        ListTag palette = tag.getList("palette", Tag.TAG_COMPOUND);
+        if (palette.isEmpty()) {
+            return;
+        }
+        String scaffoldId = BuiltInRegistries.BLOCK.getKey(Blocks.YELLOW_STAINED_GLASS).toString();
+        String scaffoldAltId = BuiltInRegistries.BLOCK.getKey(Blocks.WHITE_STAINED_GLASS).toString();
+        String scaffoldMarkId = BuiltInRegistries.BLOCK.getKey(Blocks.ORANGE_CONCRETE).toString();
+        boolean[] isScaffoldIdx = new boolean[palette.size()];
+        boolean anyScaffold = false;
+        for (int i = 0; i < palette.size(); i++) {
+            String name = palette.getCompound(i).getString("Name");
+            if (scaffoldId.equals(name) || scaffoldAltId.equals(name) || scaffoldMarkId.equals(name)) {
+                isScaffoldIdx[i] = true;
+                anyScaffold = true;
+            }
+        }
+        if (!anyScaffold) {
+            return;
+        }
+        ListTag blocks = tag.getList("blocks", Tag.TAG_COMPOUND);
+        ListTag filtered = new ListTag();
+        for (int i = 0; i < blocks.size(); i++) {
+            CompoundTag b = blocks.getCompound(i);
+            int st = b.getInt("state");
+            if (st < 0 || st >= isScaffoldIdx.length || !isScaffoldIdx[st]) {
+                filtered.add(b);
+            }
+        }
+        tag.put("blocks", filtered);
     }
 
     public static boolean load(ServerLevel level, ShipyardSavedData.Plot plot, String id) {
@@ -90,6 +239,9 @@ public final class ShipyardStructureIO {
                 return false;
             }
             CompoundTag tag = readLimited(file);
+            if (tag.contains("BaroSchema", Tag.TAG_INT) && tag.getInt("BaroSchema") > 2) {
+                return false;
+            }
             Vec3i size = tagSize(tag);
             if (!validSize(size.getX(), size.getY(), size.getZ())) {
                 return false;
@@ -104,6 +256,12 @@ public final class ShipyardStructureIO {
                     plot.originZ() - size.getZ() / 2);
             if (!validStructureTag(tag, size, origin, plot)) {
                 return false;
+            }
+            if (tag.contains("BaroOrigin", Tag.TAG_INT_ARRAY)) {
+                int[] src = tag.getIntArray("BaroOrigin");
+                if (src.length == 3) {
+                    rebaseBlockEntityTags(tag, origin.getX() - src[0], origin.getY() - src[1], origin.getZ() - src[2]);
+                }
             }
             StructureTemplate template = new StructureTemplate();
             template.load(level.holderLookup(Registries.BLOCK), tag);
@@ -133,7 +291,16 @@ public final class ShipyardStructureIO {
                 }
             } catch (RuntimeException e) {
                 if (backup != null) {
-                    clearAbovePlatform(level, plot, origin, size);
+                    // 回滚时同步清理失败放置区并取消任何后台清场任务，防止后台任务误删刚恢复的旧船备份。
+                    ShipyardServer.cancelPlotClears(plot.index);
+                    for (BlockPos pos : BlockPos.betweenClosed(
+                            origin.getX() - 1, plot.originY(), origin.getZ() - 1,
+                            origin.getX() + size.getX(), origin.getY() + size.getY(), origin.getZ() + size.getZ())) {
+                        if (level.hasChunkAt(pos) && !level.getBlockState(pos).isAir()) {
+                            level.setBlock(pos, Blocks.AIR.defaultBlockState(),
+                                    Block.UPDATE_CLIENTS | Block.UPDATE_SUPPRESS_DROPS);
+                        }
+                    }
                     backup.placeInWorld(level, backupPos, backupPos,
                             new StructurePlaceSettings(), level.random, Block.UPDATE_ALL);
                 }
@@ -146,6 +313,7 @@ public final class ShipyardStructureIO {
             plot.maxY = origin.getY() + size.getY() - 1;
             plot.maxZ = origin.getZ() + size.getZ() - 1;
             plot.shipId = id;
+            ShipyardServer.clearPlotScaffolds(plot.index);
             for (var core : ShipCores.coresNear(level, origin,
                     Math.max(96.0D, Math.max(size.getX(), size.getZ())))) {
                 core.setScanBounds(new ShipGeometry.Bounds(plot.minX, plot.minY, plot.minZ,
@@ -165,8 +333,7 @@ public final class ShipyardStructureIO {
     private static final long MAX_FILE_BYTES = 64L * 1024L * 1024L;
     private static final long MAX_NBT_BYTES = 128L * 1024L * 1024L;
 
-    /** 限流读取，避免外部 gzip/NBT 炸弹把服务端内存打满。 */
-    private static CompoundTag readLimited(Path file) throws IOException {
+    static CompoundTag readLimited(Path file) throws IOException {
         try (InputStream raw = Files.newInputStream(file);
              GZIPInputStream gzip = new GZIPInputStream(raw);
              DataInputStream data = new DataInputStream(gzip)) {
@@ -174,7 +341,7 @@ public final class ShipyardStructureIO {
         }
     }
 
-    private static Vec3i tagSize(CompoundTag tag) {
+    static Vec3i tagSize(CompoundTag tag) {
         ListTag list = tag.getList("size", Tag.TAG_INT);
         if (list.size() != 3) {
             return Vec3i.ZERO;
@@ -184,10 +351,14 @@ public final class ShipyardStructureIO {
 
     /**
      * 在真正放置前校验 palette 与每个方块坐标：
-     * 只允许本模组的船体/设备方块，且不能越出当前地块。
+     * 只允许本模组的船体/设备方块，且不能越出当前地块（plot 为 null 时跳过地块边界限制）。
      */
-    private static boolean validStructureTag(CompoundTag tag, Vec3i size, BlockPos origin,
-                                             ShipyardSavedData.Plot plot) {
+    static boolean validStructureTag(CompoundTag tag, Vec3i size, BlockPos origin,
+                                     ShipyardSavedData.Plot plot) {
+        // 拒绝带多套 palettes 变体的外部结构，防止绕过单一 palette 白名单校验。
+        if (tag.contains("palettes")) {
+            return false;
+        }
         ListTag palette = tag.getList("palette", Tag.TAG_COMPOUND);
         if (palette.isEmpty() || palette.size() > 4096) {
             return false;
@@ -202,10 +373,11 @@ public final class ShipyardStructureIO {
             }
             Block block = BuiltInRegistries.BLOCK.get(location);
             BlockState state = block.defaultBlockState();
-            // 空气允许出现在 palette 里（结构模板可能显式清空），其余必须是船体/设备。
+            // 空气允许出现在 palette 里（结构模板可能显式清空），其余必须是船体/设备（兼容旧档中的脚手架）。
             allowedState[i] = state.isAir()
                     || ModShipBlocks.isShipBlock(state)
-                    || ModShipBlocks.isEquipment(state);
+                    || ModShipBlocks.isEquipment(state)
+                    || ShipyardServer.isScaffold(state);
             if (!allowedState[i]) {
                 return false;
             }
@@ -213,6 +385,10 @@ public final class ShipyardStructureIO {
         ListTag blocks = tag.getList("blocks", Tag.TAG_COMPOUND);
         long cells = (long) size.getX() * size.getY() * size.getZ();
         if (blocks.size() > cells || blocks.size() > ShipGeometry.MAX_SCAN_BOUNDS_CELLS) {
+            return false;
+        }
+        // 拒绝极端稀疏的大包围盒 NBT（例如声明 257×129×257 却仅数十个方块），防止主线程清场 DoS。
+        if (cells > 131_072L && (long) blocks.size() * 64L < cells) {
             return false;
         }
         for (int i = 0; i < blocks.size(); i++) {
@@ -232,8 +408,20 @@ public final class ShipyardStructureIO {
             if (state < 0 || state >= palette.size() || !allowedState[state]) {
                 return false;
             }
-            if (!ShipyardServer.insidePlot(plot, origin.offset(x, y, z))) {
+            if (plot != null && !ShipyardServer.insidePlot(plot, origin.offset(x, y, z))) {
                 return false;
+            }
+            if (block.contains("nbt", Tag.TAG_COMPOUND)) {
+                CompoundTag nbt = block.getCompound("nbt");
+                // 剥离外部结构中可能夹带的命令/刷怪笼/战利品表等危险字段，同时限制单个方块实体 NBT 体积。
+                nbt.remove("Command");
+                nbt.remove("LootTable");
+                nbt.remove("LootTableSeed");
+                nbt.remove("SpawnData");
+                nbt.remove("SpawnPotentials");
+                if (nbt.toString().length() > 32_768) {
+                    return false;
+                }
             }
         }
         return true;
@@ -245,7 +433,8 @@ public final class ShipyardStructureIO {
             return false;
         }
         try {
-            Path exports = ShipLibrary.root().resolve("exports");
+            // 导出目录放在船库根目录之外，避免与名为 "exports" 的船只 ID 冲突。
+            Path exports = ShipLibrary.root().getParent().resolve("shipyard-exports");
             Files.createDirectories(exports);
             Files.copy(source, exports.resolve(id + ".nbt"),
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -257,19 +446,57 @@ public final class ShipyardStructureIO {
 
     private static void clearAbovePlatform(ServerLevel level, ShipyardSavedData.Plot plot,
                                            BlockPos origin, Vec3i size) {
+        // 先吸收并取消该地块残留的异步清场范围，避免快速连续载入（大船 A → 小船 C）时丢弃 A 的外围清理。
+        int[] prevPending = ShipyardServer.takePendingClearBounds(plot.index);
         int minX = Math.min(plot.minX, origin.getX()) - 1;
         int minZ = Math.min(plot.minZ, origin.getZ()) - 1;
         int maxX = Math.max(plot.maxX, origin.getX() + size.getX()) + 1;
         int maxZ = Math.max(plot.maxZ, origin.getZ() + size.getZ()) + 1;
         int minY = plot.originY();
         int maxY = Math.max(plot.maxY, origin.getY() + size.getY()) + 1;
-        for (BlockPos pos : BlockPos.betweenClosed(minX, minY, minZ, maxX, maxY, maxZ)) {
-            level.getChunkAt(pos);
-            level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+        if (prevPending != null) {
+            minX = Math.min(minX, prevPending[0]);
+            minY = Math.min(minY, Math.max(plot.originY(), prevPending[1]));
+            minZ = Math.min(minZ, prevPending[2]);
+            maxX = Math.max(maxX, prevPending[3]);
+            maxY = Math.max(maxY, prevPending[4]);
+            maxZ = Math.max(maxZ, prevPending[5]);
         }
+        long vol = (long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
+        if (vol <= 131_072L) {
+            for (BlockPos pos : BlockPos.betweenClosed(minX, minY, minZ, maxX, maxY, maxZ)) {
+                if (level.hasChunkAt(pos) && !level.getBlockState(pos).isAir()) {
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(),
+                            Block.UPDATE_CLIENTS | Block.UPDATE_SUPPRESS_DROPS);
+                }
+            }
+            return;
+        }
+        // 大蓝图载入：无论放置区体积多大，先同步清理旧地块包围盒与放置区交集（仅扫已加载区块非空气格），
+        // 绝不让旧船残块混入新蓝图空位；放置区之外的旧船外围交由代次受控的分 tick 队列清理。
+        int pMinX = origin.getX() - 1;
+        int pMinZ = origin.getZ() - 1;
+        int pMaxX = origin.getX() + size.getX();
+        int pMaxZ = origin.getZ() + size.getZ();
+        int pMaxY = origin.getY() + size.getY();
+        int oMinX = Math.max(pMinX, plot.minX - 1);
+        int oMaxX = Math.min(pMaxX, plot.maxX + 1);
+        int oMinZ = Math.max(pMinZ, plot.minZ - 1);
+        int oMaxZ = Math.min(pMaxZ, plot.maxZ + 1);
+        int oMaxY = Math.min(pMaxY, plot.maxY + 1);
+        if (oMinX <= oMaxX && minY <= oMaxY && oMinZ <= oMaxZ) {
+            for (BlockPos pos : BlockPos.betweenClosed(oMinX, minY, oMinZ, oMaxX, oMaxY, oMaxZ)) {
+                if (level.hasChunkAt(pos) && !level.getBlockState(pos).isAir()) {
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(),
+                            Block.UPDATE_CLIENTS | Block.UPDATE_SUPPRESS_DROPS);
+                }
+            }
+        }
+        ShipyardServer.enqueuePlotClear(level, plot, minX, minY, minZ, maxX, maxY, maxZ,
+                pMinX, minY, pMinZ, pMaxX, pMaxY, pMaxZ, false);
     }
 
-    private static boolean validSize(int x, int y, int z) {
+    static boolean validSize(int x, int y, int z) {
         return x > 0 && y > 0 && z > 0
                 && x <= ShipGeometry.MAX_SCAN_BOUNDS_SPAN
                 && y <= ShipGeometry.MAX_SCAN_BOUNDS_SPAN
@@ -277,7 +504,7 @@ public final class ShipyardStructureIO {
                 && (long) x * y * z <= ShipGeometry.MAX_SCAN_BOUNDS_CELLS;
     }
 
-    private static int countShipBlocks(ServerLevel level, ShipyardSavedData.Plot plot) {
+    static int countShipBlocks(ServerLevel level, ShipyardSavedData.Plot plot) {
         int count = 0;
         for (BlockPos pos : BlockPos.betweenClosed(plot.minX, plot.originY(), plot.minZ,
                 plot.maxX, plot.maxY, plot.maxZ)) {

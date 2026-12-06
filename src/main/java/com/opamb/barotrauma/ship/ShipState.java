@@ -109,6 +109,7 @@ public final class ShipState {
     /** 自动驾驶：朝声纳上标记的目标点逼近。 */
     private NavigationMode navigationMode = NavigationMode.MANUAL;
     private int settledChecks;
+    private int autopilotDirection;
     private Vec3 navigationAnchor;
     private double driveX;
     private double driveZ;
@@ -628,6 +629,7 @@ public final class ShipState {
         localEngines.clear();
         navigationMode = NavigationMode.MANUAL;
         settledChecks = 0;
+        autopilotDirection = 0;
         autopilotTarget = null;
         navigationAnchor = null;
         x = clamp(x, -1.0D, 1.0D);
@@ -739,6 +741,7 @@ public final class ShipState {
         manualPilot = null;
         navigationMode = hold ? NavigationMode.SETTLING : NavigationMode.MANUAL;
         settledChecks = 0;
+        autopilotDirection = 0;
         autopilotTarget = null;
         navigationAnchor = null;
         neutralizeControls();
@@ -757,6 +760,7 @@ public final class ShipState {
         navigationAnchor = Vec3.atCenterOf(target);
         navigationMode = NavigationMode.TRANSIT;
         settledChecks = 0;
+        autopilotDirection = 0;
     }
 
     public void clearAutopilotTarget() {
@@ -823,7 +827,8 @@ public final class ShipState {
         NavigationMotion.PhysicalCommand command = NavigationMotion.physical(
                 navigationAnchor.x - core.x, navigationAnchor.y - core.y, navigationAnchor.z - core.z,
                 velocity.x, velocity.y, velocity.z, ux, uz, 6.0D * Math.sqrt(power / 100.0D),
-                availableAcceleration, verticalAcceleration);
+                availableAcceleration, verticalAcceleration, autopilotDirection);
+        autopilotDirection = command.direction();
         updateStationKeeping(command.stopped() && Math.abs(engineAcceleration) < 0.02D
                 && Math.abs(yawRate) < 0.05D, 10);
         helmForward = (int) Math.signum(command.forward());
@@ -1175,6 +1180,7 @@ public final class ShipState {
         this.power = previous.power;
         navigationMode = previous.navigationMode;
         settledChecks = previous.settledChecks;
+        autopilotDirection = previous.autopilotDirection;
         navigationAnchor = previous.navigationAnchor;
         autopilotTarget = previous.autopilotTarget;
         driveX = previous.driveX;
@@ -1235,6 +1241,7 @@ public final class ShipState {
         next.power = power;
         next.navigationMode = navigationMode;
         next.settledChecks = settledChecks;
+        next.autopilotDirection = autopilotDirection;
         next.navigationAnchor = navigationAnchor;
         next.autopilotTarget = autopilotTarget;
         next.driveX = driveX;
@@ -1259,7 +1266,7 @@ public final class ShipState {
         double engineSupply = Math.max(0.0D, simulation().engineSupplyFactor());
         boolean terminalPowered = level.getBlockEntity(corePos) instanceof ShipCoreBlockEntity terminal
                 && terminal.condition() > 0.0D
-                && simulation().consumerVoltage(corePos) >= ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
+                && terminal.operatingVoltage(level, this, false) >= ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
         if (!terminalPowered || navigationMode == NavigationMode.BLOCKED) {
             pauseNavigation();
             physics.tickVector(dt, 0.0D, 0.0D, 0.0D, 0,

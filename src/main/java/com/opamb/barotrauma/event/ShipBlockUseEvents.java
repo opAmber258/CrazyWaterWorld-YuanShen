@@ -22,9 +22,12 @@ import com.opamb.barotrauma.block.TurretBlock;
 import com.opamb.barotrauma.item.WrenchItem;
 import com.opamb.barotrauma.network.ModNetwork;
 import com.opamb.barotrauma.network.ShipUseBlockPacket;
+import com.opamb.barotrauma.registry.ModBlocks;
+import com.opamb.barotrauma.ship.vs.VsBlockHit;
 import com.opamb.barotrauma.ship.vs.VsState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
@@ -60,6 +63,7 @@ public final class ShipBlockUseEvents {
      * 上下半块之间跳，所以不能按方块坐标去重。
      */
     private static boolean useHeldSent;
+    private static boolean crateUseHeld;
 
     private ShipBlockUseEvents() {
     }
@@ -69,6 +73,29 @@ public final class ShipBlockUseEvents {
         if (event.phase == TickEvent.Phase.END
                 && !Minecraft.getInstance().options.keyUse.isDown()) {
             useHeldSent = false;
+            crateUseHeld = false;
+        }
+    }
+
+    public static void beginUsePress() {
+        crateUseHeld = false;
+        useHeldSent = false;
+    }
+
+    public static void consumeCrateUsePress() {
+        crateUseHeld = Minecraft.getInstance().options.keyUse.isDown();
+    }
+
+    public static boolean crateUseHeld() {
+        return crateUseHeld && Minecraft.getInstance().options.keyUse.isDown();
+    }
+
+    /** Forge sends vanilla use-on even if the client event is canceled. The rack owns one request. */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onVanillaRackUse(PlayerInteractEvent.RightClickBlock event) {
+        if (!event.getLevel().isClientSide && event.getLevel().getBlockState(event.getPos()).is(ModBlocks.CRATE_SHELF.get())) {
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.CONSUME);
         }
     }
 
@@ -82,13 +109,15 @@ public final class ShipBlockUseEvents {
             return;
         }
         BlockPos pos = event.getPos();
-        if (pos.distSqr(player.blockPosition()) <= SHIPYARD_BLOCK_DISTANCE_SQR) {
-            // 普通世界/停靠状态的方块：交给原版。
+        BlockState state = player.level().getBlockState(pos);
+        boolean rack = state.is(ModBlocks.CRATE_SHELF.get());
+        if (rack) {
+            consumeCrateUsePress();
+        } else if (pos.distSqr(player.blockPosition()) <= SHIPYARD_BLOCK_DISTANCE_SQR) {
             return;
         }
-        BlockState state = player.level().getBlockState(pos);
         boolean dismantling = WrenchItem.isDismantling(player, event.getHand()) && WrenchItem.canTarget(state);
-        if (!dismantling && (!VsState.active() || !interactive(state))) {
+        if (!rack && !dismantling && (!VsState.active() || !interactive(state))) {
             // 船壳等非交互方块不拦：放置方块等操作仍走原版/VS2 路径。
             return;
         }
@@ -100,14 +129,14 @@ public final class ShipBlockUseEvents {
             return;
         }
         useHeldSent = useDown;
-        Vec3 hit = event.getHitVec().getLocation();
-        // 相对命中点用世界坐标的小数部分：船的偏航只影响水平面，Y 分层的
-        // 货架/机器面板读到的层高仍然正确。
-        double relX = hit.x - Math.floor(hit.x);
-        double relY = hit.y - Math.floor(hit.y);
-        double relZ = hit.z - Math.floor(hit.z);
-        ModNetwork.sendToServer(new ShipUseBlockPacket(pos, event.getFace(), event.getHand(),
-                relX, relY, relZ, hit));
+        Vec3 local = VsBlockHit.localLocation(Minecraft.getInstance().level, event.getHitVec());
+        if (local != null) {
+            // Exact far faces are at offset 1, and must not wrap around to 0.
+            Vec3 offset = local.subtract(Vec3.atLowerCornerOf(pos));
+            ModNetwork.sendToServer(new ShipUseBlockPacket(pos.immutable(), event.getFace(), event.getHand(),
+                    Mth.clamp(offset.x, 0.0D, 1.0D), Mth.clamp(offset.y, 0.0D, 1.0D),
+                    Mth.clamp(offset.z, 0.0D, 1.0D), event.getHitVec().getLocation()));
+        }
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.SUCCESS);
     }

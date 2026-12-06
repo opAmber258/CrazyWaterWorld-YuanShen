@@ -41,7 +41,7 @@ import net.minecraftforge.network.NetworkHooks;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 超级电容器：墙挂式储能设备。
+ * 超级电容器：落地式储能设备。
  *
  * <p>模型来自 {@code art/models/supercapacitor_20261118}，宽 1.5 格、高 1.4 格、
  * 厚 0.81 格，左右各探出 0.25 格；背面贴墙、正面朝外。屏幕按电量分 6 档
@@ -49,6 +49,9 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>和电池一样是船上的电力设备：放置/拆除要触发船体几何重扫，否则不会进
  * hull、也不会向电网报电量。</p>
+ *
+ * <p>碰撞箱/轮廓高 22 像素（1.375 格，2026-11-30 用户要求加高 6 像素），
+ * 与模型主体同高；模型底部支脚低于 0 的部分不参与碰撞。</p>
  */
 public class SupercapacitorBlock extends BaseEntityBlock {
 
@@ -59,16 +62,16 @@ public class SupercapacitorBlock extends BaseEntityBlock {
     /** 模型 x -4..20、y -0.399..22、z 3..16（16 单位/格），正面朝 -Z。 */
     private static final VoxelShape SHAPE_NORTH = Shapes.box(
             0.0D, 0.0D, 3.0D / 16.0D,
-            1.0D, 1.0D, 1.0D);
+            1.0D, 22.0D / 16.0D, 1.0D);
     private static final VoxelShape SHAPE_SOUTH = Shapes.box(
             0.0D, 0.0D, 0.0D,
-            1.0D, 1.0D, 13.0D / 16.0D);
+            1.0D, 22.0D / 16.0D, 13.0D / 16.0D);
     private static final VoxelShape SHAPE_EAST = Shapes.box(
             3.0D / 16.0D, 0.0D, 0.0D,
-            1.0D, 1.0D, 1.0D);
+            1.0D, 22.0D / 16.0D, 1.0D);
     private static final VoxelShape SHAPE_WEST = Shapes.box(
             0.0D, 0.0D, 0.0D,
-            13.0D / 16.0D, 1.0D, 1.0D);
+            13.0D / 16.0D, 22.0D / 16.0D, 1.0D);
 
     public SupercapacitorBlock(Properties properties) {
         super(properties);
@@ -84,6 +87,11 @@ public class SupercapacitorBlock extends BaseEntityBlock {
 
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
+        BlockPos floor = context.getClickedPos().below();
+        if (context.getClickedFace() != Direction.UP
+                || !context.getLevel().getBlockState(floor).isFaceSturdy(context.getLevel(), floor, Direction.UP)) {
+            return null;
+        }
         return defaultBlockState()
                 .setValue(FACING, context.getHorizontalDirection().getOpposite())
                 .setValue(CHARGE, 0);

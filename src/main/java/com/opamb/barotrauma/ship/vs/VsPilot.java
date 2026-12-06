@@ -14,6 +14,7 @@ import com.opamb.barotrauma.ship.MachineCount;
 import com.opamb.barotrauma.ship.ShipSimulation;
 import com.opamb.barotrauma.ship.ShipState;
 import com.opamb.barotrauma.world.OceanEnvironment;
+import com.opamb.barotrauma.world.DockingBay;
 import com.opamb.barotrauma.world.StarterSub;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -330,6 +331,11 @@ public final class VsPilot {
         }
     }
 
+    @Nullable
+    public static Vec3 shipPosition(ServerLevel level) {
+        return lastLevel == level ? shipPosition() : null;
+    }
+
     /**
      * 刚体中心到方块核心的偏移（装配时定下，随船平移不变）。
      * 传送到副本码头时用它把"核心应该落在哪"换算成 {@link #teleportShipTo} 要的船中心坐标。
@@ -410,11 +416,10 @@ public final class VsPilot {
                         coreBefore.x - 48.0D, coreBefore.y - 48.0D, coreBefore.z - 48.0D,
                         coreBefore.x + 48.0D, coreBefore.y + 48.0D, coreBefore.z + 48.0D);
                 for (net.minecraft.world.entity.item.ItemEntity item
-                        : level.getEntitiesOfClass(
-                                net.minecraft.world.entity.item.ItemEntity.class, area)) {
-                    if (!isInsideInterior(level, item.position())) {
-                        continue;
-                    }
+                        : com.opamb.barotrauma.event.CargoFollowEvents.looseItemsNear(level, area, live.getId())) {
+                    if (!com.opamb.barotrauma.event.CargoFollowEvents.isBoundTo(item, live.getId())
+                            && !isInsideInterior(level, item.position())) continue;
+                    com.opamb.barotrauma.event.CargoFollowEvents.bind(level, item, live.getId());
                     carried.add(item);
                     carriedOffsets.add(item.position().subtract(coreBefore));
                 }
@@ -429,8 +434,9 @@ public final class VsPilot {
                         continue;
                     }
                     Vec3 offset = carriedOffsets.get(i);
-                    item.setPos(coreAfter.x + offset.x, coreAfter.y + offset.y,
-                            coreAfter.z + offset.z);
+                    Vec3 destination = coreAfter.add(offset);
+                    level.getChunkAt(BlockPos.containing(destination));
+                    item.setPos(destination.x, destination.y, destination.z);
                     item.setDeltaMovement(Vec3.ZERO);
                     moved++;
                 }
@@ -723,7 +729,7 @@ public final class VsPilot {
      * <p>靠泊吸附会整体平移船，只有真在舱里的玩家/货物才跟着搬：站在哨站平台上、
      * 或者船外漂浮的箱子不能一起瞬移。</p>
      */
-    private static boolean isInsideInterior(Level level, Vec3 pos) {
+    public static boolean isInsideInterior(Level level, Vec3 pos) {
         if (ship == null || state == null || pos == null
                 || !(level instanceof ServerLevel)) {
             return false;
@@ -747,6 +753,13 @@ public final class VsPilot {
         // 破洞后重扫可能把整间房的 interior 清空：用过切破洞前确认过的舱内格兜底，
         // 否则靠泊吸附会把仍站在房间里的玩家/任务货留在大海里。
         return knownInteriorCells.contains(cell);
+    }
+
+    /** Test both feet and torso so a deck or ladder boundary does not exclude a rider. */
+    public static boolean isAboard(ServerLevel level, ServerPlayer player) {
+        return player.serverLevel() == level && lastLevel == level
+                && (isInsideInterior(level, player.position())
+                || isInsideInterior(level, player.getBoundingBox().getCenter()));
     }
 
     /**
@@ -1180,13 +1193,9 @@ public final class VsPilot {
                 if (ap != null && vel != null && helmPowered(state)) {
                     Vec3 forward = forwardWorld();
                     ServerShip live = view(level);
-                    Vec3 coreVelocity = vel;
                     double yawRate = 0.0D;
                     if (live != null) {
-                        var angular = live.getAngularVelocity();
-                        Vec3 omega = new Vec3(angular.x(), angular.y(), angular.z());
-                        yawRate = omega.y;
-                        coreVelocity = vel.add(omega.cross(ap.subtract(now)));
+                        yawRate = live.getAngularVelocity().y();
                     }
                     ShipSimulation simulation = state.simulation();
                     ShipSimulation.EngineCapacity available = simulation.engineCapacity(state.power());
@@ -1196,7 +1205,9 @@ public final class VsPilot {
                             thruster == null ? simulation.engineForceRaw() : thruster.engineForceRaw(),
                             DEFAULT_HELM_SKILL, state.engineMultiplier());
                     double lift = VsThruster.verticalAcceleration(state.buoyancyWaterRatio(), vel.y);
-                    state.autopilotStep(ap, coreVelocity, forward == null ? new Vec3(1.0D, 0.0D, 0.0D) : forward,
+                    // Brake translational drift. The steering controller already damps yaw;
+                    // feeding the core's own rotational sweep back as drift can sustain a turn.
+                    state.autopilotStep(ap, vel, forward == null ? new Vec3(1.0D, 0.0D, 0.0D) : forward,
                             braking, available.throttle(), pushing, lift, yawRate);
                 } else {
                     state.pauseNavigation();
@@ -2273,6 +2284,9 @@ public final class VsPilot {
                     .comparingInt((BlockPos p) -> p.getY()).thenComparingInt(p -> p.getX())
                     .thenComparingInt(p -> p.getZ())).toList()) {
                 if (!compartment.cells().contains(original.above())) continue;
+                BlockPos below = original.below();
+                BlockState floor = snapshot.get(below);
+                if (floor == null || !floor.isFaceSturdy(level, toYard(below), Direction.UP)) continue;
                 Vec3 center = toWorld(original);
                 if (!Double.isFinite(center.x) || !Double.isFinite(center.y) || !Double.isFinite(center.z)) {
                     continue;
@@ -2306,6 +2320,10 @@ public final class VsPilot {
     /** 把装配快照里的原坐标映射到船当前的世界坐标。 */
     private static Vec3 toWorld(BlockPos original) {
         return toWorld(Vec3.atCenterOf(original));
+    }
+
+    public static Vec3 assemblyPointToWorld(Vec3 point) {
+        return toWorld(point);
     }
 
     private static Vec3 toWorld(Vec3 original) {
@@ -2364,8 +2382,7 @@ public final class VsPilot {
         if (terminal == null || terminal.condition() <= 0.0D) {
             return false;
         }
-        BlockPos cell = toAssembly(terminal.getBlockPos());
-        return cell != null && control.simulation().consumerVoltage(cell)
+        return terminal.operatingVoltage(lastLevel, control, true)
                 >= com.opamb.barotrauma.blockentity.ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
     }
 
@@ -2686,7 +2703,7 @@ public final class VsPilot {
         ModNetwork.sendToAll(packet);
         // 船壳耐久和水平同步：同一套 anchor/坐标空间，客户端用同一个 render 变换映射。
         ModNetwork.sendToAll(ShipHullDamagePacket.build(st, shipId, true,
-                (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z));
+                (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z, packet.dimension()));
         if (++waterStateLogCounter % 60L == 0L) {
             LOGGER.info("[vs] 水面同步：船 {}｜密闭舱 {}｜连海 {}｜连海水 {} 单位｜进水 {}%",
                     shipId, st.compartments().size(), st.geometry().openPockets().size(),
@@ -2702,7 +2719,8 @@ public final class VsPilot {
         }
         long shipId = ship != null ? ship.getId() : -1L;
         ModNetwork.sendToAll(ShipHullDamagePacket.build(st, shipId, true,
-                (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z));
+                (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z,
+                lastLevel == null ? "" : lastLevel.dimension().location().toString()));
     }
 
     /** 装船成功后登记到 {@link VsState}，让方块那一套知道要停手。 */
@@ -3149,6 +3167,15 @@ public final class VsPilot {
      * @param force 调试命令用：不做距离判定、不吸附码头，按当前位置拆回。
      */
     public static String dock(ServerLevel level, boolean force) {
+        return dock(level, force, null);
+    }
+
+    /** 验收指令指定当前航次入口，跳过距离检查，仍走普通站区转场与结算。 */
+    public static String dockAtCampaignEntrance(ServerLevel level, DockingBay.Site entrance) {
+        return dock(level, false, entrance);
+    }
+
+    private static String dock(ServerLevel level, boolean force, @Nullable DockingBay.Site entrance) {
         if (ship == null) {
             return "现在没有物理船";
         }
@@ -3191,7 +3218,7 @@ public final class VsPilot {
             // 不再用固定 32 格球预先排除：核心扫描是每轴 24 格的立方体，
             // 斜角舱室里的玩家距离可能超过 32。直接按“是否真在舱内”判断。
             for (ServerPlayer candidate : level.players()) {
-                if (candidate.level() == level && isInsideInterior(level, candidate.position())) {
+                if (isAboard(level, candidate)) {
                     riders.add(candidate);
                 }
             }
@@ -3199,51 +3226,52 @@ public final class VsPilot {
                     oldCoreWorld.x - 48.0D, oldCoreWorld.y - 48.0D, oldCoreWorld.z - 48.0D,
                     oldCoreWorld.x + 48.0D, oldCoreWorld.y + 48.0D, oldCoreWorld.z + 48.0D);
             for (net.minecraft.world.entity.item.ItemEntity item
-                    : level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area)) {
-                if (isInsideInterior(level, item.position())) {
+                    : com.opamb.barotrauma.event.CargoFollowEvents.looseItemsNear(level, area, live.getId())) {
+                if (com.opamb.barotrauma.event.CargoFollowEvents.isBoundTo(item, live.getId())
+                        || isInsideInterior(level, item.position())) {
                     pinnedCargo.add(item);
                 }
             }
         }
         // 0) 靠泊判定：必须把船开到某个哨站对接口附近；靠泊时吸附到码头标准位。
-        com.opamb.barotrauma.world.DockingBay.Site dockSite = null;
-        com.opamb.barotrauma.world.DockingBay.Site berth = null;
+        DockingBay.Site dockSite = entrance;
+        DockingBay.Site berth = null;
         if (!force) {
-            BlockPos currentCore = oldCore == null ? null : oldCore.offset(dx, dy, dz);
-            if (currentCore == null || oldCoreWorld == null) {
-                return "不知道船核心在哪，无法判断靠泊位置";
+            if (oldCore == null) return "找不到船核心，无法恢复泊位";
+            if (dockSite == null) {
+                // 普通对接使用旋转后的真实核心坐标，否则偏航时距离会算错。
+                BlockPos checkCore = BlockPos.containing(oldCoreWorld);
+                dockSite = DockingBay.siteAt(checkCore.getX(), checkCore.getZ());
+                if (dockSite == null) {
+                    return "离哨站太远：把船开到哨站对接口附近再靠泊";
+                }
+                BlockPos entranceCore = DockingBay.dockCore(dockSite, StarterSub.layout(level));
+                double horizontal = Math.hypot(checkCore.getX() - entranceCore.getX(),
+                        checkCore.getZ() - entranceCore.getZ());
+                if (horizontal > 16.0D || Math.abs(checkCore.getY() - entranceCore.getY()) > 6) {
+                    return String.format(Locale.ROOT,
+                            "离对接口太远（水平 %.1f 格 / 高度差 %d 格），开到对接口 16 格内再靠泊",
+                            horizontal, Math.abs(checkCore.getY() - entranceCore.getY()));
+                }
             }
-            // 站点查找/距离检查必须用旋转后的真实核心位置：偏航 180° 时
-            // “未旋转核心 + 平移”与真实位置能差 2·cu，实际已经贴到对接口也会被判太远。
-            BlockPos checkCore = BlockPos.containing(oldCoreWorld);
-            dockSite = com.opamb.barotrauma.world.DockingBay.siteAt(checkCore.getX(), checkCore.getZ());
-            if (dockSite == null || !com.opamb.barotrauma.world.DockingBay.hasBerth(level, dockSite)) {
-                return "离哨站太远：把船开到哨站对接口附近再靠泊";
-            }
-            BlockPos dockCore = com.opamb.barotrauma.world.DockingBay.dockCore(
-                    dockSite, StarterSub.layout(level));
-            double horizontal = Math.hypot(checkCore.getX() - dockCore.getX(),
-                    checkCore.getZ() - dockCore.getZ());
-            if (horizontal > 16.0D || Math.abs(checkCore.getY() - dockCore.getY()) > 6) {
-                return String.format(Locale.ROOT,
-                        "离对接口太远（水平 %.1f 格 / 高度差 %d 格），开到对接口 16 格内再靠泊",
-                        horizontal, Math.abs(checkCore.getY() - dockCore.getY()));
+            level.getChunkAt(dockSite.at(level, 0, -68, 0));
+            if (!com.opamb.barotrauma.world.DockingBay.hasBerth(level, dockSite)) {
+                return "当前入口的对接设施未就绪";
             }
             berth = com.opamb.barotrauma.campaign.CampaignManager.transferDock(level, dockSite);
             if (!berth.equals(dockSite)) {
-                if (!com.opamb.barotrauma.campaign.CampaignManager.crewAboard(level)) {
-                    return "还有船员未登艇";
+                if (!com.opamb.barotrauma.campaign.CampaignManager.canFinishPassage(level, dockSite)) {
+                    return "需要有存活船员在潜艇或对接哨站内";
                 }
                 com.opamb.barotrauma.world.MissionInstance.preloadNear(level, berth.at(0, -72, 0), 2);
                 com.opamb.barotrauma.world.DockingBay.ensureStationHatch(level, berth);
                 if (!com.opamb.barotrauma.world.DockingBay.hasBerth(level, berth)) {
                     return "站区的对接设施未就绪";
                 }
-                dockCore = com.opamb.barotrauma.world.DockingBay.dockCore(
-                        berth, StarterSub.layout(level));
             } else if (com.opamb.barotrauma.world.CampaignLevels.isEntrance(dockSite)) {
                 return "这个入口不属于当前航次";
             }
+            BlockPos dockCore = DockingBay.dockCore(berth, StarterSub.layout(level));
             dx = dockCore.getX() - oldCore.getX();
             dy = dockCore.getY() - oldCore.getY();
             dz = dockCore.getZ() - oldCore.getZ();

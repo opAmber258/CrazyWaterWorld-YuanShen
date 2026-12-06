@@ -34,8 +34,10 @@ public class CoilgunBlock extends TurretBlock {
     private static final double PITCH_FORWARD = 1.68 / 16;
     private static final double MUZZLE_HEIGHT = 5.04 / 16;
     private static final double MUZZLE_FORWARD = 71.68 / 16;
+    // The raised pivot gives the barrel room to aim back toward the mounting plane.
+    private static final float PITCH_TOWARD_MOUNT = 20.0F;
     private static final TurretSpec SPEC = new TurretSpec(5, 5, 0.5, PITCH_HEIGHT, 0.5,
-            MUZZLE_FORWARD, 3.55, -2.55, -89, 0, 0, 89, -80, 80);
+            MUZZLE_FORWARD, 3.55, -2.55, -89, PITCH_TOWARD_MOUNT, -PITCH_TOWARD_MOUNT, 89, -80, 80);
     private static final ThreadLocal<Boolean> REMOVING = ThreadLocal.withInitial(() -> false);
 
     public CoilgunBlock(Properties properties) {

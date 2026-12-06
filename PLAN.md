@@ -1,5 +1,103 @@
 # 深海环境开发计划（M1）
 
+## 2026-11-30 海图与航线生成
+
+- 原作参考版本 1.15.33.2（Steam build 26920098）。已核对本机 XML、同版 DLL 的地图和航段构造以及官方 Wiki，见[海图生成任务记录](docs/CAMPAIGN_MAP_GENERATION.md)。
+- 新档从 Minecraft 数值种子生成六带海图，保存节点、浮点难度、航段种子、预设、宽度和锁定状态，客户端由协议 57 接收。旧图保留历史海域槽位，抵达另一端后记无向边通过。原作低敌意样本 126 个地点和 196 条边已逐项对照，种子 20261130 的迷宫可由自动测试触发。正常客户端的完整航行结果见任务记录。
+
+## 2026-11-30 首航死亡界面回归
+
+- 原作 1.15.33.2（Steam buildid 26920098）。同版 `SinglePlayerCampaign.UpdateGameModeSpecific` 在哨站和航行关共用最后一名船员死亡后的 5 秒等待和「离开 / 加载游戏」。`RoundSummary.CreateCharacterElement` 的船员条目每隔 0.25 秒入场，每行淡入 0.15 秒。
+- 结算框出现后按原作时序淡入船员条目，单人死因随第一行出现。联机把等待信息放在深度表下方，聊天打开时在界面渲染后画倒计时。驻站、航行和聊天的复测步骤写入 [首航回归](docs/FIRST_VOYAGE.md#死亡与复活验收)。
+- 实机反馈指出单人框体仍瞬间出现。哨站与航行关共用的单人结算现在对遮罩、框体、文字和按钮应用 1 秒淡入，保留 5 秒团灭计时及船员行的入场顺序。
+
+## 2026-11-30 首航死亡流程还原
+
+- 原作参考版本 1.15.33.2（Steam buildid 26920098）。使用同版客户端与专用服程序集反编译，并核对本机中英文本地化。经确认按死亡行为表实施，AI 控制权交接延期。
+- 单人团灭由服务端计时，约 5 秒进入结算。「离开」回标题，「加载游戏」才恢复快照。联机死亡提示保留 1 秒延迟和分段淡入。「立即重生」提交队列，「我会等待」等待转场。C 打开船员列表，定位队友镜头及按艇速跟随。F8 和回艇传送入口已移除。
+- 服务端应用轮次中、轮次间及永久死亡模式，达到 60 秒轮次年龄和队列比例后开始重生倒计时。多人无人能行动约 120 秒结束本轮，终止旧航次的推进。局域网房主有快照加载入口。校验、解锁检查和安装失败回滚保护世界文件，Forge 服务端设置与铁人死亡标记跨读档保留。
+- 未完成分支包括专用服从大厅重载战役、原作可变团灭时限、复活穿梭艇、岗位技能损失和人物重建。AI 延期影响单人控制幸存船员及多人永久死亡接管。多人死亡分层绘制当前使用模组现有背景。常规双客户端与 UI 验收按 [首航死亡验收](docs/FIRST_VOYAGE.md#死亡与复活验收) 由用户进行。
+
+- 自动验证通过 507 项 JUnit、31 项必需 Forge GameTest 和离线构建。Forge 测试覆盖请求排队、撤回和仍有存活玩家时的首航转场。联机真实客户端与单人界面留给正常玩法验收。
+
+## 2026-11-30 单人团灭读档和原作译文
+
+- 原作 [SinglePlayerCampaign](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/GameSession/GameModes/SinglePlayerCampaign.cs) 首次开始战役会保存，成功转场后保存，团灭结算取消继续并提供离开和加载游戏。现有模组在线自动存档会覆盖当前世界，因此增加单人战役快照，初始驻站保存、首次离港前兜底，完成转场结算后更新。加载将恢复整份世界，包括船、货、任务、钱包和玩家。退出时有快照也保留上次成功的战役进度。
+- 本机原作 `Content/Texts/SimplifiedChinese/SimplifiedChineseVanilla.xml` 核对到「冰洋吞没了[sub]及其全体船员。」「船员状态」「已死亡」「加载游戏」「离开」「拥抱深渊…」「我会等待」「立即重生」。单人保留 5 秒团灭等待并缩小弹框，叠层和面板逐渐淡入，退出或加载前淡出。旧存档若已阵亡或正在航行且没有快照，实际没有可恢复的历史点。
+
+- 中英文各 9 条译文逐项与本机原作校对。最终 `build --offline` 通过 501 项单测，包含整个存档恢复、旧世界保留和错误快照保护。独立 `runGameTestServer` 日志留有「WipeTest2 在当前潜艇复活」和「All 31 required tests passed」。常规客户端日志的「Dev被杀死了」来自上一轮；本轮单人读档按钮、画面和进游戏后恢复由用户验收。
+
+## 2026-11-30 死亡画面与单人团灭面板
+
+- [原作 Character](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/Characters/Character.cs#L540-L568) 在联网角色阵亡时解除镜头跟随并锁住平移 2 秒。[RespawnManager](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/Networking/RespawnManager.cs#L31-L37) 默认等待 1 秒；[DeathPrompt](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/GUI/DeathPrompt.cs) 的背景和头盔前景用 5 秒淡入，前景 25 秒脉动。中央框和标题用 1 秒淡入，死因晚 2 秒出现，横排决定按钮晚 4 秒出现。本机 Content/UI/style.xml 确认背景和前景分别取自两张贴图。
+- [原作 SinglePlayerCampaign](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/GameSession/GameModes/SinglePlayerCampaign.cs) 在全体船员死亡后等 5 秒，显示 [RoundSummary](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaClient/ClientSource/GameSession/RoundSummary.cs) 的船员结算，提供载入前一存档和退出。模组以自身场景和独立绘制的叠层表现淡入，保留当前世界的旁观玩法。当前世界的自动存档没有离港前快照，单人面板使用继续观战和保存退出。
+
+- 498 项 JUnit 和 31 项必需 GameTest 通过。隔离专用服客户端逐帧观察到标题、死因、横排按钮依次淡入，点击观战后用 F8 打开面板复活，服务端记下「Dev 死亡后进入旁观」「Dev 在当前潜艇复活」。隔离单人档看到「全体船员阵亡」，验证了观战、F8、回艇，以及保存退出到标题界面。单人日志记录「[CHAT] Dev被杀死了」和「All dimensions are saved」。
+
+## 2026-11-30 战役死亡与观战
+
+- 本机原作 `Content/Texts/English/EnglishVanilla.xml` 的 `deathprompt.respawnnow`、`respawnquestionpromptnoloss` 和 `deathprompt.takeoverbot` 分别对应立即复活、选择等待和接管机器人。[原作更新记录](https://barotraumagame.com/wiki/Version_History/Alpha)说明多人可选择途中复活或等下一轮，[开发者公告](https://store.steampowered.com/news/posts/?appids=602960&enddate=1724836059&feed=steam_community_announcements)区分了接管机器人和旁观。
+- 本模组单人死亡进入旁观，多人可立即在当前潜艇复活或继续观战；观战面板也能返回潜艇查看。取消因死亡触发的拖船和合同回滚。
+- 独立 GameTest 的两名测试船员均进入旁观。测试核对船、合同、货物和余额在航段内保留，日志记录「WipeTest2 在当前潜艇复活」。`build --offline` 与 31 项必需 GameTest 通过。
+- 单机测试存档实际观察到死亡后进入旁观，F8 打开面板且按钮返回潜艇。本机专用服实际测试了阵亡弹窗、点击观战、F8 重新打开和立即复活。服务端日志记录「Dev 死亡后进入旁观」及「Dev 在当前潜艇复活」。
+
+## 2026-11-29 战役首航 0→1
+
+- [原作 Campaign](https://barotraumagame.com/wiki/Campaign) 记录前哨站 NPC 发任务和航段间的战役进度。[原作 Game Modes](https://barotraumagame.com/wiki/Game_Modes) 将货运目标定义为携货抵达关卡末端。[服务器设置](https://barotraumagame.com/wiki/Serversettings.xml?view=1) 支持在目的站靠泊结束航段。
+- 模组沿用站务员、海图和实体泊位。首航团灭采用原站拖回规则，保留船体损伤、一般货物和已扣款的共享钱包，取消本趟委托。正常重启沿用 VS2 认领记录继续航行。
+- 服务端回归使用新测试存档。购物散货经过连续转场、带货折返和 B 站靠泊仍随船，日志确认「离线持有者 … 的任务 #1 结算：true · 货物 8/8 箱」。团灭回归日志为「结束航程 1 → 0，进入节点 1（站区=true）」，测试同时核对钱包、合同释放和泊位船芯。
+- `build --offline` 通过 498 项单测。Forge GameTest 输出 `All 31 required tests passed :)`。服务端实体测试直接移动潜艇来覆盖各个泊位。客户端旧日志只有节点 0 的 `AT_NODE` 状态，本轮双客户端操舵尚未验收。
+- 独立测试服在首航离开入口约 64 格时正常停服。重启日志先记录「认领结果：船=true 耐久记录=2」，后记录目的站「货物 8/8 箱」及「PASS 首航存档恢复及到站结算」。
+
+## 2026-11-28 普通锤头煞
+
+- 沿用仓库 20261125 成品的几何、贴图与两套游动动画。服务端在空气海域负责运动、碰撞、目标感知、攻击与尸体战利品。
+- 原作 1.15.33.2 的物种、游动、部位护甲、攻击及航线规则以游戏安装中的 Hammerhead XML 和战役事件表为准。保留进阶寒冷深穴的原作权重，用召唤命令验收。
+- `Caverns2` 的三次事件分别在 25%／3 分钟、50%／10 分钟、75%／30 分钟后可触发。锤头煞的分支各占 10%，未实装生物仍占原权重。同一航次存档保留结果，港口与教程不刷。在航线前方的已加载区块寻找安全点。
+- 3D 部位命中用近似碰撞体。撞击复用船的直接损伤、局部冲击与舰内伤病接口。死亡以模型侧翻下沉表现，右键尸体领取自愈囊泡，以及异星血浆（75%）或锤头煞肋排（25%）。原作部位关节布娃娃与专用音效留待独立资源。
+- 验证：495 项 JUnit 通过，GeckoLib 4.8.4 成功烘焙 19 骨骼、149 个体块和两条游动动画。隔离世界中，召唤命令、炮弹头部减伤、尸体单次拾取、撞方块船后撤，以及墙后目标遮挡均通过。19 项 GameTest 中只有既有的感应门手动开启测试失败。客户端画面和航行中 VS2 实船遭遇待验。
+
+### 游泳转向复核
+
+- 原作游泳配置慢速 8 m/s、快速 12 m/s，均启用 `RotateTowardsMovement`，`SteerTorque` 为 40。控制器根据移动方向给碰撞体施加转向力矩，对背向移动的速度响应降权。物理体预测当前位置在下一小步转到的角度，按余下角差施力，并对角速度加阻尼。撞船配置为 `FallBack`，沿反向撤离并避障。[官方 Wiki](https://barotraumagame.com/wiki/Hammerhead) · [游泳动画控制器](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/Animation/FishAnimController.cs#L468-L592) · [转向力矩](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Physics/PhysicsBody.cs#L1023-L1046) · [撤离](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/AI/EnemyAIController.cs#L3056-L3085)
+- 旧版模组每刻偏航最多 8°、俯仰最多 6°，超过上限的角差每刻以相同速度收敛。3D 版在偏航和俯仰各自近似原作碰撞体的惯性，视线与游动速度分别向目标航向过渡。退路规划、全身扫掠和两段已有骨骼游动继续使用上一轮的实现。实船客户端日志记录 21:18:41 与 21:18:45 召唤锤头煞，日志不记录转角，另用测试捕捉逐刻转角。
+- 定向回归在旧代码上测得连续 17 刻每刻偏航 8°。新版按角差、角速度和阻尼转向。背向目标时减小推进，转到大致同向再恢复，快速动画在实际速度超过巡游速度后启用。回归也发现，从鼻尖额外计算一次瞄准角度会让近距离侧偏的目标漏判。鼻撞保留一格接触距离和视线遮挡，去掉鼻尖处多余的方向限制。船壳冲撞继续检查前向对准和实际接触。
+- 构建与 495 项 JUnit 通过。隔离世界 GameTest 通过 21／22 项，覆盖掉头先加速再减速、背向减推力、尾部转身不扫进墙、轻微侧偏仍可鼻撞、隔石墙无伤、狭窄船头撞后脱困。唯一失败仍是既有感应门测试 `sensordoorcanopenmanuallyoutsiderange`，第 82 刻实际门状态为开启。客户端观感未实机验收。
+
+### 游泳移速复核
+
+- 通读 `HammerheadEntity` 的索敌、攻击、运动、存档、碰撞调用、受伤和动画同步。旧版正常游动把巡游意图归一化，除了掉头折减只有 8、12 m/s 两档，复杂撤离的第一步直接按 8 m/s 平移。角色移速来自服务端移动量，客户端旧版同步的只是一字节动画档位。
+- 原作沿 `EnemyAIController` → `SteeringManager` → `Character.ApplyMovementLimits` → `FishAnimController` → 碰撞体更新。闲游取合成转向向量长度，普通攻击状态可用快游，冷却且 `FullSpeedAfterAttack=False` 时用慢速。原作慢速／快速配置 8／12 m/s。鱼类每个 60 Hz 物理步以 0.5 追随目标速度，背对行进方向时系数按点积缩至 0.01–0.1。布娃娃还能受水阻、肢体攻击脉冲和状态限制，原作未配置周期性的躯干冲刺推力。[AI 速度与闲游](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/AI/EnemyAIController.cs#L863-L895) · [速度合成](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/AI/EnemyAIController.cs#L1137-L1155) · [原作速度过渡](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/Animation/FishAnimController.cs#L469-L491)
+- 普通锤头煞鼻撞舱壁后 `FallBack`，鼻撞生物后 `FollowThroughUntilCanAttack`（次冷却 2 秒），爪击 `PursueIfCanAttack`（次冷却 1 秒）。三维版保留有界游荡和全身扫掠及脱困路径，以巡游向量、攻击及冷却状态选择目标速度。将 3 个参考物理步合为一刻的速度响应，脱困沿已验证的方向平滑提速。快速动画在实际速度超过两档中点 10 m/s 时使用。[攻击冷却分支](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/AI/EnemyAIController.cs#L1582-L1718)
+- 回归旧版撤离连续 18 刻为 0.4 格／刻。新版第一步低于 0.38，第四步超过 0.39，原有撞船和狭窄船头脱困回归均通过。构建与 495 项 JUnit 通过。隔离世界 GameTest 通过 21／22 项，仍只有既有感应门测试失败。未检查客户端画面。
+
+### 2026-11-28 客户端复验
+
+- 在用户已打开的单人客户端恢复游戏后，观察到一只锤头煞快速游出画面，另一只始终以同一姿态抵在侧舷。只读检查保存的实体与方块数据，贴船实体满血，速度为零，中心 Z = -11.05，锤头包围盒向前延伸 5.17 格，穿过 Z = -10 和 -9 的两层装甲。另一只的保存速度约 0.600 格／刻，与 Wiki 标注的快速游动 12 m/s 一致。在当前模组中按一格一米换算，保留原作 8／12 m/s。[官方 Wiki](https://barotraumagame.com/wiki/Hammerhead)
+- 原作碰撞体、头、躯干和尾部独立受力转向。模组复用整身扫掠碰撞，旧逻辑只有完全无重叠的撤退采样点才可接受，第一步仍部分重叠时全路线必然失败。撤出重叠时只允许消除已有接触，并在扫掠转身有余量后把退让与转向接起来。[原作 FishAnimController](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/Animation/FishAnimController.cs#L518-L581)
+
+- 用当前代码打开原存档副本，在原坐标重现装甲重叠。探针逐刻采样，第 12 刻后退 2.74 格，第 21 刻后退 6.34 格并转至 59°，第 39 刻后退 15.32 格、转至 177°、达到 0.600 格／刻。客户端观察到锤头退离装甲并在后撤期间转向外海。撤退至少移动 2 格才尝试转动，这是模组按三维模型尾部扫掠留出的安全距离。
+- 旧版两项回归均失败，修复后，包括原地重叠脱困和后撤中转向的 6 项锤头煞 GameTest 通过。全部 495 项 JUnit 通过。隔离 GameTest 总计 22／23，仍只有既有感应门测试失败。
+
+### 2026-11-28 原作冲撞录像对照
+
+- 用户录像中约 7.75 秒和 22.3 秒是两次活体撞击。头先改变方向，中心轨迹沿船底往侧面再向外海弯，尾段落后。约 16–21 秒船首旁静止的是尸体。原作 FishAnimController 分别施加转向力矩，EnemyAIController 将普通撞击回撤与专门的倒游分开。[原作鱼类动画](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/Animation/FishAnimController.cs#L518-L581) · [原作攻击恢复](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/AI/EnemyAIController.cs#L1637-L1720)
+- 模组以接触面为参考，使健康活体先向侧面摆开再转向外海。三维环境每步复核扫掠碰撞，保留狭窄地带和已有重叠时的脱困。游戏模型在原有泳姿之上叠加头、前尾和后尾转向，按同一组角度检查扫掠。
+- 用户复验指出靠近船壳时缺少最后的加速和撞击衔接。核对本机 1.15.33.2 的普通锤头煞配置，结构冲撞从锤头的 2 米攻击范围触发，伤害范围 1.5 米，持续 0.25 秒，向头和躯干反复施加质量乘 10 的冲量，根部额外冲量为零；命中立即设置冷却，随后进入避障回撤。此前模组在远处就给 12 m/s，按一步预测提前结算伤害，再等 5 刻退出攻击。三维移植使用 8 → 12 m/s 的近距冲刺和分步接触判定，命中后的下一刻沿船壳方向离开。[原作攻击驱动](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/AI/EnemyAIController.cs#L1697-L1747) · [原作部位冲量与命中冷却](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/Limb.cs#L1220-L1327)
+- 存档副本出现过斜撞时锤面边缘先撞到装甲、中轴射线没有及时确认，结果走直退脱困。加入锤面包围盒接触检查后，同一坐标确认撞后沿壳。沿壳段取 5 格，之后以 8 格曲线逐渐转回外海，这两个距离是三维模组按录像节奏选的。客户端探针在第 16、21 刻测得 0.400、0.561 格／刻；第 23–36 刻沿壳移动 5.01 格，离壳方向增加 1.10 格；第 40–60 刻离壳位移逐渐占主导，朝向从约 109° 过渡到 169°。
+- Geo 资源保留 149 个几何体和两段现有泳姿，仅添加 3 个转向骨骼。GeckoLib 4.8.4 载入 22 个骨骼，模型边界采样核对尾端转向包围盒附加量。回归检查斜撞、撞后下一刻侧移、保持贴壳方向再外转、头尾相位、撞后脱困及尾端扫掠。
+
+### 2026-11-28 普通锤头煞撞船行为复核
+
+- 官方 Wiki 记录撞击外壳和 8／12 m/s 的普通游速。安装版 1.15.33.2 的 `Hammerhead.xml` 将门及墙设为 `Attack`。原作 AI 在这个状态下只要未冷却就选快游，进入 `HammerheadDefaultRagdoll.xml` 的 2 米结构攻击范围后再向头和躯干施加冲量。配置另外给出 1.5 米伤害范围、0.25 秒持续和 10 秒冷却（±10%）。源码没有贴壳游一段才提速的阶段。[官方 Wiki](https://barotraumagame.com/wiki/Hammerhead#Attacks) · [攻击状态速度](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/AI/EnemyAIController.cs#L873-L882) · [攻击冲量](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/Limb.cs#L1279-L1314)
+- 结构攻击命中后设置冷却，配置为 `FallBack`、`Reverse=False`、`FullSpeedAfterAttack=False`。控制器沿攻击方向的反向撤离并避障，鱼身向运动方向逐步转动。只有撞生物的鼻撞配置为 `FollowThroughUntilCanAttack`。录像里的斜撞后拐弯与碰撞余速、回撤转向一致。此前模组的固定 5 格贴壳加 8 格外转是录像拟合。[命中冷却](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/Limb.cs#L1355-L1356) · [回撤与避障](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/AI/EnemyAIController.cs#L3061-L3082) · [鱼身转向](https://github.com/FakeFishGames/Barotrauma/blob/master/Barotrauma/BarotraumaShared/SharedSource/Characters/Animation/FishAnimController.cs#L468-L592)
+- 三维模组以 12 格／秒追船，短冲刺把肢体冲量近似为整体推进，取 14.4 格／秒的速度上限。伤害仍由扫掠接触触发。撞后去掉朝向船壳的速度分量，沿反向撤离并按实际运动转向。空间不足时复用全身扫掠和局部脱困。
+- 隔离 GameTest 第一次复测在狭窄船头走到了后方石墙前，转身空间不足。撞击时增加 2 格退路预查，最终 7 项锤头煞 GameTest 全通过，覆盖斜撞后下一刻离壳、侧向余速逐渐转为离壳运动、头尾分段转向和狭窄船头改道。23:28:19 服务端日志记录 `23 GAME TESTS COMPLETE`，22 项通过，唯一失败仍为既有感应门用例 `sensordoorcanopenmanuallyoutsiderange`。离线构建通过，495 项 JUnit 通过。本轮客户端日志无新增 `[CHAT]`。客户端观感与航行中的 VS2 实船待实测。
+
+- 按 22-32-43 录像调整了上述参数。鼻尖最远距壳 12 格开始助跑，每刻增加 0.065 格／刻，上限 23 格／秒。撞后同时给出切向和离壳速度，再逐刻向外游开。正面入射时沿身体侧向转出。隔离服务端按逐刻坐标验证正撞、斜撞的助跑和弧线，8 项锤头煞回归全部通过。全套 GameTest 23／24，通过 495 项 JUnit，客户端镜头待复核。首次 GameTest 使用了开发服务端测试世界，最终复测使用临时世界。
+
+- 复核原版攻击态快游与结构破口。模组恢复 12 格／秒追船，距壳 2 格触发一次末端冲量；本击打穿时在持续扫掠下最多再前冲三刻。三节尾骨按原版关节连接与纵向间距映射，快慢摆幅分开；服务端同步实际可通过的尾姿。隔离 GameTest 24／25（9 项锤头煞全部通过，剩余为既有感应门），495 项 JUnit 通过。Blockbench 原生重开并渲染两段循环，航行中 VS2 船体的客户端画面未复测。
+
 ## 2026-11-24 手电筒与舱灯
 
 - **深海照明基调**：无光区域按纯黑处理，真灯仍照亮表面；水面、雾、悬浮颗粒不能在无光处自行显色。`LightTextureMixin` 在深海忽略亮度滑杆、固定最低伽马，光图只留一个码值供 16 位场景捕获材质色，合成时扣除该底色。

@@ -143,6 +143,18 @@ public class CabinetBlockEntity extends BlockEntity implements Container, MenuPr
 
     // ------------------------------------------------------------------ 货架
 
+    /** Resolve an occupied tier deterministically. Ties favor the lower tier. */
+    public int cratePickupSlot(int aimedTier, boolean fromTop) {
+        int closest = -1;
+        for (int slot = 0; slot < items.size(); slot++) {
+            if (!TwoHanded.is(items.get(slot))) continue;
+            if (fromTop || closest < 0 || Math.abs(slot - aimedTier) < Math.abs(closest - aimedTier)) {
+                closest = slot;
+            }
+        }
+        return closest;
+    }
+
     /** 货架上第一个空层，没有空层返回 -1。 */
     public int firstEmptyCrateSlot() {
         for (int i = 0; i < items.size(); i++) {

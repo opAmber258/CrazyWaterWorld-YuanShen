@@ -45,6 +45,43 @@ public final class MissionSavedData extends SavedData {
      * 生成自己的委托实例，这里用模板 + 站点报价来近似）。
      */
     private final Map<Integer, Map<Integer, Integer>> offers = new LinkedHashMap<>();
+    private final Map<Long, Integer> remainingOfferSteps = new HashMap<>();
+    private static final int OFFER_LIFETIME = 3;
+    private int nextContractSerial = 1;
+
+    private static long offerKey(int origin, int missionId) {
+        return ((long) origin << 32) | Integer.toUnsignedLong(missionId);
+    }
+
+    /** 当前航次所在站和已接合同保留其有效期，其他随机报价按世界步过期。 */
+    public void progressOffers(int roundOrigin, int steps) {
+        if (steps <= 0) return;
+        boolean changed = false;
+        for (var station = offers.entrySet().iterator(); station.hasNext(); ) {
+            var entry = station.next();
+            int origin = entry.getKey();
+            if (origin == roundOrigin) continue;
+            for (var ids = entry.getValue().keySet().iterator(); ids.hasNext(); ) {
+                int id = ids.next();
+                Mission mission = missions.get(id);
+                if (mission != null && mission.isTaken() && mission.originNode() == origin) continue;
+                long key = offerKey(origin, id);
+                int lifetime = remainingOfferSteps.getOrDefault(key, OFFER_LIFETIME);
+                if (lifetime == Integer.MAX_VALUE) continue;
+                int left = lifetime - steps;
+                if (left > 0) {
+                    remainingOfferSteps.put(key, left);
+                } else {
+                    ids.remove();
+                    remainingOfferSteps.remove(key);
+                    if (Mission.contractSerial(id) > 0) missions.remove(id);
+                }
+                changed = true;
+            }
+            if (entry.getValue().isEmpty()) station.remove();
+        }
+        if (changed) setDirty();
+    }
     /** 本轮访问已经发过任务的站点（离站时清掉，重新靠泊会补发新委托）。 */
     private final java.util.Set<Integer> visited = new java.util.HashSet<>();
     /** 旧版按玩家保存的余额；迁移进共享钱包后清空。 */
@@ -194,18 +231,45 @@ public final class MissionSavedData extends SavedData {
     }
 
     public List<Integer> grantBatch(int node, List<Integer> destinations, int limit) {
+        return grantBatch(node, destinations, limit, (mission, destination) -> true, false);
+    }
+
+    public List<Integer> grantStationEvents(int node, List<Integer> destinations, int limit,
+                                            java.util.function.BiPredicate<Mission, Integer> allowed) {
+        return grantBatch(node, destinations, limit, allowed, true);
+    }
+
+    /** Publish the specific template selected by a station event. */
+    public int publishStationOffer(int node, int templateId, int destination, boolean expires) {
+        Mission template = missions.get(templateId);
+        if (template == null || Mission.contractSerial(templateId) != 0) return -1;
+        Map<Integer, Integer> stationOffers = offers.computeIfAbsent(node, key -> new LinkedHashMap<>());
+        if (stationOffers.keySet().stream().anyMatch(id -> Mission.templateId(id) == templateId)) return -1;
+        int contractId = Mission.contractId(nextContractSerial++, templateId);
+        Mission offer = template.instantiate(contractId);
+        offer.bind(node, destination);
+        missions.put(contractId, offer);
+        stationOffers.put(contractId, destination);
+        remainingOfferSteps.put(offerKey(node, contractId), expires ? OFFER_LIFETIME : Integer.MAX_VALUE);
+        setDirty();
+        return contractId;
+    }
+
+    private List<Integer> grantBatch(int node, List<Integer> destinations, int limit,
+                                     java.util.function.BiPredicate<Mission, Integer> allowed, boolean independent) {
         if (destinations == null || destinations.isEmpty() || limit <= 0) {
             return List.of();
         }
         Map<Integer, Integer> list = offers.computeIfAbsent(node, key -> new LinkedHashMap<>());
         List<Mission> candidates = new ArrayList<>();
         for (Mission mission : missions.values()) {
-            if (mission.state() == Mission.State.FAILED || mission.isTaken()
-                    || mission.state() == Mission.State.ACTIVE
-                    || mission.state() == Mission.State.READY) {
+            if (Mission.contractSerial(mission.id) > 0) continue;
+            if (!independent && (mission.state() == Mission.State.FAILED || mission.isTaken()
+                    || mission.state() == Mission.State.ACTIVE || mission.state() == Mission.State.READY)) {
                 continue;
             }
-            if (!list.containsKey(mission.id)) {
+            if (list.keySet().stream().noneMatch(id -> Mission.templateId(id) == mission.id)
+                    && destinations.stream().anyMatch(destination -> allowed.test(mission, destination))) {
                 candidates.add(mission);
             }
         }
@@ -227,7 +291,7 @@ public final class MissionSavedData extends SavedData {
             }
         }
         // 类型不够（例如某类已经被接走）就按类型顺序补足。
-        while (ordered.size() < limit) {
+        while (!independent && ordered.size() < limit) {
             boolean added = false;
             for (java.util.ArrayDeque<Mission> queue : byType.values()) {
                 if (ordered.size() >= limit) {
@@ -248,12 +312,21 @@ public final class MissionSavedData extends SavedData {
             if (mission == null || out.size() >= limit) {
                 continue;
             }
-            if (mission.state() == Mission.State.DONE) {
+            List<Integer> eligible = destinations.stream()
+                    .filter(destination -> allowed.test(mission, destination)).toList();
+            int destination = eligible.get(out.size() % eligible.size());
+            Mission offer = mission;
+            if (independent) {
+                int contractId = Mission.contractId(nextContractSerial++, mission.id);
+                offer = mission.instantiate(contractId);
+                offer.bind(node, destination);
+                missions.put(contractId, offer);
+            } else if (mission.state() == Mission.State.DONE) {
                 mission.resetForRegrant();
             }
-            int destination = destinations.get(out.size() % destinations.size());
-            list.put(mission.id, destination);
-            out.add(mission.id);
+            list.put(offer.id, destination);
+            remainingOfferSteps.put(offerKey(node, offer.id), OFFER_LIFETIME);
+            out.add(offer.id);
         }
         if (!out.isEmpty()) {
             setDirty();
@@ -324,9 +397,11 @@ public final class MissionSavedData extends SavedData {
     /** 交付成功：任务关闭并从进行中列表摘除（奖励由调用方打进共享钱包）。 */
     public void finish(UUID player, Mission mission) {
         mission.complete();
-        // 完成的报价从所有站的列表里摘掉：之后站务员可以当成新委托再发。
-        for (Map<Integer, Integer> list : offers.values()) {
-            list.remove(mission.id);
+        if (Mission.contractSerial(mission.id) > 0) missions.remove(mission.id);
+        // 历史报价可能共享同一个模板 ID，新合同只会移除这一份实例。
+        for (var entry : offers.entrySet()) {
+            entry.getValue().remove(mission.id);
+            remainingOfferSteps.remove(offerKey(entry.getKey(), mission.id));
         }
         List<Integer> ids = active.get(player);
         if (ids != null) {
@@ -377,6 +452,7 @@ public final class MissionSavedData extends SavedData {
             missionList.add(mission.save());
         }
         tag.put("missions", missionList);
+        tag.putInt("nextContractSerial", nextContractSerial);
         CompoundTag activeTag = new CompoundTag();
         for (Map.Entry<UUID, List<Integer>> entry : active.entrySet()) {
             int[] ids = entry.getValue().stream().mapToInt(Integer::intValue).toArray();
@@ -392,6 +468,9 @@ public final class MissionSavedData extends SavedData {
             offersTag.put(String.valueOf(entry.getKey()), nodeTag);
         }
         tag.put("offers", offersTag);
+        CompoundTag expiryTag = new CompoundTag();
+        remainingOfferSteps.forEach((key, steps) -> expiryTag.putInt(Long.toString(key), steps));
+        tag.put("offerSteps", expiryTag);
         int[] visitDone = visited.stream().sorted().mapToInt(Integer::intValue).toArray();
         tag.putIntArray("visitdone", visitDone);
         CompoundTag creditsTag = new CompoundTag();
@@ -405,13 +484,21 @@ public final class MissionSavedData extends SavedData {
     /** 包级可见：只给同包测试构造旧存档用。 */
     static MissionSavedData load(CompoundTag tag) {
         MissionSavedData data = new MissionSavedData();
+        data.nextContractSerial = Math.max(1, tag.getInt("nextContractSerial"));
         ListTag missionList = tag.getList("missions", Tag.TAG_COMPOUND);
         for (int i = 0; i < missionList.size(); i++) {
             CompoundTag entry = missionList.getCompound(i);
-            Mission mission = data.missions.get(entry.getInt("id"));
-            if (mission != null) {
-                mission.load(entry);
+            int id = entry.getInt("id");
+            Mission mission = data.missions.get(id);
+            if (id > 0 && Mission.contractSerial(id) > 0) {
+                Mission template = data.missions.get(Mission.templateId(id));
+                if (template != null) {
+                    mission = template.instantiate(id);
+                    data.missions.put(id, mission);
+                    data.nextContractSerial = Math.max(data.nextContractSerial, Mission.contractSerial(id) + 1);
+                }
             }
+            if (mission != null) mission.load(entry);
         }
         CompoundTag activeTag = tag.getCompound("active");
         for (String key : activeTag.getAllKeys()) {
@@ -440,6 +527,14 @@ public final class MissionSavedData extends SavedData {
                 data.legacyCredits.put(UUID.fromString(key), creditsTag.getInt(key));
             } catch (IllegalArgumentException ignored) {
                 // 同上
+            }
+        }
+        CompoundTag expiryTag = tag.getCompound("offerSteps");
+        for (String key : expiryTag.getAllKeys()) {
+            try {
+                data.remainingOfferSteps.put(Long.parseLong(key), expiryTag.getInt(key));
+            } catch (NumberFormatException ignored) {
+                // 未识别的迁移字段不影响合同读档。
             }
         }
         CompoundTag offersTag = tag.getCompound("offers");

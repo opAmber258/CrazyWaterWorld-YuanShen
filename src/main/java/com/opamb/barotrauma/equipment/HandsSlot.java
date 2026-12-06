@@ -16,14 +16,14 @@ public class HandsSlot extends Slot {
 
     public static final int MENU_INDEX = 47;
     /**
-     * 面板左侧、和热键栏隔开一段距离（原版面板外）。
+     * 紧贴快捷栏左侧（跨出原版面板边缘）。
      *
      * <p>放外面时点击会被 {@code AbstractContainerScreen} 当成"面板外点击"
      * （= 丢东西）；{@code AbstractContainerScreenMixin} 和
      * {@code InventoryScreenMixin}（背包界面自己重写了这个方法）把这个格子的
      * 命中改回正常槽位点击，所以位置可以留在外面。</p>
      */
-    public static final int X = -64;
+    public static final int X = -14;
     public static final int Y = 142;
 
     /**

@@ -1,8 +1,11 @@
 package com.opamb.barotrauma.mission;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.block.MineralVeinBlock;
+import com.opamb.barotrauma.campaign.CampaignState;
 import com.opamb.barotrauma.data.MissionSavedData;
 import com.opamb.barotrauma.registry.ModItems;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -14,6 +17,8 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.server.ServerLifecycleHooks;
+
+import java.util.UUID;
 
 /**
  * 任务进度推进：每秒检查所有在线玩家的每条进行中任务（一趟最多 3 条）。
@@ -62,6 +67,9 @@ public final class MissionProgress {
             return;
         }
         MissionSavedData data = MissionSavedData.get(deep);
+        var round = CampaignState.get(deep).round();
+        UUID mineralRound = round.mineralHarvestRound();
+        java.util.Map<String, Integer> harvested = new java.util.HashMap<>();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             boolean changed = false;
             for (Mission mission : data.activeMissions(player.getUUID())) {
@@ -80,9 +88,11 @@ public final class MissionProgress {
                     continue;
                 }
                 // 采矿任务已经 READY 后又把矿物交掉/丢掉：退回 ACTIVE，靠泊时不能按达成结算。
+                boolean mineralsReady = mission.type == MissionType.MINERAL && round.isDiving()
+                        && !mission.minerals().isEmpty() && mission.minerals().stream().allMatch(ore ->
+                        harvested.computeIfAbsent(ore.item(), id -> countVoyageMineral(deep, id, mineralRound)) >= ore.count());
                 if (mission.state() == Mission.State.READY && mission.type == MissionType.MINERAL
-                        && mission.mineralCount() > 0
-                        && countMineral(player, mission.mineralItem()) < mission.mineralCount()) {
+                        && !mineralsReady) {
                     data.markActive(mission);
                     changed = true;
                 }
@@ -94,8 +104,7 @@ public final class MissionProgress {
                             <= (double) mission.radius * mission.radius;
                     case SALVAGE -> countWithBag(player, ModItems.BLACK_BOX.get().asItem()) > 0;
                     // 采矿：背包里（含装备背包）采够指定矿物就 READY，靠泊后结算。
-                    case MINERAL -> mission.mineralCount() > 0
-                            && countMineral(player, mission.mineralItem()) >= mission.mineralCount();
+                    case MINERAL -> mineralsReady;
                     // 货运不在途中判定，靠泊时自动结算（CampaignManager.settleArrival）。
                     case DELIVERY, URGENT_DELIVERY -> false;
                 };
@@ -108,8 +117,11 @@ public final class MissionProgress {
                 }
             }
             if (changed) {
-                com.opamb.barotrauma.network.ModNetwork.sendToPlayer(player,
-                        com.opamb.barotrauma.network.MissionStatePacket.build(player, deep));
+                for (ServerPlayer recipient : round.isDiving() ? deep.players() : java.util.List.of(player)) {
+                    if (recipient.connection == null) continue;
+                    com.opamb.barotrauma.network.ModNetwork.sendToPlayer(recipient,
+                            com.opamb.barotrauma.network.MissionStatePacket.build(recipient, deep));
+                }
             }
         }
     }
@@ -125,26 +137,57 @@ public final class MissionProgress {
         return count;
     }
 
-    /** 采矿任务：只数"从矿脉里采出来的"矿物（创造模式拿的同种矿物不算）。 */
-    public static int countMineral(ServerPlayer player, String itemId) {
+    /** 采矿任务按航次统计采自本航线的矿物。没有航次标记的旧任务沿用旧判定。 */
+    public static int countMineral(ServerPlayer player, String itemId, UUID round) {
         Item item = itemById(itemId);
         if (item == null) {
             return 0;
         }
-        int count = countMined(player.getInventory().items, item);
-        count += countMined(player.getInventory().offhand, item);
+        int count = countMined(player.getInventory().items, item, round);
+        count += countMined(player.getInventory().offhand, item, round);
         for (ItemStack stack : com.opamb.barotrauma.equipment.BagManager.contents(player)) {
-            if (stack.is(item) && com.opamb.barotrauma.block.MineralVeinBlock.isMined(stack)) {
+            if (stack.is(item) && MineralVeinBlock.isMined(stack, round)) {
                 count += stack.getCount();
             }
         }
         return count;
     }
 
-    private static int countMined(java.util.List<ItemStack> stacks, Item item) {
+    private static int countVoyageMineral(ServerLevel level, String itemId, UUID round) {
+        Item item = itemById(itemId);
+        return item == null ? 0 : MissionShipInventory.of(level, null, true)
+                .count(stack -> stack.is(item) && MineralVeinBlock.isMined(stack, round));
+    }
+
+    public record MineralDelivery(boolean completed, String detail) {}
+
+    public static MineralDelivery settleVoyageMineral(ServerLevel level, BlockPos berth, Mission mission, UUID round) {
+        var inventory = MissionShipInventory.of(level, berth, true);
+        var collected = new java.util.LinkedHashMap<Mission.MineralRequirement, Integer>();
+        for (var ore : mission.minerals()) {
+            Item item = itemById(ore.item());
+            collected.put(ore, item == null ? 0 : inventory.count(stack -> stack.is(item) && MineralVeinBlock.isMined(stack, round)));
+        }
+        boolean completed = !collected.isEmpty() && collected.entrySet().stream()
+                .allMatch(entry -> entry.getValue() >= entry.getKey().count());
+        if (completed) collected.forEach((ore, count) -> {
+            Item item = itemById(ore.item());
+            inventory.take(stack -> stack.is(item) && MineralVeinBlock.isMined(stack, round),
+                    handoverCount(count, mission.mineralHandover()));
+        });
+        String detail = collected.entrySet().stream().map(entry -> mineralName(entry.getKey().item())
+                + " " + entry.getValue() + "/" + entry.getKey().count()).collect(java.util.stream.Collectors.joining("、"));
+        return new MineralDelivery(completed, detail);
+    }
+
+    static int handoverCount(int collected, double fraction) {
+        return (int) Math.rint(collected * (float) fraction);
+    }
+
+    private static int countMined(java.util.List<ItemStack> stacks, Item item, UUID round) {
         int count = 0;
         for (ItemStack stack : stacks) {
-            if (stack.is(item) && com.opamb.barotrauma.block.MineralVeinBlock.isMined(stack)) {
+            if (stack.is(item) && MineralVeinBlock.isMined(stack, round)) {
                 count += stack.getCount();
             }
         }
@@ -152,20 +195,20 @@ public final class MissionProgress {
     }
 
     /** 结算时从背包/装备背包里扣掉采出来的矿物；返回实际扣掉的数量。 */
-    public static int consumeMineral(ServerPlayer player, String itemId, int amount) {
+    public static int consumeMineral(ServerPlayer player, String itemId, int amount, UUID round) {
         Item item = itemById(itemId);
         if (item == null || amount <= 0) {
             return 0;
         }
         int remaining = amount;
-        remaining -= shrinkMined(player.getInventory().items, item, remaining);
-        remaining -= shrinkMined(player.getInventory().offhand, item, remaining);
+        remaining -= shrinkMined(player.getInventory().items, item, remaining, round);
+        remaining -= shrinkMined(player.getInventory().offhand, item, remaining, round);
         if (remaining > 0) {
             for (ItemStack stack : com.opamb.barotrauma.equipment.BagManager.contents(player)) {
                 if (remaining <= 0) {
                     break;
                 }
-                if (stack.is(item) && com.opamb.barotrauma.block.MineralVeinBlock.isMined(stack)) {
+                if (stack.is(item) && MineralVeinBlock.isMined(stack, round)) {
                     int take = Math.min(remaining, stack.getCount());
                     stack.shrink(take);
                     remaining -= take;
@@ -176,13 +219,13 @@ public final class MissionProgress {
         return amount - remaining;
     }
 
-    private static int shrinkMined(java.util.List<ItemStack> stacks, Item item, int amount) {
+    private static int shrinkMined(java.util.List<ItemStack> stacks, Item item, int amount, UUID round) {
         int taken = 0;
         for (ItemStack stack : stacks) {
             if (taken >= amount) {
                 break;
             }
-            if (stack.is(item) && com.opamb.barotrauma.block.MineralVeinBlock.isMined(stack)) {
+            if (stack.is(item) && MineralVeinBlock.isMined(stack, round)) {
                 int take = Math.min(amount - taken, stack.getCount());
                 stack.shrink(take);
                 taken += take;

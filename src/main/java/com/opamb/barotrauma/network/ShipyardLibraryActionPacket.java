@@ -15,6 +15,10 @@ public record ShipyardLibraryActionPacket(byte action, String id, String name) {
     public static final byte LOAD = 3;
     public static final byte EXPORT = 4;
     public static final byte DELETE = 5;
+    public static final byte NEW_PROJECT = 6;
+    public static final byte SAVE_AS_NEW = 7;
+    public static final byte DUPLICATE = 8;
+    public static final byte RENAME = 9;
 
     public static ShipyardLibraryActionPacket list() {
         return new ShipyardLibraryActionPacket(LIST, "", "");
@@ -22,6 +26,10 @@ public record ShipyardLibraryActionPacket(byte action, String id, String name) {
 
     public static ShipyardLibraryActionPacket save(String name) {
         return new ShipyardLibraryActionPacket(SAVE, "", name);
+    }
+
+    public static ShipyardLibraryActionPacket saveAsNew(String name) {
+        return new ShipyardLibraryActionPacket(SAVE_AS_NEW, "", name);
     }
 
     public static ShipyardLibraryActionPacket load(String id) {
@@ -34,6 +42,19 @@ public record ShipyardLibraryActionPacket(byte action, String id, String name) {
 
     public static ShipyardLibraryActionPacket delete(String id) {
         return new ShipyardLibraryActionPacket(DELETE, id, "");
+    }
+
+    /** mode: "starter" | "blank" | "save_starter" | "save_blank" */
+    public static ShipyardLibraryActionPacket newProject(String mode, String saveNameIfNeeded) {
+        return new ShipyardLibraryActionPacket(NEW_PROJECT, mode, saveNameIfNeeded);
+    }
+
+    public static ShipyardLibraryActionPacket duplicate(String id, String copyName) {
+        return new ShipyardLibraryActionPacket(DUPLICATE, id, copyName);
+    }
+
+    public static ShipyardLibraryActionPacket rename(String id, String newName) {
+        return new ShipyardLibraryActionPacket(RENAME, id, newName);
     }
 
     public void encode(FriendlyByteBuf buf) {

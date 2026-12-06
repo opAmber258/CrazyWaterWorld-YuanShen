@@ -1,13 +1,18 @@
 package com.opamb.barotrauma.block;
 
 import net.minecraft.core.BlockPos;
+import com.opamb.barotrauma.world.MineralVeins;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
@@ -24,6 +29,8 @@ public class MineralVeinBlock extends Block {
      */
     public static final String TAG_MINED = "BarotraumaMined";
 
+    private static final String TAG_HARVEST_ROUND = "BarotraumaMineralRound";
+
     private final Supplier<? extends Item> drop;
 
     public MineralVeinBlock(Properties properties, Supplier<? extends Item> drop) {
@@ -32,27 +39,36 @@ public class MineralVeinBlock extends Block {
     }
 
     /** 这块矿脉掉什么矿物。 */
-    public Item mineral() {
+    public Item mineral(BlockState state) {
         return drop.get();
     }
 
-    /** 给矿脉掉落的物品打上"采出来的"标记。 */
-    public static ItemStack mined(Item item, int count) {
+    public static ItemStack mined(Item item, int count, UUID round) {
         ItemStack stack = new ItemStack(item, count);
-        stack.getOrCreateTag().putBoolean(TAG_MINED, true);
+        var tag = stack.getOrCreateTag();
+        tag.putBoolean(TAG_MINED, true);
+        if (round != null) tag.putUUID(TAG_HARVEST_ROUND, round);
         return stack;
     }
 
-    /** 这一堆矿物是不是从矿脉里采出来的。 */
-    public static boolean isMined(ItemStack stack) {
-        return !stack.isEmpty() && stack.hasTag()
-                && stack.getTag().getBoolean(TAG_MINED);
+    public static boolean isMined(ItemStack stack, UUID round) {
+        if (stack.isEmpty() || !stack.hasTag()) return false;
+        var tag = stack.getTag();
+        return tag.getBoolean(TAG_MINED) && (round == null
+                || tag.hasUUID(TAG_HARVEST_ROUND) && round.equals(tag.getUUID(TAG_HARVEST_ROUND)));
+    }
+
+    public ItemStack harvest(ServerLevel level, BlockPos pos, BlockState state, int count) {
+        UUID round = this instanceof MineralDepositBlock ? MineralVeins.harvestRound(level, pos) : null;
+        return mined(mineral(state), count, round);
     }
 
     @Override
     @SuppressWarnings("deprecation")
     public List<ItemStack> getDrops(BlockState state, LootParams.Builder builder) {
-        return List.of(mined(drop.get(), 1));
+        Vec3 origin = builder.getOptionalParameter(LootContextParams.ORIGIN);
+        return List.of(origin == null ? mined(mineral(state), 1, null)
+                : harvest(builder.getLevel(), BlockPos.containing(origin), state, 1));
     }
 
     /** 切割机切碎时一次掉几个：基础 1 个，20% 概率多掉 1 个。 */

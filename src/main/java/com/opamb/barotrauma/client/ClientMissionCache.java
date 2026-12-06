@@ -32,15 +32,16 @@ public final class ClientMissionCache {
         for (int i = 0; i < packet.activeIds().length; i++) {
             final int index = i;
             definitions.stream()
-                    .filter(def -> def.id == packet.activeIds()[index]).findFirst()
+                    .filter(def -> def.id == Mission.templateId(packet.activeIds()[index])).findFirst()
                     .ifPresent(def -> {
-                        Mission mission = Mission.clientBrief(def.id, def.type, def.target,
+                        Mission mission = Mission.clientBrief(packet.activeIds()[index], def.type, def.target,
                                 def.radius, def.reward, def.deadlineTicks,
                                 state(packet.activeStates()[index]), true,
                                 packet.activeDeadlineAt()[index], -1,
                                 packet.activeDest()[index]);
                         mission.setMineral(def.mineralItem(), def.mineralCount(),
                                 def.mineralHandover());
+                        def.minerals().stream().skip(1).forEach(mission::addMineral);
                         mission.setCargo(packet.activeCargoTotal()[index],
                                 packet.activeCargoPerCrate()[index]);
                         mine.add(mission);
@@ -51,13 +52,14 @@ public final class ClientMissionCache {
         for (int i = 0; i < packet.poolIds().length; i++) {
             final int index = i;
             definitions.stream()
-                    .filter(def -> def.id == packet.poolIds()[index]).findFirst()
+                    .filter(def -> def.id == Mission.templateId(packet.poolIds()[index])).findFirst()
                     .ifPresent(def -> {
-                        Mission mission = Mission.clientBrief(def.id, def.type, def.target,
+                        Mission mission = Mission.clientBrief(packet.poolIds()[index], def.type, def.target,
                                 def.radius, def.reward, def.deadlineTicks,
                                 state(packet.poolStates()[index]), packet.poolTaken()[index], 0L);
                         mission.setMineral(def.mineralItem(), def.mineralCount(),
                                 def.mineralHandover());
+                        def.minerals().stream().skip(1).forEach(mission::addMineral);
                         pool.add(mission);
                     });
         }

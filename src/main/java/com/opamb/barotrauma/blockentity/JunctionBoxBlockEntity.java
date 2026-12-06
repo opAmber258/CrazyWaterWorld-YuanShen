@@ -2,6 +2,7 @@ package com.opamb.barotrauma.blockentity;
 
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.registry.ModBlockEntities;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.PowerConnection;
 import com.opamb.barotrauma.ship.PowerGrid;
 import com.opamb.barotrauma.world.StarterOutpost;
@@ -50,6 +51,12 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
     public static final double OVERVOLTAGE = 1.7D;
 
     private double condition = 100.0D;
+    private boolean beaconJunction;
+
+    public void markBeaconJunction() {
+        beaconJunction = true;
+        setChanged();
+    }
     /** 通电自然衰减的宽限 tick 数；-1 = 还没初始化。 */
     private long graceTicks = -1L;
     private long maintenanceRound = -1L;
@@ -61,6 +68,8 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
     private BlockPos cachedCorePos;
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
+    private final DeviceConditionSmoke smoke = new DeviceConditionSmoke(DeviceConditionSmoke.Mount.JUNCTION_BOX);
+
     public JunctionBoxBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.JUNCTION_BOX.get(), pos, state);
     }
@@ -70,6 +79,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
         if (!(level instanceof ServerLevel server) || be.isRemoved()) {
             return;
         }
+        be.smoke.tick(server, pos, state, be.conditionFraction());
         // 先判断这个盒子是否真的属于活动物理船：物理船 A 活动时，
         // 方块船 B 的盒子不能减 A 的船坞偏移，否则 tracksHullBlock 会拒绝、设备断电。
         boolean physical = VsState.isPhysical(server, pos);
@@ -104,7 +114,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
         }
 
         double before = be.condition;
-        if (powered) {
+        if (powered && !(be.beaconJunction && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, pos))) {
             if (!atOutpost && be.graceTicks > 0L) {
                 be.graceTicks--;
                 // 持久字段变了要标脏，否则区块没别的变化时宽限期会回退。
@@ -182,7 +192,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
 
     @Override
     public void damage(double points) {
-        if (points > 0.0D) {
+        if (points > 0.0D && !(beaconJunction && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, worldPosition))) {
             condition = Mth.clamp(condition - points, 0.0D, 100.0D);
             setChanged();
         }
@@ -276,6 +286,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
         super.saveAdditional(tag);
         if (boundBox != null) tag.putLong("PowerBox", boundBox.asLong());
         tag.putDouble("Condition", condition);
+        if (beaconJunction) tag.putBoolean("BeaconJunction", true);
         tag.putLong("Grace", graceTicks);
         tag.putLong("MaintenanceRound", maintenanceRound);
     }
@@ -284,6 +295,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
     public void load(CompoundTag tag) {
         super.load(tag);
         boundBox = tag.contains("PowerBox") ? BlockPos.of(tag.getLong("PowerBox")) : null;
+        beaconJunction = tag.getBoolean("BeaconJunction");
         condition = tag.contains("Condition") ? tag.getDouble("Condition") : 100.0D;
         graceTicks = tag.contains("Grace") ? tag.getLong("Grace") : -1L;
         maintenanceRound = tag.contains("MaintenanceRound") ? tag.getLong("MaintenanceRound") : -1L;

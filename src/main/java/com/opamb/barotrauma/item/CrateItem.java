@@ -2,7 +2,7 @@ package com.opamb.barotrauma.item;
 
 import com.opamb.barotrauma.equipment.CrateContainer;
 import com.opamb.barotrauma.equipment.HandsSlot;
-import com.opamb.barotrauma.menu.CrateMenu;
+import com.opamb.barotrauma.network.OpenCratePacket;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,7 +13,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.Level;
-import net.minecraftforge.network.NetworkHooks;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -25,8 +24,7 @@ import java.util.List;
  * 磁悬浮货箱 1 格（电池），密封供给箱没有容器（只能当货物搬运）。内容存在
  * 物品 NBT 里（{@link CrateContainer}），所以搬箱子、放货架、丢地上内容都跟着走。</p>
  *
- * <p>右键打开容器界面（原作点容器弹出 GUI）；在背包界面里右键箱子物品也走
- * {@code OpenCratePacket} 打开同一个界面。</p>
+ * <p>生存模式右键打开玩家物品栏，在物品栏中右键则选定左侧面板所显示的箱子。</p>
  */
 public class CrateItem extends Item {
 
@@ -49,7 +47,7 @@ public class CrateItem extends Item {
             return InteractionResultHolder.pass(stack);
         }
         if (!level.isClientSide && player instanceof ServerPlayer serverPlayer) {
-            CrateMenu.open(serverPlayer, menuIndexForHand(player, hand));
+            OpenCratePacket.openInventory(serverPlayer, menuIndexForHand(player, hand));
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }
@@ -69,6 +67,8 @@ public class CrateItem extends Item {
                                 TooltipFlag flag) {
         if (capacity > 0) {
             tooltip.add(Component.translatable("tooltip.barotrauma.crate_slots", capacity)
+                    .withStyle(ChatFormatting.DARK_GRAY));
+            tooltip.add(Component.translatable("tooltip.barotrauma.crate_open_inventory")
                     .withStyle(ChatFormatting.DARK_GRAY));
         } else {
             tooltip.add(Component.translatable("tooltip.barotrauma.crate_sealed")

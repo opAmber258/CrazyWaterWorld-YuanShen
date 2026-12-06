@@ -2,12 +2,17 @@ package com.opamb.barotrauma.client.gui;
 
 import com.opamb.barotrauma.menu.DeviceMenu;
 import com.opamb.barotrauma.menu.RepairMenu;
+import com.opamb.barotrauma.menu.RepairSession;
+import com.opamb.barotrauma.registry.ModItems;
+import com.opamb.barotrauma.ship.RepairTarget;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
 
 /**
  * 带物品槽的模组界面基类：照 {@link GuiScale} 的规范整体缩放。
@@ -113,6 +118,14 @@ public abstract class ScaledContainerScreen<T extends AbstractContainerMenu>
     }
 
     /** 屏幕 X → 设计 X（整数，给绘制/命中测试用）。 */
+    Rect2i tooltipAnchor(Slot slot) {
+        int left = Math.round(panelX + slot.x * uiScale);
+        int top = Math.round(panelY + slot.y * uiScale);
+        int right = Math.round(panelX + (slot.x + 16) * uiScale);
+        int bottom = Math.round(panelY + (slot.y + 16) * uiScale);
+        return new Rect2i(left, top, right - left, bottom - top);
+    }
+
     protected int designXi(double screenX) {
         return (int) Math.floor(designX(screenX));
     }
@@ -127,8 +140,12 @@ public abstract class ScaledContainerScreen<T extends AbstractContainerMenu>
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         // 全屏压暗不参与缩放。
         renderBackground(graphics);
-        int dx = designXi(mouseX);
-        int dy = designYi(mouseY);
+        // Use the same precise GUI mouse position as MouseHandler's click/drag events.
+        // Rounding in screen space first can put the hover highlight in a neighboring slot.
+        var window = minecraft.getWindow();
+        var mouse = minecraft.mouseHandler;
+        int dx = designXi(mouse.xpos() * window.getGuiScaledWidth() / window.getScreenWidth());
+        int dy = designYi(mouse.ypos() * window.getGuiScaledHeight() / window.getScreenHeight());
         graphics.pose().pushPose();
         graphics.pose().translate(panelX, panelY, 0.0F);
         graphics.pose().scale(uiScale, uiScale, 1.0F);
@@ -177,6 +194,16 @@ public abstract class ScaledContainerScreen<T extends AbstractContainerMenu>
         double dx = designX(mouseX);
         double dy = designY(mouseY);
         dragOwner = null;
+        if ((button == 0 || button == 1)
+                && com.opamb.barotrauma.client.equipment.CratePreviewOverlay.isOverPopup(menu, dx, dy)) {
+            int[] cell = com.opamb.barotrauma.client.equipment.CratePreviewOverlay.hitTest(menu, dx, dy);
+            if (cell != null) {
+                com.opamb.barotrauma.network.ModNetwork.sendToServer(
+                        new com.opamb.barotrauma.network.CrateSlotPacket(menu.containerId, cell[0], cell[1], button));
+            }
+            com.opamb.barotrauma.client.equipment.PopupMouseGesture.capture(this, button);
+            return true;
+        }
         if (repairPanel != null && repairPanel.mouseClicked(imageWidth, repairY(), dx, dy, button,
                 menu instanceof RepairMenu)) return true;
         for (GuiEventListener child : children()) {
@@ -185,21 +212,25 @@ public abstract class ScaledContainerScreen<T extends AbstractContainerMenu>
                 break;
             }
         }
-        // 双手格里的箱子：悬停弹窗里的格子（左键整堆、右键 1 个）。弹窗画在缩放空间里，
-        // 命中也要用设计坐标。
-        int[] crateCell = com.opamb.barotrauma.client.equipment.CratePreviewOverlay.hitTest(
-                this.menu, 0, 0, dx, dy);
-        if (crateCell != null && (button == 0 || button == 1)) {
-            com.opamb.barotrauma.network.ModNetwork.sendToServer(
-                    new com.opamb.barotrauma.network.CrateSlotPacket(
-                            crateCell[0], crateCell[1], button));
-            return true;
-        }
         return super.mouseClicked(dx, dy, button);
     }
 
     private int repairY() {
         return menu instanceof RepairMenu ? 0 : imageHeight + DeviceRepairPanel.GAP;
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        // 原版槽位上的丢弃照常处理。无槽处可用同一按键把正在使用的主手扳手丢下。
+        if (menu instanceof DeviceMenu device && hoveredSlot == null && minecraft.player != null
+                && minecraft.options.keyDrop.matches(keyCode, scanCode)
+                && minecraft.player.getMainHandItem().is(ModItems.WRENCH.get())
+                && device.repair().data().get(RepairSession.TOOL) == RepairTarget.Tool.WRENCH.ordinal()
+                && device.repair().data().get(RepairSession.ACTIVE) != 0) {
+            minecraft.player.drop(hasControlDown());
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override

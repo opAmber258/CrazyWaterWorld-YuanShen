@@ -323,7 +323,14 @@ public final class ReactorState {
         return maxOutputKw;
     }
 
+    private int beaconCapacity;
+
+    public void setBeaconCapacity(int capacity) {
+        beaconCapacity = capacity;
+    }
+
     public double capacityKw() {
+        if (beaconCapacity > 0) return beaconCapacity;
         if (outpost) return 20000.0D;
         return dugongStock ? 3000.0D : MAX_POWER_KW;
     }

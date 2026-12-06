@@ -287,7 +287,6 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
         }
 
         if (connection != null) {
-            placeVeins(chunk, seed, originX, originZ, minY, connectionLevel, terrain);
             for (int node : new int[]{connection.first(), connection.second()}) {
                 DockingBay.Site endpoint = connection.endpoint(connectionLevel, node);
                 if (CampaignLevels.hasOutpost(node) && OutpostBuilder.intersectsWell(chunkPos, endpoint)) {
@@ -310,7 +309,7 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
 
     private static void generateLegacyStructures(ChunkAccess chunk, long seed, int originX, int originZ, int minY) {
         ChunkPos chunkPos = chunk.getPos();
-        placeVeins(chunk, seed, originX, originZ, minY, null, null);
+        placeLegacyVeins(chunk, seed, originX, originZ, minY);
 
         // 6b) 任务 POI：沉船/侦察点/B 中继站（确定性，幂等）
         PoiNetwork.buildInto(chunk);
@@ -344,20 +343,19 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
      * <p>除了海底，还会在岩柱/浮岩岛的表面按散列撒少量矿脉，这样不用一路潜到
      * 500 格海底也能采矿。</p>
      */
-    private static void placeVeins(ChunkAccess chunk, long seed, int originX, int originZ, int minY,
-                                   MissionInstance.RouteLevel connection, RouteTerrain connectionTerrain) {
-        if (connection == null && !MissionInstance.inMiningZone(originX + 8, originZ + 8)
+    private static void placeLegacyVeins(ChunkAccess chunk, long seed, int originX, int originZ, int minY) {
+        if (!MissionInstance.inMiningZone(originX + 8, originZ + 8)
                 && !MissionInstance.inMiningZone(originX, originZ)
                 && !MissionInstance.inMiningZone(originX + 15, originZ + 15)) {
             return;
         }
         // 关卡参数：海底/岩壁密度和盐只对本槽位的关卡生效，旧槽位保持原密度。
         // 按列认领活动关卡（旧存档锚点不一定落在当前间距反推的槽位上）。
-        LevelParams params = connection == null ? MissionInstance.paramsForColumn(originX) : connection.type().params();
+        LevelParams params = MissionInstance.paramsForColumn(originX);
         int floorModulus = params == null ? 1024 : params.seafloorVeinModulus();
         int wallModulus = params == null ? 256 : params.wallVeinModulus();
         long veinSeed = params == null ? seed
-                : seed ^ (connection == null ? MissionInstance.routeLevel().seed() : connection.seed());
+                : seed ^ MissionInstance.routeLevel().seed();
         // 环境矿脉：原作资源点间隔 96–192 格 × 0.2–0.3 概率；这里按区块门控，
         // 一个区块最多一簇，避免声纳上一扫全是矿。
         int gate = params == null ? 16 : params.ambientChunkGate();
@@ -375,14 +373,12 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
             for (int lz = 0; lz < 16; lz++) {
                 int x = originX + lx;
                 int z = originZ + lz;
-                RouteTerrain.Column column = connectionTerrain == null ? null : connectionTerrain.column(seed, x, z, true);
-                if (connection == null ? !MissionInstance.inMiningZone(x, z)
-                        : column == null || DockingBay.siteAt(x, z) != null) {
+                if (!MissionInstance.inMiningZone(x, z)) {
                     continue;
                 }
                 long hash = veinHash(veinSeed, x, z);
-                int floor = column == null ? SeaTerrain.floorY(seed, x, z) : column.floor();
-                int ceiling = column == null ? SeaTerrain.ceilingY(seed, x, z) : column.ceiling();
+                int floor = SeaTerrain.floorY(seed, x, z);
+                int ceiling = SeaTerrain.ceilingY(seed, x, z);
                 // 整列是岩（关卡隧道之外）：没有可采矿壁。
                 if (ceiling <= floor) {
                     continue;
@@ -401,11 +397,8 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
                             int nxWorld = originX + nx;
                             // 邻列海底高度可能不同：必须用邻列自己的 floorY，
                             // 否则矿脉会悬空或埋进岩石里。
-                            RouteTerrain.Column neighbor = connectionTerrain == null ? null
-                                    : connectionTerrain.column(seed, nxWorld, z, true);
-                            boolean sameFloor = connection == null
-                                    ? MissionInstance.inMiningZone(nxWorld, z) && SeaTerrain.floorY(seed, nxWorld, z) == floor
-                                    : neighbor != null && neighbor.floor() == floor && DockingBay.siteAt(nxWorld, z) == null;
+                            boolean sameFloor = MissionInstance.inMiningZone(nxWorld, z)
+                                    && SeaTerrain.floorY(seed, nxWorld, z) == floor;
                             if (sameFloor
                                     && touchesAir(chunk, nxWorld, floor, z, nx, lz)) {
                                 setBlock(chunk, nxWorld, floor, z, vein);

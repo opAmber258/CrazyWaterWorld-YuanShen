@@ -19,6 +19,16 @@ public record ShipyardEditPacket(byte action, BlockPos pos, CompoundTag state,
     public static final byte REMOVE = 2;
     public static final byte UNDO = 3;
     public static final byte REDO = 4;
+    public static final byte SET_UNDO_LIMIT = 5;
+    public static final byte PLACE_APPEND = 6;
+    public static final byte UNDO_TO_STEP = 7;
+    public static final byte SET_BUILD_LOG = 8;
+    public static final byte MARK_ONBOARDED = 9;
+
+    public static ShipyardEditPacket markOnboarded() {
+        return new ShipyardEditPacket(MARK_ONBOARDED, BlockPos.ZERO, new CompoundTag(),
+                ShipyardShapes.MIRROR_NONE, 0);
+    }
 
     public static ShipyardEditPacket place(BlockPos pos, BlockState state) {
         return place(pos, state, ShipyardShapes.MIRROR_NONE, 0);
@@ -27,6 +37,12 @@ public record ShipyardEditPacket(byte action, BlockPos pos, CompoundTag state,
     public static ShipyardEditPacket place(BlockPos pos, BlockState state,
                                            byte mirrorAxis, int mirrorCoord) {
         return new ShipyardEditPacket(PLACE, pos.immutable(),
+                net.minecraft.nbt.NbtUtils.writeBlockState(state), mirrorAxis, mirrorCoord);
+    }
+
+    public static ShipyardEditPacket placeAppend(BlockPos pos, BlockState state,
+                                                 byte mirrorAxis, int mirrorCoord) {
+        return new ShipyardEditPacket(PLACE_APPEND, pos.immutable(),
                 net.minecraft.nbt.NbtUtils.writeBlockState(state), mirrorAxis, mirrorCoord);
     }
 
@@ -47,6 +63,21 @@ public record ShipyardEditPacket(byte action, BlockPos pos, CompoundTag state,
     public static ShipyardEditPacket redo() {
         return new ShipyardEditPacket(REDO, BlockPos.ZERO, new CompoundTag(),
                 ShipyardShapes.MIRROR_NONE, 0);
+    }
+
+    public static ShipyardEditPacket setUndoLimit(int limit) {
+        return new ShipyardEditPacket(SET_UNDO_LIMIT, BlockPos.ZERO, new CompoundTag(),
+                ShipyardShapes.MIRROR_NONE, limit);
+    }
+
+    public static ShipyardEditPacket undoToStep(int stepNo) {
+        return new ShipyardEditPacket(UNDO_TO_STEP, BlockPos.ZERO, new CompoundTag(),
+                ShipyardShapes.MIRROR_NONE, stepNo);
+    }
+
+    public static ShipyardEditPacket setBuildLog(boolean enabled) {
+        return new ShipyardEditPacket(SET_BUILD_LOG, BlockPos.ZERO, new CompoundTag(),
+                ShipyardShapes.MIRROR_NONE, enabled ? 1 : 0);
     }
 
     public void encode(FriendlyByteBuf buf) {

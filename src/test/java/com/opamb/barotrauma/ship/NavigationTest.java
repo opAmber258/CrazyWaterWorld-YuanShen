@@ -97,6 +97,25 @@ class NavigationTest {
     }
 
     @Test
+    void keepsTurningTheSameWayAcrossBroadside() {
+        var first = NavigationMotion.physical(0, 0, 0, -0.01, 0, 0.5, 1, 0, 6, 0.12, 0, 0);
+        var next = NavigationMotion.physical(0, 0, 0, 0.01, 0, 0.5, 1, 0, 6, 0.12, 0, first.direction());
+        assertTrue(first.yawError() > 0);
+        assertTrue(next.yawError() > 0);
+        assertEquals(first.direction(), next.direction());
+        assertEquals(0.0, next.forward());
+    }
+
+    @Test
+    void trimmingBallastAtTargetDoesNotStartAnotherTurn() {
+        var command = NavigationMotion.physical(0.3, -0.7, -0.4, 0.02, 0.1, 0.14, 1, 0, 6, 0.12, 0, 1);
+        assertEquals(0.0, command.yawError());
+        assertEquals(0.0, command.forward());
+        assertTrue(command.vertical() < 0);
+        assertFalse(command.stopped());
+    }
+
+    @Test
     void arrivedShipRetainsTargetAndCorrectsLaterDrift() {
         ShipState ship = new ShipState(null, new MachineCount(0, 0, 0, 0, 0, 0, 0));
         BlockPos target = new BlockPos(40, -15, 19);

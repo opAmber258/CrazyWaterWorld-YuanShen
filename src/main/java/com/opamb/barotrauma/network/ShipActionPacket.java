@@ -50,6 +50,7 @@ public record ShipActionPacket(BlockPos corePos, int action, int a, int b, int c
     public static final int NUDGE_AUTOPILOT_TARGET = 16;
     /** Three signed percentages. On a physical ship, x/y/z are forward/vertical/yaw. */
     public static final int SET_ANALOG_HELM = 17;
+    public static final int EXIT_PASSAGE = 18;
 
     public ShipActionPacket(BlockPos corePos, int action) {
         this(corePos, action, 0, 0, 0);
@@ -77,7 +78,7 @@ public record ShipActionPacket(BlockPos corePos, int action, int a, int b, int c
         context.enqueueWork(() -> {
             ServerPlayer player = context.getSender();
             if (player == null || !(player.containerMenu instanceof SonarMenu menu)
-                    || !menu.sonarPos().equals(corePos) || !menu.stillValid(player)) {
+                    || !menu.sonarPos().equals(corePos) || !menu.stillValid(player) || menu.beacon()) {
                 return;
             }
             ServerLevel level = player.serverLevel();
@@ -90,21 +91,21 @@ public record ShipActionPacket(BlockPos corePos, int action, int a, int b, int c
             if (!ship.canTakeHelm(player.getUUID(), level.getGameTime())) {
                 return;
             }
-            if (action == LAUNCH || action == DOCK) {
+            if (action == LAUNCH || action == DOCK || action == EXIT_PASSAGE) {
+                if (!player.isAlive() || player.isSpectator()) return;
                 if (action == LAUNCH && !physical) {
                     handleLaunch(player, level, terminal, ship);
                 } else if (action == DOCK && physical) {
                     handleDock(player, level);
+                } else if (action == EXIT_PASSAGE && physical) {
+                    com.opamb.barotrauma.campaign.CampaignManager.leaveAtExit(player, level);
                 }
                 return;
             }
             if (terminal.condition() <= 0.0D) {
                 return;
             }
-            BlockPos terminalCell = physical
-                    ? com.opamb.barotrauma.ship.vs.VsPilot.toAssembly(terminal.getBlockPos())
-                    : terminal.getBlockPos();
-            double terminalVoltage = ship.simulation().consumerVoltage(terminalCell);
+            double terminalVoltage = terminal.operatingVoltage(level, ship, physical);
             if (terminalVoltage < ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE) {
                 if (action == SET_HEADING) {
                     BarotraumaMod.LOGGER.info("[helm] 拒绝 SET_HEADING：终端电压 {} < {}",
@@ -233,9 +234,6 @@ public record ShipActionPacket(BlockPos corePos, int action, int a, int b, int c
 
     /** 声纳屏"靠泊"：物理船按装配快照铺回世界；没船/不同维度由 {@code VsPilot.dock} 回报原因。 */
     private static void handleDock(ServerPlayer player, ServerLevel level) {
-        if (com.opamb.barotrauma.campaign.CampaignManager.leaveAtExit(player, level)) {
-            return;
-        }
         String message = com.opamb.barotrauma.ship.vs.VsPilot.dock(level);
         player.sendSystemMessage(Component.literal(message)
                 .withStyle(ChatFormatting.AQUA));

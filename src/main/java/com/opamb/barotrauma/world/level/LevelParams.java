@@ -122,9 +122,30 @@ public record LevelParams(
         return (int) Math.round(dims.tunnelRadius() * TERRAIN_SCALE / SCALE);
     }
 
+    /** 原作按海图边长插值预设的宽度并取整到 2000 原作单位。 */
+    public int connectionWidth(float mapDistance) {
+        float amount = Math.max(0, Math.min(1, (mapDistance - 100F) / 900F));
+        int min = (int) (dims.widthMin() * UNITS_PER_BLOCK / SCALE);
+        int max = (int) (dims.widthMax() * UNITS_PER_BLOCK / SCALE);
+        int originalUnits = (int) (min + (max - min) * amount);
+        return originalUnits / 2000 * 2000;
+    }
+
+    public int terrainWidthForConnection(int originalWidth) {
+        return originalWidth > 0
+                ? (int) Math.round(blocks(originalWidth) * TERRAIN_SCALE / SCALE) : terrainWidth();
+    }
+
+    public int terrainRouteLengthForWidth(int originalWidth) {
+        return terrainRouteLength(terrainWidthForConnection(originalWidth));
+    }
+
     /** 同原作在内缩后的区间插值两个端点。 */
     public int terrainRouteLength() {
-        int width = terrainWidth();
+        return terrainRouteLength(terrainWidth());
+    }
+
+    private int terrainRouteLength(int width) {
         int inset = Math.min(terrainTunnelRadius(), width / 5);
         return Math.max(1, (int) Math.round((width - 2 * inset) * (route.endX() - route.startX())));
     }
@@ -222,7 +243,9 @@ public record LevelParams(
                 case BASIC -> basic();
                 case ADVANCED -> advanced();
                 case MAZE -> maze();
+                case COLD_CAVERNS_TRANSITION -> coldCavernsTransition();
                 case OUTPOST -> outpost();
+                default -> throw new IllegalArgumentException("尚无三维地形参数：" + type.id());
             };
             CACHE[index] = cached;
         }
@@ -299,6 +322,24 @@ public record LevelParams(
                         3, 4, 0.3D, 0.5D,
                         0, 0, 0, 0.0D),
                 new Route(0.1D, 0.1D, 0.9D, 0.5D, true));
+    }
+
+    /** EuropanRidge.xml 1.15.33.2, the first connection entering Europan Ridge. */
+    private static LevelParams coldCavernsTransition() {
+        return new LevelParams(
+                LevelType.COLD_CAVERNS_TRANSITION, 100, 13, 100,
+                new Dimensions(blocks(140000), blocks(160000), heightBlocks(70000), blocks(8500)),
+                new TerrainShape(
+                        1, 2, blocks(2000), blocks(6000), 2,
+                        blocks(2000), blocks(1200),
+                        600 / 200.0D, 0.22D, 0.25D,
+                        blocks(10000), blocks(30000), 0.5D),
+                new Content(
+                        450, 6000, 80,
+                        blocks(19200), blocks(38400), blocks(9600), blocks(19200),
+                        3, 4, 0.4D, 0.5D,
+                        0, 1, 0, 0.0D),
+                new Route(0.1D, 0.1D, 0.9D, 0.7D, true));
     }
 
     /** outpost：宽高 400、主隧道 25000（大空腔）、无洞穴/资源物品、更少岩柱。 */

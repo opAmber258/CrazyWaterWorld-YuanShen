@@ -37,6 +37,16 @@ public record MissionStatePacket(int credits, long nowGameTime,
         }
         MissionSavedData data = MissionSavedData.get(serverLevel);
         List<Mission> active = data.activeMissions(player.getUUID());
+        if (serverLevel.dimension().equals(ModDimensions.THE_DEEP)) {
+            var campaign = CampaignState.wallet(serverLevel);
+            if (campaign.round().isDiving() && !campaign.selectedMissions().isEmpty()) {
+                active = data.missions().values().stream().filter(Mission::isTaken)
+                        .filter(mission -> campaign.selectedMissions().contains(Integer.toString(mission.id)))
+                        .sorted(java.util.Comparator.comparingInt(mission ->
+                                campaign.selectedMissions().indexOf(Integer.toString(mission.id))))
+                        .limit(MissionSavedData.MAX_ACTIVE).toList();
+            }
+        }
         int[] ids = new int[active.size()];
         int[] states = new int[active.size()];
         long[] deadlines = new long[active.size()];
@@ -52,21 +62,24 @@ public record MissionStatePacket(int credits, long nowGameTime,
             cargoPerCrate[i] = mission.cargoPerCrate();
             activeDest[i] = mission.destinationNode();
         }
-        var missions = data.missions();
+        int node = serverLevel.dimension().equals(ModDimensions.THE_DEEP)
+                ? CampaignState.wallet(serverLevel).currentNode() : -1;
+        List<Integer> offerIds = node >= 0 ? data.offerIds(node) : List.of();
+        var visibleOffers = new java.util.HashSet<>(offerIds);
+        var missions = data.missions().values().stream()
+                .filter(mission -> Mission.contractSerial(mission.id) == 0 || visibleOffers.contains(mission.id))
+                .toList();
         int[] poolIds = new int[missions.size()];
         int[] poolStates = new int[missions.size()];
         boolean[] poolTaken = new boolean[missions.size()];
         int index = 0;
-        for (Mission mission : missions.values()) {
+        for (Mission mission : missions) {
             poolIds[index] = mission.id;
             poolStates[index] = mission.state().ordinal();
             poolTaken[index] = mission.isTaken();
             index++;
         }
-        // 海图只需要“当前站”挂着的报价；每站各自刷新，未接的留在站里。
-        int node = serverLevel.dimension().equals(ModDimensions.THE_DEEP)
-                ? CampaignState.wallet(serverLevel).currentNode() : -1;
-        List<Integer> offerIds = node >= 0 ? data.offerIds(node) : List.of();
+        // 海图只需要当前站的报价。
         int[] offers = new int[offerIds.size()];
         int[] offerDests = new int[offerIds.size()];
         for (int i = 0; i < offerIds.size(); i++) {

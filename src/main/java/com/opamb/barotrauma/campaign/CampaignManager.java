@@ -8,24 +8,39 @@ import com.opamb.barotrauma.ship.ShipState;
 import com.opamb.barotrauma.ship.vs.VsPilot;
 import com.opamb.barotrauma.ship.vs.VsState;
 import com.opamb.barotrauma.ship.vs.VsSupport;
+import com.opamb.barotrauma.world.BeaconStation;
 import com.opamb.barotrauma.world.CampaignLevels;
 import com.opamb.barotrauma.world.DeepSeaChunkGenerator;
 import com.opamb.barotrauma.world.DockingBay;
 import com.opamb.barotrauma.world.ModDimensions;
 import com.opamb.barotrauma.world.MissionInstance;
 import com.opamb.barotrauma.world.StarterSub;
+import com.opamb.barotrauma.world.StarterOutpost;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /** 战役的出航、返港和任务结算。 */
 public final class CampaignManager {
     // 只保留旧测试/诊断 API，不用于抵达判定。
     public static final double ARRIVAL_HORIZONTAL = 64, ARRIVAL_VERTICAL = 32;
+    private static final String LAST_VOYAGE = "BarotraumaLastVoyage";
+    private static final String REJOIN_PENDING = "BarotraumaRejoinPending";
+    private static final String LOGGED_OUT_ABOARD = "BarotraumaLoggedOutAboard";
+    private record PendingDeparture(ServerLevel level, UUID requester, int origin, int destination,
+                                    List<String> missions, long earliest, long expires) {}
+    private static PendingDeparture pendingDeparture;
+    private record PendingBorderJump(ServerLevel level, int destination, long earliest, long expires) {}
+    private static PendingBorderJump pendingBorderJump;
+    private record BoardingCheck(UUID voyage, long tick, long expires) {}
+    private static final Map<UUID, BoardingCheck> boardingChecks = new HashMap<>();
     private CampaignManager() {}
 
     /** 从当前节点出发到相邻节点。 */
@@ -36,15 +51,34 @@ public final class CampaignManager {
 
     /** 校验相邻边、阶段与全员登船后开始下潜。 */
     public static boolean startTravel(ServerPlayer player, int origin, int destination, List<String> ids) {
+        return startTravel(player, origin, destination, ids, false);
+    }
+
+    /** 正常界面首次装配时，让 VS2 先在原泊位完成船坞区块注册。 */
+    public static boolean requestTravel(ServerPlayer player, int origin, int destination, List<String> ids) {
+        return startTravel(player, origin, destination, ids, true);
+    }
+
+    private static boolean startTravel(ServerPlayer player, int origin, int destination, List<String> ids,
+                                       boolean waitForAssembly) {
         ServerLevel deep = player.server.getLevel(ModDimensions.THE_DEEP);
         if (deep == null) return false;
         CampaignState state = CampaignState.wallet(deep);
-        // 海图勾选的任务 id（字符串）；格式不对/任务已被接走/超过 3 条都拒绝。
+        var requestedEdge = state.map() == null ? null : state.map().edge(origin, destination);
+        if (requestedEdge != null && requestedEdge.locked() && state.currentNode() == origin) {
+            BarotraumaMod.LOGGER.info("[border] blocked departure player={} origin={} destination={}",
+                    player.getGameProfile().getName(), origin, destination);
+            player.sendSystemMessage(Component.translatable("campaign.barotrauma.chart.locked_info"));
+            sync(player);
+            return false;
+        }
+        // 海图勾选的任务 id（字符串）；格式不对、报价已被接取或超出出航上限时拒绝。
         java.util.List<Integer> booked = missionIds(ids);
         if (player.serverLevel() != deep || !player.isAlive() || player.isSpectator()
                 || state.round().phase() != RoundPhase.AT_NODE
+                || pendingDeparture != null || pendingBorderJump != null
                 || state.currentNode() != origin
-                || !CampaignMap.connects(origin, destination)
+                || !state.connects(origin, destination)
                 || booked == null
                 || !com.opamb.barotrauma.mission.MissionNpc.canBook(deep, player, origin, destination, booked)) {
             BarotraumaMod.LOGGER.info("[campaign] 下潜被拒绝：level={} alive={} spectator={} phase={} current={} origin={} dest={} ids={}",
@@ -63,6 +97,8 @@ public final class CampaignManager {
             return departureFailed(player, "请把潜艇开回出发泊位，并让船员做好出航准备");
         }
 
+        ensureCheckpoint(deep);
+
         var connection = CampaignLevels.connection(origin, destination);
         if (!(deep.getChunkSource().getGenerator() instanceof DeepSeaChunkGenerator generator)) {
             return departureFailed(player, "深海区块生成器不可用");
@@ -75,6 +111,8 @@ public final class CampaignManager {
         boolean endHasOutpost = CampaignLevels.hasOutpost(destination);
         MissionInstance.preloadNear(deep, start.at(0, MissionInstance.ANCHOR_Y, 0), 2);
         MissionInstance.preloadNear(deep, end.at(0, MissionInstance.ANCHOR_Y, 0), 1);
+        if (state.wasSettled(origin)) DockingBay.ensureDevelopedEntrance(deep, start);
+        if (state.wasSettled(destination)) DockingBay.ensureDevelopedEntrance(deep, end);
         if ((startHasOutpost && !DockingBay.hasBerth(deep, start))
                 || (endHasOutpost && !DockingBay.hasBerth(deep, end))) {
             return departureFailed(player, "航行关的对接入口未生成");
@@ -90,6 +128,12 @@ public final class CampaignManager {
             if (!VsState.active()) {
                 DockingBay.setHatchOpen(deep, station, true);
                 return departureFailed(player, result);
+            }
+            if (waitForAssembly) {
+                long now = deep.getGameTime();
+                pendingDeparture = new PendingDeparture(deep, player.getUUID(), origin, destination,
+                        List.copyOf(ids), now + 5L, now + 120L);
+                return true;
             }
         }
 
@@ -122,27 +166,57 @@ public final class CampaignManager {
                 level.startDistance(), MissionInstance.SPACING, level.terrain());
         state.round().updateConnection(true);
         restoreRoute(state.round());
+        if (connection.edge() != null && BeaconStation.supports(connection.edge())) {
+            var position = BeaconStation.prepare(deep, connection.edge(), generator.terrainSeed(deep));
+            state.round().placeBeacon(position);
+            if (position == null && !connection.edge().beaconActive()) {
+                state.removeUnplacedBeacon(origin, destination);
+                CampaignLevels.setServerMap(state.map());
+            }
+        }
 
         Vec3 shift = target.subtract(before);
         for (int i = 0; i < players.size(); i++) {
             ServerPlayer online = players.get(i);
             Vec3 pos = positions.get(i).add(shift);
+            if (online.connection != null) {
+                ModNetwork.sendToPlayer(online, new com.opamb.barotrauma.network.SwimStatePacket(
+                        false, false, com.opamb.barotrauma.network.SwimStatePacket.DETACH_FOR_DOCK));
+            }
             online.stopRiding();
+            com.opamb.barotrauma.ship.vs.VsServerDrag.detach(online);
             online.teleportTo(deep, pos.x, pos.y, pos.z, online.getYRot(), online.getXRot());
             online.setDeltaMovement(Vec3.ZERO);
             online.fallDistance = 0;
+            board(state, online);
+            if (online.connection != null) {
+                long now = deep.getGameTime();
+                boardingChecks.put(online.getUUID(), new BoardingCheck(state.round().voyageId(), now + 12, now + 60));
+            }
             online.sendSystemMessage(Component.translatable("campaign.barotrauma.boarded"));
         }
         com.opamb.barotrauma.data.MissionSavedData.get(deep).endVisit(origin);
         com.opamb.barotrauma.station.StoreService.deliverPendingOnDeparture(deep, VsPilot.corePos(), players);
         if (!booked.isEmpty()) {
             com.opamb.barotrauma.mission.MissionNpc.accept(player, origin, destination, booked);
-            com.opamb.barotrauma.world.MineralVeins.spawnForTravel(
-                    deep, anchor, connection.endpoint(level, connection.first()), booked);
+            for (ServerPlayer online : deep.players()) {
+                if (online == player || online.connection == null) continue;
+                ModNetwork.sendToPlayer(online, com.opamb.barotrauma.network.MissionStatePacket.build(online, deep));
+            }
         }
-        BarotraumaMod.LOGGER.info("[campaign] 离港 {} → {}，关卡 {}，种子 {}，泊位 {} → {}",
-                origin, destination, level.type().id(), level.seed(), start, end);
+        com.opamb.barotrauma.world.MineralVeins.spawnForTravel(
+                deep, level, connection.endpoint(level, connection.first()), booked, generator.terrainSeed(deep));
+        BarotraumaMod.LOGGER.info("[campaign] 离港 {} → {}，关卡 {}，种子 {}，难度 {}，泊位 {} → {}",
+                origin, destination, level.type().id(), level.seed(), level.difficulty(), start, end);
+        if (level.type() == com.opamb.barotrauma.world.level.LevelType.COLD_CAVERNS_TRANSITION) {
+            BarotraumaMod.LOGGER.info("[border] loaded biome=europanridge type=LocationConnection preset={} seed={} hash={} width={} ship={} voyage={} crew={}",
+                    level.type().id(), connection.edge().seed(), level.seed(), connection.edge().width(), target,
+                    state.round().voyageId(), players.stream().map(p -> p.getGameProfile().getName() + "@" + p.position()).toList());
+        }
+        CampaignSpectating.nextRound(deep);
+        if (hasBeaconObjective(state)) announceBeacon(deep, "campaign.barotrauma.beacon_objective");
         syncAll(player.server);
+        saveCampaign(deep);
         return true;
     }
 
@@ -160,6 +234,13 @@ public final class CampaignManager {
     public static boolean crewAboard(ServerLevel level) {
         return crew(level).stream().allMatch(player -> player.isAlive()
                 && Boolean.TRUE.equals(VsState.queryInsideCompartment(level, player.position())));
+    }
+
+    public static boolean canFinishPassage(ServerLevel level, @org.jetbrains.annotations.Nullable DockingBay.Site approach) {
+        return crew(level).stream().anyMatch(player -> player.isAlive() && !CampaignSpectating.pending(player)
+                && (VsPilot.isAboard(level, player) || (approach != null
+                && approach.equals(DockingBay.siteAt(player.getBlockX(), player.getBlockZ()))
+                && DockingBay.isDryPassage(level, player.getBoundingBox().getCenter()))));
     }
 
     private static boolean canDepartBerth(ServerLevel level, DockingBay.Site station) {
@@ -182,7 +263,7 @@ public final class CampaignManager {
     }
 
     /** 出发站是否已经由世界生成铺出来（旧存档的区块不会补生成）。 */
-    private static DockingBay.Site currentSite(CampaignState state) {
+    public static DockingBay.Site currentSite(CampaignState state) {
         if (!CampaignLevels.hasOutpost(state.currentNode())) {
             return null;
         }
@@ -196,19 +277,62 @@ public final class CampaignManager {
         return CampaignLevels.station(state.currentNode());
     }
 
+    public static boolean spawnNewCrewAtStation(ServerPlayer player, ServerLevel deep) {
+        CampaignState state = CampaignState.get(deep);
+        DockingBay.Site site = currentSite(state);
+        if (site == null || state.round().phase() != RoundPhase.AT_NODE || !player.isAlive()) return false;
+        BlockPos hall = site.at(4, -62, 5);
+        deep.getChunkAt(hall);
+        BlockPos staff = StarterOutpost.staffSpot(deep, site, com.opamb.barotrauma.entity.NpcEntity.ROLE_MISSION);
+        BlockPos spawn = staff == null ? hall : staff.north(2);
+        if (!safeStationSpawn(deep, player, spawn)) {
+            spawn = com.opamb.barotrauma.mission.MissionNpc.spotFor(deep, site);
+            if (spawn == null || !safeStationSpawn(deep, player, spawn)) return false;
+        }
+        if (state.currentNode() == CampaignMap.START_NODE) StarterSub.ensure(deep);
+        Vec3 entry = Vec3.atBottomCenterOf(spawn);
+        player.teleportTo(deep, entry.x, entry.y, entry.z, 0, 0);
+        player.setRespawnPosition(ModDimensions.THE_DEEP, spawn, 0, true, false);
+        return true;
+    }
+
+    private static boolean safeStationSpawn(ServerLevel deep, ServerPlayer player, BlockPos pos) {
+        Vec3 entry = Vec3.atBottomCenterOf(pos);
+        return deep.hasChunkAt(pos) && deep.getBlockState(pos.below()).isSolid()
+                && com.opamb.barotrauma.world.OceanEnvironment.isInOutpostDryZone(deep, entry)
+                && deep.noCollision(player, player.getBoundingBox().move(entry.subtract(player.position())));
+    }
+
     /** 深海玩家从旧关卡重连时，先尝试回到当前站区或潜艇。 */
     public static boolean rejoinScene(ServerPlayer player, ServerLevel deep, boolean force) {
-        if (player.isSpectator() || (!force && player.level() != deep)) {
+        if (!player.isAlive() || player.isSpectator() || (!force && player.level() != deep)) {
             return false;
         }
-        RoundState round = CampaignState.get(deep).round();
+        CampaignState state = CampaignState.get(deep);
+        RoundState round = state.round();
         Vec3 spawn;
         if (round.connection()) {
             var current = CampaignLevels.regionConnection(round.instanceX(), round.instanceZ());
             var saved = CampaignLevels.regionConnection(player.getBlockX(), player.getBlockZ());
-            if (!force && current != null && current.equals(saved)) return false;
+            var tag = player.getPersistentData();
+            UUID voyage = round.voyageId();
+            boolean sameVoyage = !tag.hasUUID(LAST_VOYAGE) || voyage == null
+                    || voyage.equals(tag.getUUID(LAST_VOYAGE));
+            if (!VsState.active()) {
+                tag.putBoolean(REJOIN_PENDING, true);
+                return true;
+            }
+            if (!force && !tag.getBoolean(LOGGED_OUT_ABOARD) && sameVoyage
+                    && current != null && current.equals(saved)) {
+                board(state, player);
+                tag.remove(REJOIN_PENDING);
+                return false;
+            }
             List<Vec3> positions = VsState.boardingPositions(deep, 1);
-            if (positions.isEmpty()) return false;
+            if (positions.isEmpty()) {
+                tag.putBoolean(REJOIN_PENDING, true);
+                return true;
+            }
             spawn = positions.get(0);
         } else if (round.stationNode() >= 0) {
             DockingBay.Site site = CampaignLevels.station(round.stationNode());
@@ -227,10 +351,67 @@ public final class CampaignManager {
         if (com.opamb.barotrauma.ship.vs.VsSupport.available()) {
             com.opamb.barotrauma.ship.vs.VsServerDrag.detach(player);
         }
+        if (player.connection != null) {
+            if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+            ModNetwork.sendToPlayer(player, new com.opamb.barotrauma.network.SwimStatePacket(
+                    false, false, com.opamb.barotrauma.network.SwimStatePacket.DETACH_FOR_DOCK));
+        }
         player.teleportTo(deep, spawn.x, spawn.y, spawn.z, player.getYRot(), player.getXRot());
         player.setDeltaMovement(Vec3.ZERO);
         player.fallDistance = 0;
+        player.getPersistentData().remove(REJOIN_PENDING);
+        player.getPersistentData().remove(LOGGED_OUT_ABOARD);
+        if (round.isDiving()) board(state, player);
         return true;
+    }
+
+    /** A safe seat on the current physical or docked campaign submarine. */
+    static Vec3 returnToShipPosition(ServerLevel deep) {
+        CampaignState state = CampaignState.get(deep);
+        if (VsPilot.hasShip()) {
+            var positions = VsState.boardingPositions(deep, 1);
+            return positions.isEmpty() ? null : positions.get(0);
+        }
+        if (state.round().isDiving()) return null;
+        DockingBay.Site station = currentSite(state);
+        if (station == null || starterCorePos(deep, station) == null) return null;
+        Vec3 spawn = StarterSub.layout(deep).spawn().add(station.x(), station.y(0), station.z());
+        BlockPos feet = BlockPos.containing(spawn);
+        deep.getChunkAt(feet);
+        return deep.noCollision(new net.minecraft.world.phys.AABB(spawn.x - 0.3, spawn.y, spawn.z - 0.3,
+                spawn.x + 0.3, spawn.y + 1.8, spawn.z + 0.3)) ? spawn : null;
+    }
+
+    static void rememberLogout(ServerPlayer player) {
+        ServerLevel level = player.serverLevel();
+        if (level.dimension().equals(ModDimensions.THE_DEEP)
+                && CampaignState.get(level).round().isDiving()
+                && Boolean.TRUE.equals(VsState.queryInsideCompartment(level, player.position()))) {
+            player.getPersistentData().putBoolean(LOGGED_OUT_ABOARD, true);
+        }
+    }
+
+    private static void board(CampaignState state, ServerPlayer player) {
+        UUID voyage = state.round().voyageId();
+        if (voyage != null) player.getPersistentData().putUUID(LAST_VOYAGE, voyage);
+    }
+
+    static void markBoarded(ServerLevel deep, ServerPlayer player) {
+        board(CampaignState.get(deep), player);
+    }
+
+    static void ensureCheckpoint(ServerLevel deep) {
+        var server = deep.getServer();
+        if (CampaignCheckpoint.enabled(server) && !CampaignCheckpoint.available(CampaignCheckpoint.worldDirectory(server))
+                && CampaignState.get(deep).round().phase() == RoundPhase.AT_NODE) {
+            saveCampaign(deep);
+            CampaignCheckpoint.captureSavedWorld(server);
+        }
+    }
+
+    static void saveCampaign(ServerLevel deep) {
+        VsPilot.flushShipRecord(deep);
+        deep.getServer().saveEverything(false, true, true);
     }
 
     private static String launchStarter(ServerLevel deep, DockingBay.Site site) {
@@ -295,9 +476,10 @@ public final class CampaignManager {
         int fallbackDistance = round.terrain() == com.opamb.barotrauma.world.level.TerrainTemplate.LEGACY
                 ? params.routeLength() : params.terrainRouteLength();
         int distance = round.levelDistance() > 0 ? round.levelDistance() : fallbackDistance;
+        int width = connection != null && connection.edge() != null ? connection.edge().width() : 0;
         MissionInstance.RouteLevel level = new MissionInstance.RouteLevel(
                 slot, type, round.levelSeed(), round.levelDifficulty(), distance,
-                round.instanceX(), round.terrain());
+                round.instanceX(), round.terrain(), width);
         // AT_NODE 也恢复哨站标记：routeSlot 不随存档保存，重启后默认 true 会在无人航路点建站。
         // 关卡配置与标记一次写锁发布，生成线程不会读到"新关卡 + 旧 routeSlot"。
         boolean reversed = connection != null && round.isDiving() && round.origin() == connection.second();
@@ -309,9 +491,58 @@ public final class CampaignManager {
     public static void tick(MinecraftServer server) {
         ServerLevel deep = server.getLevel(ModDimensions.THE_DEEP);
         if (deep == null) return;
+        continueBorderJump(deep);
+        continueDeparture(deep);
         CampaignState state = CampaignState.wallet(deep);
         RoundState round = state.round();
+        CampaignSpectating.tick(deep);
+        if (round.phase() == RoundPhase.FAILED) {
+            BeaconStation.keepLoaded(deep, round.beacon(), false);
+            return;
+        }
         restoreRoute(round);
+        if (round.isDiving() && round.beacon() != null) {
+            if (deep.getGameTime() % 20 == 0) BeaconStation.keepLoaded(deep, round.beacon(), true);
+            if (hasBeaconObjective(state) && !round.beaconObjectiveShown()
+                    && BeaconStation.working(deep, round.beacon())) {
+                round.showBeaconObjectiveComplete();
+                state.setDirty();
+                BarotraumaMod.LOGGER.info("[beacon] {} → {} 开始传输，声呐 {}",
+                        round.origin(), round.destination(), round.beacon().toShortString());
+                announceBeacon(deep, "campaign.barotrauma.beacon_online");
+                syncAll(server);
+            }
+        }
+        boardingChecks.entrySet().removeIf(entry -> {
+            BoardingCheck check = entry.getValue();
+            if (!round.isDiving() || !check.voyage.equals(round.voyageId())) return true;
+            if (deep.getGameTime() < check.tick) return false;
+            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+            if (player == null || !player.isAlive() || player.isSpectator() || player.serverLevel() != deep
+                    || deep.getGameTime() >= check.expires) return true;
+            // VS2 先发布刚体变换，再开始模拟目的地的船体碰撞。
+            if (!Boolean.TRUE.equals(VsState.queryInsideCompartment(deep, player.position()))) {
+                BarotraumaMod.LOGGER.debug("[campaign] 转场后补齐登船落点 {}", player.position());
+                rejoinScene(player, deep, true);
+            }
+            entry.setValue(new BoardingCheck(check.voyage, deep.getGameTime() + 12, check.expires));
+            return false;
+        });
+        // VS2 may restore the block snapshot at the original berth if its saved body is missing.
+        if (round.isDiving() && round.connection() && round.startHasOutpost() && !VsPilot.hasShip()
+                && deep.getGameTime() % 20 == 0
+                && com.opamb.barotrauma.data.ShipSavedData.get(deep).assembled() == null) {
+            DockingBay.Site station = CampaignLevels.station(round.origin());
+            if (starterCorePos(deep, station) != null) {
+                DockingBay.setHatchOpen(deep, station, true);
+                finishTravel(deep, state, round.origin(), true);
+            }
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.isAlive() && player.getPersistentData().getBoolean(REJOIN_PENDING)) {
+                rejoinScene(player, deep, true);
+            }
+        }
         // 在途旧存档仍可抵达以前生成的无人出口。
         if (!round.connection() && round.isDiving() && !round.endHasOutpost()
                 && exitAt(deep, VsPilot.shipPosition()) >= 0) {
@@ -319,11 +550,113 @@ public final class CampaignManager {
         }
     }
 
+    static void clearPendingDeparture() {
+        pendingDeparture = null;
+        pendingBorderJump = null;
+        boardingChecks.clear();
+    }
+
+    /** 验收指令离开物理艇时，停止本次登船纠偏。 */
+    public static void detachForBeaconTeleport(ServerPlayer player) {
+        boardingChecks.remove(player.getUUID());
+        player.getPersistentData().remove(REJOIN_PENDING);
+        com.opamb.barotrauma.ship.vs.VsServerDrag.detach(player);
+        if (player.connection != null) {
+            ModNetwork.sendToPlayer(player, new com.opamb.barotrauma.network.SwimStatePacket(
+                    false, false, com.opamb.barotrauma.network.SwimStatePacket.DETACH_FOR_DOCK));
+        }
+    }
+
+    /** Shortcut for a fresh OP test campaign. Uses the actual ship and station berth. */
+    public static String requestBorderJump(ServerPlayer player, int destination) {
+        ServerLevel deep = player.serverLevel();
+        if (!deep.dimension().equals(ModDimensions.THE_DEEP) || !player.isAlive() || player.isSpectator()) {
+            return "请在深海起始站以存活船员身份执行";
+        }
+        var state = CampaignState.wallet(deep);
+        var target = state.node(destination);
+        if (pendingDeparture != null || pendingBorderJump != null || VsState.active()
+                || state.round().phase() != RoundPhase.AT_NODE || state.currentNode() != CampaignMap.START_NODE
+                || state.roundsCompleted() != 0 || !state.selectedMissions().isEmpty()) {
+            return "请从尚未出航、未选择合同的新测试档执行";
+        }
+        if (!CampaignBorder.hasLockedExit(state.map(), target)) return "目标不是仍封锁的寒冷深穴边境站";
+        var station = CampaignLevels.station(destination);
+        MissionInstance.preloadNear(deep, station.at(0, -72, 0), 2);
+        if (!DockingBay.hasBerth(deep, station)) return "目标站泊位未生成";
+
+        var origin = CampaignLevels.station(CampaignMap.START_NODE);
+        DockingBay.setHatchOpen(deep, origin, false);
+        String result = launchStarter(deep, origin);
+        if (!VsState.active()) {
+            DockingBay.setHatchOpen(deep, origin, true);
+            return result;
+        }
+        long now = deep.getGameTime();
+        pendingBorderJump = new PendingBorderJump(deep, destination, now + 5, now + 200);
+        return null;
+    }
+
+    private static void continueBorderJump(ServerLevel deep) {
+        var jump = pendingBorderJump;
+        long now = deep.getGameTime();
+        if (jump == null || jump.level() != deep || now < jump.earliest()) return;
+        boolean ready = VsPilot.coreYardPos() != null;
+        if (!ready && now < jump.expires()) return;
+        pendingBorderJump = null;
+        var target = CampaignLevels.station(jump.destination());
+        String result = ready ? VsPilot.dockAtCampaignEntrance(deep, target) : "潜艇装配超时";
+        if (!ready || VsPilot.hasShip()) {
+            var origin = CampaignLevels.station(CampaignMap.START_NODE);
+            if (VsPilot.hasShip()) VsPilot.dockAtCampaignEntrance(deep, origin);
+            for (ServerPlayer player : crew(deep)) departureFailed(player, result);
+            return;
+        }
+
+        var state = CampaignState.wallet(deep);
+        state.finishTravel(jump.destination(), true);
+        restoreRoute(state.round());
+        for (ServerPlayer player : crew(deep)) {
+            rejoinScene(player, deep, true);
+            player.sendSystemMessage(Component.literal("快捷验收已抵达边境站 #" + jump.destination()
+                    + "。请上站与边境官员交谈。"));
+        }
+        com.opamb.barotrauma.mission.MissionNpc.ensureStations(deep);
+        saveCampaign(deep);
+        if (CampaignCheckpoint.enabled(deep.getServer())) CampaignCheckpoint.captureSavedWorld(deep.getServer());
+        syncAll(deep.getServer());
+        BarotraumaMod.LOGGER.info("[border] acceptance shortcut docked at station={} bank={} faction={}",
+                jump.destination(), state.credits(), state.node(jump.destination()).faction());
+    }
+
+    private static void continueDeparture(ServerLevel deep) {
+        PendingDeparture pending = pendingDeparture;
+        if (pending == null || pending.level != deep || deep.getGameTime() < pending.earliest) return;
+        var server = deep.getServer();
+        var player = server.getPlayerList().getPlayer(pending.requester);
+        var state = CampaignState.get(deep);
+        boolean expired = deep.getGameTime() >= pending.expires;
+        if (player != null && player.isAlive() && !player.isSpectator() && player.serverLevel() == deep
+                && state.round().phase() == RoundPhase.AT_NODE && state.currentNode() == pending.origin
+                && !expired) {
+            if (VsPilot.coreYardPos() == null) return;
+            pendingDeparture = null;
+            if (startTravel(player, pending.origin, pending.destination, pending.missions, false)) return;
+        }
+        pendingDeparture = null;
+        if (state.round().phase() == RoundPhase.AT_NODE && state.currentNode() == pending.origin) {
+            DockingBay.Site station = currentSite(state);
+            if (station != null) DockingBay.setHatchOpen(deep, station, true);
+        }
+        if (expired && player != null) departureFailed(player, "潜艇装配未就绪，请重新出航");
+    }
+
     /** 在无人端点显示结束航程按钮。返回值为即将进入的海图节点。 */
     public static int exitAt(ServerLevel deep, Vec3 ship) {
         if (ship == null || !deep.dimension().equals(ModDimensions.THE_DEEP)) return -1;
         RoundState round = CampaignState.get(deep).round();
-        if (!round.isDiving() || !round.hasInstance() || MissionInstance.routeLevel() == null) return -1;
+        if (!round.isDiving() || !round.hasInstance()
+                || MissionInstance.routeLevel() == null) return -1;
         if (!round.endHasOutpost()
                 && ship.distanceToSqr(Vec3.atCenterOf(CampaignLevels.destinationExit(round))) <= 32 * 32) {
             return round.destination();
@@ -340,7 +673,7 @@ public final class CampaignManager {
     public static boolean leaveAtExit(ServerPlayer player, ServerLevel deep) {
         int node = exitAt(deep, VsPilot.shipPosition());
         if (node < 0) return false;
-        if (!crewAboard(deep)) {
+        if (!canFinishPassage(deep, null)) {
             player.sendSystemMessage(Component.translatable("campaign.barotrauma.not_ready"));
             return true;
         }
@@ -362,7 +695,8 @@ public final class CampaignManager {
     }
 
     private static int dockingNode(RoundState round, DockingBay.Site approach) {
-        if (!round.isDiving() || !round.hasInstance() || MissionInstance.routeLevel() == null) return -1;
+        if (!round.isDiving() || !round.hasInstance()
+                || MissionInstance.routeLevel() == null) return -1;
         if (round.endHasOutpost() && CampaignLevels.destination(round).equals(approach)) return round.destination();
         if (round.startHasOutpost() && CampaignLevels.origin(round).equals(approach)) return round.origin();
         return -1;
@@ -387,26 +721,76 @@ public final class CampaignManager {
     private static void finishTravel(ServerLevel deep, CampaignState state, int node, boolean atStation) {
         RoundState round = state.round();
         BlockPos berth = atStation ? DockingBay.dockCore(CampaignLevels.station(node), StarterSub.layout(deep)) : null;
-        if (node == round.destination()) {
+        int origin = round.origin();
+        boolean returned = node == origin;
+        settleBeacon(deep, state);
+        if (!returned) {
             settleMissions(deep, state, node, berth);
         } else {
             abandonRouteMissions(deep, round.destination(), berth);
         }
+        if (round.connection()) com.opamb.barotrauma.world.MineralVeins.clearMissionDeposits(deep, round.instanceX());
         if (!atStation && VsPilot.state() != null && VsPilot.shipPosition() != null) {
             VsPilot.state().setHelm(0, 0, 0);
             VsPilot.state().holdAt(VsPilot.shipPosition());
         }
         BarotraumaMod.LOGGER.info("[campaign] 结束航程 {} → {}，进入节点 {}（站区={}）",
                 round.origin(), round.destination(), node, atStation);
+        int elapsed = (int) Math.min(5, Math.max(0, deep.getGameTime() - round.startedAtGameTime()) / 12000);
+        int steps = returned ? elapsed : Math.max(1, elapsed);
         state.finishTravel(node, atStation);
+        state.progressWorld(steps);
+        CampaignLevels.setServerMap(state.map());
+        var missions = com.opamb.barotrauma.data.MissionSavedData.get(deep);
+        missions.progressOffers(origin, steps);
         restoreRoute(round);
-        com.opamb.barotrauma.data.MissionSavedData.get(deep).resetFailed();
+        for (ServerPlayer player : crew(deep)) {
+            if (!CampaignSpectating.pending(player) && (atStation || (VsState.active() && !VsPilot.isAboard(deep, player)))) {
+                rejoinScene(player, deep, !atStation);
+            }
+        }
+        CampaignSpectating.nextRound(deep);
+        missions.resetFailed();
         for (ServerPlayer online : deep.players()) {
+            if (returned) {
+                online.sendSystemMessage(Component.translatable("campaign.barotrauma.returned"));
+            }
             ModNetwork.sendToPlayer(online,
                     com.opamb.barotrauma.network.MissionStatePacket.build(online, deep));
         }
         syncAll(deep.getServer());
-        deep.getServer().saveEverything(false, false, true);
+        saveCampaign(deep);
+        if (CampaignCheckpoint.enabled(deep.getServer())
+                && deep.players().stream().anyMatch(player -> player.isAlive() && !player.isSpectator())) {
+            CampaignCheckpoint.captureSavedWorld(deep.getServer());
+        }
+    }
+
+    public static boolean hasBeaconObjective(CampaignState state) {
+        RoundState round = state.round();
+        if (!round.isDiving() || round.beacon() == null || state.map() == null) return false;
+        var edge = state.map().edge(round.origin(), round.destination());
+        return edge != null && edge.survey().beacon() && !edge.beaconActive();
+    }
+
+    private static void settleBeacon(ServerLevel deep, CampaignState state) {
+        RoundState round = state.round();
+        if (hasBeaconObjective(state)) {
+            int creditsBefore = state.credits();
+            boolean success = state.settleBeacon(round.origin(), round.destination(), BeaconStation.working(deep, round.beacon()));
+            BarotraumaMod.LOGGER.info("[beacon] {} → {} 结算={}，钱包 {} → {}，途中上线={}",
+                    round.origin(), round.destination(), success, creditsBefore, state.credits(),
+                    round.beaconObjectiveShown());
+            announceBeacon(deep, success ? "campaign.barotrauma.beacon_success"
+                    : "campaign.barotrauma.beacon_failure");
+        }
+        BeaconStation.keepLoaded(deep, round.beacon(), false);
+    }
+
+    private static void announceBeacon(ServerLevel deep, String key) {
+        for (ServerPlayer player : deep.players()) {
+            player.sendSystemMessage(Component.translatable(key));
+        }
     }
 
     private static void abandonRouteMissions(ServerLevel deep, int destination, BlockPos berth) {
@@ -414,8 +798,8 @@ public final class CampaignManager {
         for (var owner : data.playersWithActiveMissions()) {
             ServerPlayer player = deep.getServer().getPlayerList().getPlayer(owner);
             for (var mission : data.activeMissions(owner)) {
-                if (mission.destinationNode() != destination) continue;
-                clearCargo(deep, player, mission, berth);
+                if (mission.destinationNode() >= 0 && mission.destinationNode() != destination) continue;
+                if (mission.isCargo()) clearCargo(deep, player, mission, berth);
                 data.failMission(mission);
             }
         }
@@ -478,39 +862,32 @@ public final class CampaignManager {
                 String detail;
                 boolean ok;
                 if (cargo) {
-                    int delivered = berth == null
-                            ? com.opamb.barotrauma.mission.MissionCargo.countDelivered(deep, player, mission)
-                            : com.opamb.barotrauma.mission.MissionCargo.countAtBerth(deep, berth, mission, true);
-                    ok = mission.cargoTotal() > 0
-                            && com.opamb.barotrauma.mission.MissionCargo.deliveredEnough(
-                            mission, delivered);
+                    var delivery = com.opamb.barotrauma.mission.MissionCargo.checkDelivery(deep, player, berth, mission);
+                    ok = delivery.completed();
                     payout = mission.cargoPayout();
-                    detail = "货物 " + delivered + "/" + mission.cargoTotal() + " 箱";
+                    detail = delivery.detail();
                 } else if (mission.type == com.opamb.barotrauma.mission.MissionType.SALVAGE) {
                     ok = consumeBlackBox(player);
                     payout = mission.reward;
                     detail = "黑匣子";
                 } else if (mission.type == com.opamb.barotrauma.mission.MissionType.MINERAL) {
-                    int have = com.opamb.barotrauma.mission.MissionProgress.countMineral(
-                            player, mission.mineralItem());
-                    int need = mission.mineralCount();
-                    ok = need > 0 && have >= need;
+                    var delivery = com.opamb.barotrauma.mission.MissionProgress.settleVoyageMineral(
+                            deep, berth, mission, wallet.round().mineralHarvestRound());
+                    ok = delivery.completed();
                     payout = mission.reward;
-                    detail = com.opamb.barotrauma.mission.MissionProgress.mineralName(
-                            mission.mineralItem()) + " " + have + "/" + need;
-                    if (ok) {
-                        // 原作 resourceHandoverAmount：只上交 25%，剩下的自己留着。
-                        com.opamb.barotrauma.mission.MissionProgress.consumeMineral(
-                                player, mission.mineralItem(), mission.mineralHandoverCount());
-                    }
+                    detail = delivery.detail();
                 } else {
                     // 侦察：途中到过目标点就是 READY。
                     ok = mission.state() == com.opamb.barotrauma.mission.Mission.State.READY;
                     payout = mission.reward;
                     detail = "侦察点";
                 }
+                if (cargo) clearCargo(deep, player, mission, berth);
+                BarotraumaMod.LOGGER.info("[campaign] #{} → #{} 合同 #{} 结算={} · {} · 奖励 {}",
+                        mission.originNode(), arrivedNode, mission.id, ok, detail, ok ? payout : 0);
                 if (ok) {
                     wallet.addCredits(payout);
+                    wallet.rewardMissionReputation(mission);
                     data.finish(player.getUUID(), mission);
                     player.sendSystemMessage(Component.literal(
                             "任务 #" + mission.id + " 完成！" + detail + " · +" + payout + " 马克")
@@ -520,9 +897,6 @@ public final class CampaignManager {
                     player.sendSystemMessage(Component.literal(
                             "任务 #" + mission.id + " 失败：" + detail + " 不达标（零报酬）")
                             .withStyle(net.minecraft.ChatFormatting.RED));
-                }
-                if (cargo) {
-                    clearCargo(deep, player, mission, berth);
                 }
             }
         }
@@ -538,24 +912,21 @@ public final class CampaignManager {
         int payout;
         String detail;
         if (cargo) {
-            int delivered = berth == null
-                    ? com.opamb.barotrauma.mission.MissionCargo.countDeliveredOffline(deep, mission)
-                    : com.opamb.barotrauma.mission.MissionCargo.countAtBerth(deep, berth, mission, false);
-            ok = mission.cargoTotal() > 0
-                    && com.opamb.barotrauma.mission.MissionCargo.deliveredEnough(
-                    mission, delivered);
+            var delivery = com.opamb.barotrauma.mission.MissionCargo.checkDelivery(deep, null, berth, mission);
+            ok = delivery.completed();
             payout = mission.cargoPayout();
-            detail = "货物 " + delivered + "/" + mission.cargoTotal() + " 箱";
+            detail = delivery.detail();
             clearCargo(deep, null, mission, berth);
         } else if (mission.type == com.opamb.barotrauma.mission.MissionType.SALVAGE) {
             ok = false;
             payout = 0;
             detail = "黑匣子（持有者离线，无法核对）";
         } else if (mission.type == com.opamb.barotrauma.mission.MissionType.MINERAL) {
-            ok = false;
-            payout = 0;
-            detail = com.opamb.barotrauma.mission.MissionProgress.mineralName(
-                    mission.mineralItem()) + "（持有者离线，无法核对）";
+            var delivery = com.opamb.barotrauma.mission.MissionProgress.settleVoyageMineral(
+                    deep, berth, mission, wallet.round().mineralHarvestRound());
+            ok = delivery.completed();
+            payout = mission.reward;
+            detail = delivery.detail();
         } else {
             ok = mission.state() == com.opamb.barotrauma.mission.Mission.State.READY;
             payout = mission.reward;
@@ -563,6 +934,7 @@ public final class CampaignManager {
         }
         if (ok) {
             wallet.addCredits(payout);
+            wallet.rewardMissionReputation(mission);
             data.finish(owner, mission);
         } else {
             data.failMission(mission);
@@ -574,7 +946,7 @@ public final class CampaignManager {
     private static void clearCargo(ServerLevel level, ServerPlayer owner,
                                    com.opamb.barotrauma.mission.Mission mission, BlockPos berth) {
         if (berth != null) {
-            com.opamb.barotrauma.mission.MissionCargo.clearAtBerth(level, berth, mission, owner != null);
+            com.opamb.barotrauma.mission.MissionCargo.clearAtBerth(level, berth, mission);
         } else if (owner != null) {
             com.opamb.barotrauma.mission.MissionCargo.clear(level, owner, mission);
         } else {
@@ -612,7 +984,18 @@ public final class CampaignManager {
             return;
         }
         CampaignState state = CampaignState.wallet(deep);
-        ModNetwork.sendToPlayer(player, CampaignStatePacket.build(state));
+        ShipState ship = VsPilot.activeLevel() == deep ? VsPilot.state() : null;
+        if (ship == null) {
+            DockingBay.Site station = currentSite(state);
+            if (station != null) {
+                BlockPos core = DockingBay.dockCore(station, StarterSub.layout(deep));
+                if (deep.hasChunkAt(core) && deep.getBlockEntity(core) instanceof ShipCoreBlockEntity terminal) {
+                    ship = terminal.state();
+                }
+            }
+        }
+        int rating = ship == null ? 0 : com.opamb.barotrauma.ship.ShipPressure.ratingMeters(ship);
+        ModNetwork.sendToPlayer(player, CampaignStatePacket.build(state, rating));
     }
 
     /** 把战役状态推给所有在线玩家。 */
@@ -626,12 +1009,4 @@ public final class CampaignManager {
                 && Math.abs(pos.getY() - anchor.getY()) <= ARRIVAL_VERTICAL;
     }
 
-    public static Component name(int node) {
-        MapNode n = CampaignMap.node(node);
-        if (n == null) {
-            return Component.literal("#" + node);
-        }
-        return Component.translatable("campaign.barotrauma.node." + n.id())
-                .append(Component.literal(" #" + n.id()));
-    }
 }

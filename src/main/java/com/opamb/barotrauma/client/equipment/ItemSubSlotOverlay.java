@@ -5,10 +5,13 @@ import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+
+import java.util.List;
 
 /**
  * 悬停子格：鼠标放在潜水服/焊接工具上时，<b>正上方</b>弹出一个 18×18 的小格，
@@ -66,7 +69,7 @@ public final class ItemSubSlotOverlay {
             progress = 0.0F;
         }
 
-        int hovered = hostIndex(menu, left, top, mouseX, mouseY);
+        int hovered = isOverPopup(menu, mouseX, mouseY) ? -1 : hostIndex(menu, left, top, mouseX, mouseY);
         if (hovered >= 0) {
             pinnedSlot = hovered;
         }
@@ -81,12 +84,18 @@ public final class ItemSubSlotOverlay {
             return;
         }
 
+        if (!menu.getCarried().isEmpty() && !ItemSubSlot.accepts(slot.getItem(), menu.getCarried())) {
+            reset();
+            return;
+        }
+
         int[] open = openPosition(slot, left, top);
         int startX = Mth.clamp(left + slot.x, 1, Math.max(1, screenWidth() - SIZE - 1));
         int startY = top + slot.y - 2;
         boolean keep = hovered >= 0
                 || insideInflated(left + slot.x, top + slot.y, mouseX, mouseY, 16, KEEP_MARGIN)
-                || insideInflated(drawnX, drawnY, mouseX, mouseY, SIZE - 2, KEEP_MARGIN);
+                || insideInflated(open[0], open[1], mouseX, mouseY, SIZE - 2, KEEP_MARGIN)
+                || progress > 0 && insideInflated(drawnX, drawnY, mouseX, mouseY, SIZE - 2, KEEP_MARGIN);
 
         // 刚打开：从宿主格上沿开始滑出。
         if (progress <= 0.0F && keep) {
@@ -128,7 +137,14 @@ public final class ItemSubSlotOverlay {
                     (alpha << 24) | HINT, false);
         } else {
             graphics.renderItem(contained, x, y);
-            graphics.renderItemDecorations(Minecraft.getInstance().font, contained, x, y);
+            Font font = Minecraft.getInstance().font;
+            graphics.renderItemDecorations(font, contained, x, y);
+            if (menu.getCarried().isEmpty() && isOverPopup(menu, mouseX, mouseY)) {
+                graphics.renderComponentTooltip(font, List.of(contained.getHoverName(),
+                                Component.translatable("gui.barotrauma.consumable_remaining",
+                                        contained.getMaxDamage() - contained.getDamageValue(), contained.getMaxDamage())),
+                        mouseX, mouseY);
+            }
         }
     }
 
@@ -136,17 +152,21 @@ public final class ItemSubSlotOverlay {
      * 点击命中时返回菜单槽下标；否则 -1。
      * 只在弹出格**已经基本展开**时才接受点击，避免动画途中看不见/还没到位就点。
      */
-    public static int hitTest(AbstractContainerMenu menu, int left, int top,
-                              double mouseX, double mouseY) {
-        if (menu != pinnedMenu || pinnedSlot < 0 || progress < 0.55F
-                || pinnedSlot >= menu.slots.size()) {
-            return -1;
-        }
+    public static int hitTest(AbstractContainerMenu menu, double mouseX, double mouseY) {
+        if (!isOverPopup(menu, mouseX, mouseY)) return -1;
         Slot slot = menu.slots.get(pinnedSlot);
         if (!slot.isActive() || !slot.hasItem() || !ItemSubSlot.hasSubSlot(slot.getItem())) {
             return -1;
         }
-        return inside(drawnX, drawnY, mouseX, mouseY, SIZE - 2) ? pinnedSlot : -1;
+        return pinnedSlot;
+    }
+
+    public static boolean isOverPopup(AbstractContainerMenu menu, double mouseX, double mouseY) {
+        return menu == pinnedMenu && pinnedScreen == Minecraft.getInstance().screen
+                && pinnedSlot >= 0 && pinnedSlot < menu.slots.size() && progress >= 0.55F
+                && inside(drawnX - 1, drawnY - 1, mouseX, mouseY, SIZE)
+                && (menu.getCarried().isEmpty()
+                    || ItemSubSlot.accepts(menu.slots.get(pinnedSlot).getItem(), menu.getCarried()));
     }
 
     private static void reset() {
@@ -186,7 +206,11 @@ public final class ItemSubSlotOverlay {
         int screenW = screenWidth();
         int screenH = Minecraft.getInstance().getWindow().getGuiScaledHeight();
         int x = Mth.clamp(left + slot.x, 1, Math.max(1, screenW - SIZE - 1));
-        int y = Mth.clamp(top + slot.y - SIZE - GAP, 1, Math.max(1, screenH - SIZE - 1));
+        int hostY = top + slot.y;
+        int y = hostY - SIZE - GAP;
+        int bottom = Math.max(1, screenH - SIZE - 1);
+        if (y < 1 && hostY + 16 + GAP <= bottom) y = hostY + 16 + GAP;
+        y = Mth.clamp(y, 1, bottom);
         return new int[]{x, y};
     }
 

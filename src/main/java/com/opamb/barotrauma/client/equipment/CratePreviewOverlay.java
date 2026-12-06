@@ -5,6 +5,7 @@ import com.opamb.barotrauma.equipment.HandsSlot;
 import com.opamb.barotrauma.item.CrateItem;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -51,14 +52,6 @@ public final class CratePreviewOverlay {
     private static int drawnCapacity;
 
     private CratePreviewOverlay() {
-    }
-
-    public static void render(GuiGraphics graphics, AbstractContainerMenu menu, int left, int top,
-                              int mouseX, int mouseY) {
-        render(graphics, menu, left, top, mouseX, mouseY, -1,
-                0, 0,
-                Minecraft.getInstance().getWindow().getGuiScaledWidth(),
-                Minecraft.getInstance().getWindow().getGuiScaledHeight());
     }
 
     /**
@@ -108,8 +101,6 @@ public final class CratePreviewOverlay {
         // 命中区域每帧变化，鼠标在边角会来回闪。
         boolean keep = hovered >= 0
                 || inside(sx - KEEP_MARGIN, sy - KEEP_MARGIN, mouseX, mouseY, 16 + KEEP_MARGIN * 2)
-                || inside(open[0] - KEEP_MARGIN, open[1] - KEEP_MARGIN, mouseX, mouseY,
-                width + KEEP_MARGIN * 2)
                 || insideCorridor(sx, sy, open[0], open[1], width, height, mouseX, mouseY);
         if (progress <= 0.0F && keep) {
             // 从宿主格长出来。
@@ -138,19 +129,25 @@ public final class CratePreviewOverlay {
         if (progress < 0.45F) {
             return;
         }
-        CrateContainer contents = new CrateContainer(slot.getItem(), capacity);
+        drawSlots(graphics, Minecraft.getInstance().font, slot.getItem(), capacity, columns, drawnX, drawnY, alpha);
+    }
+
+    private static void drawSlots(GuiGraphics graphics, Font font, ItemStack host, int capacity,
+                                  int columns, int x, int y, int alpha) {
+        CrateContainer contents = new CrateContainer(host, capacity);
         for (int i = 0; i < capacity; i++) {
-            int cx = drawnX + PAD + (i % columns) * PITCH;
-            int cy = drawnY + PAD + (i / columns) * PITCH;
+            int cx = x + PAD + (i % columns) * PITCH;
+            int cy = y + PAD + (i / columns) * PITCH;
             graphics.fill(cx - 1, cy - 1, cx + CELL - 1, cy + CELL - 1, (alpha << 24) | BORDER);
             graphics.fill(cx, cy, cx + CELL - 2, cy + CELL - 2, (alpha << 24) | FILL);
             ItemStack stack = contents.getItem(i);
             if (!stack.isEmpty()) {
                 graphics.renderItem(stack, cx, cy);
-                graphics.renderItemDecorations(Minecraft.getInstance().font, stack, cx, cy);
+                graphics.renderItemDecorations(font, stack, cx, cy);
             }
         }
     }
+
 
     /** 弹窗当前是否展开（超过一点点进度）。 */
     public static boolean isOpen() {
@@ -162,22 +159,14 @@ public final class CratePreviewOverlay {
      * 只在基本展开后接受点击。
      */
     @Nullable
-    public static int[] hitTest(AbstractContainerMenu menu, int left, int top,
-                                double mouseX, double mouseY) {
-        if (menu != pinnedMenu || pinnedSlot < 0 || pinnedSlot >= menu.slots.size()
-                || drawnColumns <= 0 || progress < 0.55F) {
+    public static int[] hitTest(AbstractContainerMenu menu, double mouseX, double mouseY) {
+        if (!isOverPopup(menu, mouseX, mouseY)) {
             return null;
         }
-        int gridX = drawnX + PAD;
-        int gridY = drawnY + PAD;
-        int column = (int) ((mouseX - gridX) / PITCH);
-        int row = (int) ((mouseY - gridY) / PITCH);
+        // The drawn cell starts one pixel before the item icon, like a vanilla Slot.
+        int column = Mth.floor((mouseX - (drawnX + PAD - 1)) / PITCH);
+        int row = Mth.floor((mouseY - (drawnY + PAD - 1)) / PITCH);
         if (column < 0 || column >= drawnColumns || row < 0 || row >= drawnRows) {
-            return null;
-        }
-        int cellX = gridX + column * PITCH;
-        int cellY = gridY + row * PITCH;
-        if (mouseX < cellX || mouseX >= cellX + CELL || mouseY < cellY || mouseY >= cellY + CELL) {
             return null;
         }
         int crateSlot = row * drawnColumns + column;
@@ -198,8 +187,9 @@ public final class CratePreviewOverlay {
      * -999，而光标上正好是刚从箱子里点出来的物品 → 服务端直接把它丢到地上。
      * 面板外的弹窗区域必须算"界内"，这样松手只是什么都不做。</p>
      */
-    public static boolean isOverPopup(double mouseX, double mouseY) {
-        if (progress < 0.2F || drawnColumns <= 0 || drawnRows <= 0) {
+    public static boolean isOverPopup(AbstractContainerMenu menu, double mouseX, double mouseY) {
+        if (menu != pinnedMenu || pinnedScreen != Minecraft.getInstance().screen
+                || progress < 0.55F || drawnColumns <= 0 || drawnRows <= 0) {
             return false;
         }
         int width = drawnColumns * CELL + PAD * 2;

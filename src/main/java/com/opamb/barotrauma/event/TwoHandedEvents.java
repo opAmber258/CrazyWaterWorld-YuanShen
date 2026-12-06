@@ -2,9 +2,11 @@ package com.opamb.barotrauma.event;
 
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.item.TwoHanded;
+import com.opamb.barotrauma.registry.ModBlocks;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -35,7 +37,7 @@ public final class TwoHandedEvents {
         if (!TwoHanded.isCarrying(event.getEntity())) {
             return;
         }
-        // 抱着箱子时右键空手/空气 → 打开箱子容器界面（和原作点容器同义）。
+        // 抱着箱子对空气右键，打开带箱格的物品栏。
         if (event.getItemStack().getItem() instanceof com.opamb.barotrauma.item.CrateItem crate
                 && crate.capacity() > 0) {
             return;
@@ -45,12 +47,18 @@ public final class TwoHandedEvents {
 
     @SubscribeEvent
     public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
+        var state = event.getLevel().getBlockState(event.getPos());
+        if (state.is(ModBlocks.CRATE_SHELF.get())
+                && event.getUseBlock() == Event.Result.DEFAULT) {
+            // Sneak-use with a held item normally bypasses blocks. On a rack it selects the top crate.
+            event.setUseBlock(Event.Result.ALLOW);
+        }
         if (!TwoHanded.isCarrying(event.getEntity())) {
             return;
         }
         // 方块交互放行（开机器/舱门/柜子），但主手物品的使用路径全部拒绝：
         // 焊接工具等不是 BlockItem，也会走 useOn。
-        event.setUseItem(net.minecraftforge.eventbus.api.Event.Result.DENY);
+        event.setUseItem(Event.Result.DENY);
     }
 
     @SubscribeEvent

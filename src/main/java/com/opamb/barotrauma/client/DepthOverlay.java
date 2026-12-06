@@ -16,6 +16,9 @@ import net.minecraftforge.fml.common.Mod;
  */
 @Mod.EventBusSubscriber(modid = BarotraumaMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class DepthOverlay {
+    static final int LEFT = 8;
+    static final int TOP = 8;
+    static final int LINE_GAP = 3;
 
     private DepthOverlay() {
     }
@@ -32,6 +35,6 @@ public final class DepthOverlay {
         int meters = ModDimensions.toMeters(minecraft.player.blockPosition().getY());
         Component text = Component.literal("深度 " + meters + " m").withStyle(ChatFormatting.AQUA);
         GuiGraphics graphics = event.getGuiGraphics();
-        graphics.drawString(minecraft.font, text, 8, 8, 0xFFFFFF, true);
+        graphics.drawString(minecraft.font, text, LEFT, TOP, 0xFFFFFF, true);
     }
 }

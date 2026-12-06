@@ -2,6 +2,7 @@ package com.opamb.barotrauma.blockentity;
 
 import com.opamb.barotrauma.item.CoilgunAmmoBoxItem;
 import com.opamb.barotrauma.registry.ModBlockEntities;
+import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.RepairTarget;
 import com.opamb.barotrauma.ship.ShipState;
 import com.opamb.barotrauma.ship.vs.VsPilot;
@@ -21,6 +22,8 @@ public final class CoilgunLoaderBlockEntity extends BlockEntity implements Repai
     private double condition = 100;
     private int graceTicks = -1;
     private int activeTicks;
+
+    private final DeviceConditionSmoke smoke = new DeviceConditionSmoke(DeviceConditionSmoke.Mount.COILGUN_LOADER);
 
     public CoilgunLoaderBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.COILGUN_LOADER.get(), pos, state);
@@ -47,6 +50,7 @@ public final class CoilgunLoaderBlockEntity extends BlockEntity implements Repai
     }
 
     public static void serverTick(ServerLevel level, CoilgunLoaderBlockEntity loader) {
+        loader.smoke.tick(level, loader.getBlockPos(), loader.getBlockState(), loader.conditionFraction());
         if (loader.condition <= 0) return;
         if (loader.activeTicks > 0) {
             loader.activeTicks--;

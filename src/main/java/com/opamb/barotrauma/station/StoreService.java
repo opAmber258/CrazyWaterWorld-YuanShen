@@ -66,42 +66,40 @@ public final class StoreService {
     }
 
     public static void open(ServerPlayer player, NpcEntity npc) {
-        if (!NpcEntity.ROLE_MERCHANT.equals(npc.role())) {
-            return;
-        }
         if (player.distanceToSqr(npc) > MAX_DISTANCE_SQ) {
             return;
         }
         ServerLevel level = player.serverLevel();
         DockingBay.Site site = DockingBay.siteAt(npc.getBlockX(), npc.getBlockZ());
-        if (site == null) {
-            return;
-        }
-        sendState(player, site, true);
+        if (site != null) sendState(player, npc, site, true);
     }
 
     public static void handle(ServerPlayer player, StoreActionPacket packet) {
         ServerLevel level = player.serverLevel();
-        NpcEntity merchant = merchantNear(player);
-        if (merchant == null) {
-            return;
-        }
+        if (!(level.getEntity(packet.merchantEntityId()) instanceof NpcEntity merchant)
+                || !merchant.isAlive() || player.distanceToSqr(merchant) > MAX_DISTANCE_SQ) return;
         DockingBay.Site site = DockingBay.siteAt(merchant.getBlockX(), merchant.getBlockZ());
         if (site == null) {
             return;
         }
         CampaignState wallet = CampaignState.wallet(level);
+        var station = wallet.currentStation(site);
+        String merchantId = shopFor(station, merchant);
+        if (merchantId == null) return;
+        int reputation = wallet.locationReputation(station);
         StationStoreSavedData data = StationStoreSavedData.get(level);
         StationStoreSavedData.SiteStore store =
-                data.store(site, wallet.roundsCompleted());
+                data.store(site, merchantId, MerchantStock.initialBalance(MerchantStock.primaryMerchant(station)),
+                        level.getSeed(), wallet.worldSteps());
         if (packet.action() == StoreActionPacket.BUY) {
-            buyCart(player, wallet, data, store, packet.lines(), packet.deliverImmediately());
+            buyCart(player, wallet, data, store, reputation, packet.lines(), packet.deliverImmediately());
         } else if (packet.action() == StoreActionPacket.SELL) {
-            sellCart(player, wallet, data, store, packet.lines());
+            sellCart(player, wallet, data, store, reputation, packet.lines());
         } else if (packet.action() == StoreActionPacket.SELL_SUB) {
-            sellSubCart(player, wallet, data, store, packet.lines());
+            sellSubCart(player, wallet, data, store, reputation, packet.lines());
         }
-        sendState(player, site, false);
+        sendState(player, merchant, site, false);
+        com.opamb.barotrauma.campaign.CampaignManager.syncAll(level.getServer());
     }
 
     // ------------------------------------------------------------------
@@ -110,7 +108,7 @@ public final class StoreService {
 
     private static void buyCart(ServerPlayer player, CampaignState wallet,
                                 StationStoreSavedData data,
-                                StationStoreSavedData.SiteStore store,
+                                StationStoreSavedData.SiteStore store, int reputation,
                                 List<StoreActionPacket.Line> lines,
                                 boolean deliverImmediately) {
         Map<String, Integer> cart = new LinkedHashMap<>();
@@ -129,7 +127,8 @@ public final class StoreService {
         List<StoreActionPacket.Line> valid = new ArrayList<>();
         for (Map.Entry<String, Integer> entry : cart.entrySet()) {
             StoreCatalog.Entry catalog = StoreCatalog.byItemId(entry.getKey());
-            if (catalog == null || !catalog.buyable()) {
+            MerchantStock.ItemPrice price = store.price(entry.getKey());
+            if (catalog == null || price == null || !price.buyable()) {
                 message(player, "store.no_such_item", ChatFormatting.RED);
                 return;
             }
@@ -138,7 +137,7 @@ public final class StoreService {
                 message(player, "store.out_of_stock", ChatFormatting.GRAY, catalog.itemId());
                 return;
             }
-            total += StorePricing.buyPrice(catalog.basePrice(), store.modifier()) * quantity;
+            total += store.buyPrice(catalog.itemId(), reputation) * quantity;
             valid.add(new StoreActionPacket.Line(entry.getKey(), -1, quantity));
         }
         if (!wallet.spendCredits(total)) {
@@ -166,7 +165,7 @@ public final class StoreService {
                 failed += line.quantity();
                 continue;
             }
-            int unitPrice = StorePricing.buyPrice(catalog.basePrice(), store.modifier());
+            int unitPrice = store.buyPrice(catalog.itemId(), reputation);
             for (int i = 0; i < line.quantity(); i++) {
                 ItemStack unit = new ItemStack(item);
                 if (item == ModItems.WELDING_TOOL.get()) {
@@ -533,6 +532,7 @@ public final class StoreService {
      */
     private static void pinToShip(ItemEntity entity) {
         entity.getPersistentData().putBoolean(MissionCargo.TAG_PINNED, true);
+        entity.setUnlimitedLifetime();
     }
 
     /**
@@ -579,7 +579,7 @@ public final class StoreService {
 
     private static void sellCart(ServerPlayer player, CampaignState wallet,
                                  StationStoreSavedData data,
-                                 StationStoreSavedData.SiteStore store,
+                                 StationStoreSavedData.SiteStore store, int reputation,
                                  List<StoreActionPacket.Line> lines) {
         Map<Integer, Integer> cart = new LinkedHashMap<>();
         Map<Integer, String> expectedIds = new LinkedHashMap<>();
@@ -640,7 +640,8 @@ public final class StoreService {
             if (quantity <= 0) {
                 continue;
             }
-            int unitPrice = StorePricing.sellPrice(catalog.basePrice(), store.modifier());
+            int unitPrice = store.sellPrice(catalog.itemId(), reputation);
+            if (unitPrice <= 0) continue;
             total += unitPrice * quantity;
             valid.add(new SellUnit(slot, quantity, unitPrice));
         }
@@ -690,7 +691,7 @@ public final class StoreService {
 
     private static void sellSubCart(ServerPlayer player, CampaignState wallet,
                                     StationStoreSavedData data,
-                                    StationStoreSavedData.SiteStore store,
+                                    StationStoreSavedData.SiteStore store, int reputation,
                                     List<StoreActionPacket.Line> lines) {
         Map<String, Integer> cart = new LinkedHashMap<>();
         for (StoreActionPacket.Line line : lines) {
@@ -722,7 +723,8 @@ public final class StoreService {
                 message(player, "store.sub_missing", ChatFormatting.GRAY, entry.getKey());
                 return;
             }
-            int unitPrice = StorePricing.sellPrice(catalog.basePrice(), store.modifier());
+            int unitPrice = store.sellPrice(catalog.itemId(), reputation);
+            if (unitPrice <= 0) continue;
             total += unitPrice * quantity;
             valid.add(new SubSale(entry.getKey(), quantity, unitPrice));
         }
@@ -948,24 +950,33 @@ public final class StoreService {
         }
     }
 
-    private static NpcEntity merchantNear(ServerPlayer player) {
-        List<NpcEntity> found = player.serverLevel().getEntitiesOfClass(
-                NpcEntity.class, player.getBoundingBox().inflate(8.0D),
-                npc -> NpcEntity.ROLE_MERCHANT.equals(npc.role()));
-        return found.isEmpty() ? null : found.get(0);
+    private static @Nullable String shopFor(@Nullable com.opamb.barotrauma.campaign.MapNode station, NpcEntity npc) {
+        if (station == null) return null;
+        return switch (npc.role()) {
+            case NpcEntity.ROLE_MERCHANT -> station.services().contains("trade") ? MerchantStock.primaryMerchant(station) : null;
+            case NpcEntity.ROLE_ARMORY -> station.services().contains("armory") ? "merchantarmory" : null;
+            default -> null;
+        };
     }
 
-    private static void sendState(ServerPlayer player, DockingBay.Site site, boolean open) {
+    private static void sendState(ServerPlayer player, NpcEntity merchant, DockingBay.Site site, boolean open) {
         ServerLevel level = player.serverLevel();
         CampaignState wallet = CampaignState.wallet(level);
+        var station = wallet.currentStation(site);
+        String merchantId = shopFor(station, merchant);
+        if (merchantId == null) return;
+        int reputation = wallet.locationReputation(station);
         StationStoreSavedData.SiteStore store = StationStoreSavedData.get(level)
-                .store(site, wallet.roundsCompleted());
+                .store(site, merchantId, MerchantStock.initialBalance(MerchantStock.primaryMerchant(station)),
+                        level.getSeed(), wallet.worldSteps());
         List<StoreStatePacket.Entry> entries = new ArrayList<>();
         for (StoreCatalog.Entry entry : StoreCatalog.entries()) {
+            MerchantStock.ItemPrice price = store.price(entry.itemId());
+            if (price == null) continue;
             entries.add(new StoreStatePacket.Entry(
-                    entry.itemId(), entry.buyable(), store.stock(entry.itemId()),
-                    StorePricing.buyPrice(entry.basePrice(), store.modifier()),
-                    StorePricing.sellPrice(entry.basePrice(), store.modifier()),
+                    entry.itemId(), price.buyable(), store.stock(entry.itemId()),
+                    store.buyPrice(entry.itemId(), reputation),
+                    store.sellPrice(entry.itemId(), reputation),
                     entry.category()));
         }
         List<StoreStatePacket.SubEntry> subEntries = new ArrayList<>();
@@ -974,11 +985,11 @@ public final class StoreService {
             if (catalog == null) {
                 continue;
             }
-            subEntries.add(new StoreStatePacket.SubEntry(line.getKey(), line.getValue(),
-                    StorePricing.sellPrice(catalog.basePrice(), store.modifier())));
+            int price = store.sellPrice(catalog.itemId(), reputation);
+            if (price > 0) subEntries.add(new StoreStatePacket.SubEntry(line.getKey(), line.getValue(), price));
         }
         ModNetwork.sendToPlayer(player,
-                new StoreStatePacket(wallet.credits(), store.balance(), open, entries, subEntries));
+                new StoreStatePacket(merchant.getId(), wallet.credits(), store.balance(), open, entries, subEntries));
     }
 
     private static void message(ServerPlayer player, String key, ChatFormatting color,

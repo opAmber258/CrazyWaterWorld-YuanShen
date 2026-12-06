@@ -3,6 +3,7 @@ package com.opamb.barotrauma.client;
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.client.MedicalBodyRenderer.DisplayLine;
 import com.opamb.barotrauma.client.MedicalBodyRenderer.Zone;
+import com.opamb.barotrauma.client.equipment.CarriedCratePanel;
 import com.opamb.barotrauma.medical.affliction.AfflictionType;
 import com.opamb.barotrauma.medical.affliction.Limb;
 import com.opamb.barotrauma.network.MedicalTreatPacket;
@@ -174,6 +175,9 @@ public final class MedicalInventoryScreen extends InventoryScreen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (((CarriedCratePanel.Host) (InventoryScreen) this).barotrauma$cratePanel().contains(mouseX, mouseY)) {
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
         if (button == 0) {
             // 0) 快捷合成栏区域：点击无效（原作不能原地搓东西——用户指令）
             if (craftCoverRect != null
@@ -220,6 +224,9 @@ public final class MedicalInventoryScreen extends InventoryScreen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (((CarriedCratePanel.Host) (InventoryScreen) this).barotrauma$cratePanel().contains(mouseX, mouseY)) {
+            return super.mouseReleased(mouseX, mouseY, button);
+        }
         // 拖动药品到身体部位上松开 = 对该部位用药（消耗背包/光标上的一件）
         if (button == 0 && this.menu.getCarried().getItem() instanceof com.opamb.barotrauma.medical.MedicalItem) {
             for (Zone zone : zones) {

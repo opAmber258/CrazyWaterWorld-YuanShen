@@ -29,11 +29,13 @@ public final class ClientSetup {
     @SubscribeEvent
     public static void onRegisterKeyMappings(net.minecraftforge.client.event.RegisterKeyMappingsEvent event) {
         event.register(CampaignClient.OPEN_MAP);
+        event.register(CrewSpectatorClient.CREW);
         event.register(UnderwaterMovement.TOGGLE_NATURAL_SINK);
         event.register(PowerClient.OPEN_POWER);
         event.register(TurretClient.TOGGLE_FIRE_MODE);
         event.register(VanillaLightingClient.TOGGLE);
         event.register(ShipyardClient.TOGGLE_EDITOR);
+        event.register(CorpseDragClient.GRAB);
     }
 
     /** 客户端初始化：干燥区回调、渲染层与菜单界面注册。 */
@@ -71,6 +73,8 @@ public final class ClientSetup {
             net.minecraft.client.gui.screens.MenuScreens.register(
                     com.opamb.barotrauma.registry.ModMenus.CRATE.get(), CrateScreen::new);
             net.minecraft.client.gui.screens.MenuScreens.register(
+                    com.opamb.barotrauma.registry.ModMenus.HAMMERHEAD_CORPSE.get(), HammerheadCorpseScreen::new);
+            net.minecraft.client.gui.screens.MenuScreens.register(
                     com.opamb.barotrauma.registry.ModMenus.REPAIR.get(), RepairScreen::new);
             net.minecraft.client.gui.screens.MenuScreens.register(com.opamb.barotrauma.registry.ModMenus.JUNCTION_BOX.get(), JunctionBoxScreen::new);
             net.minecraft.client.gui.screens.MenuScreens.register(
@@ -103,6 +107,18 @@ public final class ClientSetup {
         event.registerSpriteSet(ModParticles.SHIP_BUBBLE.get(), ShipBubbleParticle.Provider::new);
         event.registerSpriteSet(ModParticles.SHIP_SPRAY.get(), ShipSprayParticle.Provider::new);
         event.registerSpriteSet(ModParticles.MARINE_SNOW.get(), MarineSnowParticle.Provider::new);
+        event.registerSpriteSet(ModParticles.DEVICE_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.NORMAL));
+        event.registerSpriteSet(ModParticles.DEVICE_HEAVY_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.PUMP_HEAVY));
+        event.registerSpriteSet(ModParticles.DEVICE_WIDE_HEAVY_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.HEAVY));
+        event.registerSpriteSet(ModParticles.DEVICE_DARK_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.DARK));
+        event.registerSpriteSet(ModParticles.DEVICE_MIST_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.MIST));
+        event.registerSpriteSet(ModParticles.DEVICE_FLESH_SMOKE.get(),
+                sprites -> new DeviceSmokeParticle.Provider(sprites, DeviceSmokeParticle.Style.FLESH));
         event.registerSpriteSet(ModParticles.TURRET_TRACER.get(), TurretTracerParticle.Provider::new);
         event.registerSpriteSet(ModParticles.TURRET_BUBBLE.get(), TurretBubbleParticle.Provider::new);
         event.registerSpriteSet(ModParticles.TURRET_SEDIMENT.get(), TurretSedimentParticle.Provider::new);
@@ -159,6 +175,7 @@ public final class ClientSetup {
         event.registerEntityRenderer(ModEntities.COILGUN_BOLT.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         event.registerEntityRenderer(ModEntities.COILGUN_INTERACTION.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         event.registerEntityRenderer(ModEntities.TRAINING_DUMMY.get(), TrainingDummyRenderer::new);
+        event.registerEntityRenderer(ModEntities.HAMMERHEAD.get(), HammerheadRenderer::new);
         event.registerEntityRenderer(ModEntities.ADVANCED_TRAINING_DUMMY.get(),
                 AdvancedTrainingDummyRenderer::new);
         event.registerEntityRenderer(ModEntities.BALLOON_DUMMY.get(),

@@ -23,6 +23,8 @@ class ClinicPricingTest {
         assertEquals(225, ClinicPricing.healCost("burn", 100));
         assertEquals(400, ClinicPricing.healCost("radiationsickness", 100));
         assertEquals(50, ClinicPricing.healCost("oxygenlow", 100));
+        assertEquals(95, ClinicPricing.healCost("blunttrauma", 100, 50));
+        assertEquals(105, ClinicPricing.healCost("blunttrauma", 100, -50));
         assertEquals(75, ClinicPricing.healCost("bloodloss", 50));
     }
 

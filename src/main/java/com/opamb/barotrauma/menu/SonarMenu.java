@@ -20,7 +20,8 @@ import net.minecraft.world.phys.Vec3;
 public class SonarMenu extends DeviceMenu {
 
     public static final int DATA_CONDITION = 0;
-    public static final int DATA_COUNT = 1;
+    private static final int DATA_BEACON = 1;
+    public static final int DATA_COUNT = 2;
 
     private final BlockPos sonarPos;
     private final int range;
@@ -50,6 +51,7 @@ public class SonarMenu extends DeviceMenu {
             this.data = new ContainerData() {
                 @Override
                 public int get(int index) {
+                    if (index == DATA_BEACON) return target.isBeaconSonar() ? 1 : 0;
                     return index == DATA_CONDITION
                             ? (int) Math.round(target.condition() * 10.0D) : 0;
                 }
@@ -74,6 +76,10 @@ public class SonarMenu extends DeviceMenu {
 
     public ContainerData data() {
         return data;
+    }
+
+    public boolean beacon() {
+        return data.get(DATA_BEACON) != 0;
     }
 
     public BlockPos sonarPos() {
@@ -104,11 +110,11 @@ public class SonarMenu extends DeviceMenu {
     }
 
     public boolean controls(ShipState ship, Player player) {
-        if (!stillValid(player) || terminal == null || terminal.condition() <= 0.0D) return false;
+        if (!(player.level() instanceof ServerLevel level) || !stillValid(player)
+                || terminal == null || terminal.isBeaconSonar() || terminal.condition() <= 0.0D) return false;
         ShipState controlled = physical ? VsState.activeState() : terminal.state();
         if (controlled != ship) return false;
-        BlockPos cell = physical ? VsPilot.toAssembly(terminal.getBlockPos()) : terminal.getBlockPos();
-        return ship.simulation().consumerVoltage(cell) >= ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
+        return terminal.operatingVoltage(level, ship, physical) >= ShipCoreBlockEntity.TERMINAL_MIN_VOLTAGE;
     }
 
     @Override

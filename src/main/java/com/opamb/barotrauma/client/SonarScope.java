@@ -93,18 +93,9 @@ final class SonarScope {
                 (int) Math.round(radius * pos.y / length), true);
     }
 
-    /** Navigation destinations share the horizontal compass, independent of orbit pitch. */
-    NavMarker stationMarker(Vec3 offset, double rightX, double rightZ, double range) {
-        double side = offset.x * rightX + offset.z * rightZ;
-        double ahead = offset.x * rightZ - offset.z * rightX;
-        double length = Math.hypot(side, ahead);
-        if (length < 1.0E-6D) {
-            ahead = offset.y;
-            length = Math.abs(ahead);
-        }
-        double distance = offset.length();
-        double scale = (field - 7.0D) * Math.min(1.0D, distance / range) / Math.max(1.0E-6D, length);
-        return new NavMarker((int) Math.round(side * scale), (int) Math.round(-ahead * scale), distance > range);
+    /** The outpost icon and the echoes use the same camera, including height. */
+    NavMarker stationMarker(Vec3 offset, float[] view, double camera, int range) {
+        return navigationMarker(offset, view, camera, offset.lengthSqr() > (double) range * range);
     }
 
     /** Place the whole label inside the circle, moving it away from the nearest edge. */

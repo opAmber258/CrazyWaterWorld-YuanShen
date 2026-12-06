@@ -24,7 +24,8 @@ public record ShipyardStatusPacket(int blocks, int sizeX, int sizeY, int sizeZ,
                                    int powerGenKw, int powerLoadKw, int engineCount,
                                    List<BlockPos> ballastFloorCells,
                                    List<BlockPos> dryFloorCells,
-                                   List<ShipyardValidator.WireLink> wireLinks) {
+                                   List<ShipyardValidator.WireLink> wireLinks,
+                                   int millis) {
 
     public static ShipyardStatusPacket of(ShipyardValidator.Report report) {
         return new ShipyardStatusPacket(report.blocks(), report.sizeX(), report.sizeY(), report.sizeZ(),
@@ -33,7 +34,8 @@ public record ShipyardStatusPacket(int blocks, int sizeX, int sizeY, int sizeZ,
                 report.minPos(), report.maxPos(),
                 report.totalInteriorVolume(), report.ballastVolume(),
                 report.powerGenKw(), report.powerLoadKw(), report.engineCount(),
-                report.ballastFloorCells(), report.dryFloorCells(), report.wireLinks());
+                report.ballastFloorCells(), report.dryFloorCells(), report.wireLinks(),
+                (int) Math.max(0L, Math.min(Integer.MAX_VALUE, report.millis())));
     }
 
     public void encode(FriendlyByteBuf buf) {
@@ -79,6 +81,7 @@ public record ShipyardStatusPacket(int blocks, int sizeX, int sizeY, int sizeZ,
             buf.writeBlockPos(link.to());
             buf.writeByte(link.kind());
         }
+        buf.writeVarInt(millis);
     }
 
     public static ShipyardStatusPacket decode(FriendlyByteBuf buf) {
@@ -90,11 +93,13 @@ public record ShipyardStatusPacket(int blocks, int sizeX, int sizeY, int sizeZ,
         int openPockets = buf.readVarInt();
         boolean connected = buf.readBoolean();
         boolean sealed = buf.readBoolean();
-        int count = buf.readVarInt();
+        int count = Math.min(64, Math.max(0, buf.readVarInt()));
+        ShipyardValidator.State[] states = ShipyardValidator.State.values();
         List<ShipyardValidator.Requirement> requirements = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             String id = buf.readUtf(32);
-            ShipyardValidator.State state = ShipyardValidator.State.values()[buf.readByte()];
+            int ord = buf.readByte() & 0xFF;
+            ShipyardValidator.State state = ord < states.length ? states[ord] : ShipyardValidator.State.MISSING;
             String detail = buf.readUtf(256);
             BlockPos target = buf.readBoolean() ? buf.readBlockPos() : null;
             requirements.add(new ShipyardValidator.Requirement(id, state, detail, target));
@@ -114,16 +119,17 @@ public record ShipyardStatusPacket(int blocks, int sizeX, int sizeY, int sizeZ,
         int engineCount = buf.readVarInt();
         List<BlockPos> ballastFloorCells = readPosList(buf);
         List<BlockPos> dryFloorCells = readPosList(buf);
-        int wireCount = Math.min(256, Math.max(0, buf.readVarInt()));
+        int wireCount = Math.min(512, Math.max(0, buf.readVarInt()));
         List<ShipyardValidator.WireLink> wireLinks = new ArrayList<>(wireCount);
         for (int i = 0; i < wireCount; i++) {
             wireLinks.add(new ShipyardValidator.WireLink(
                     buf.readBlockPos(), buf.readBlockPos(), buf.readByte()));
         }
+        int millis = Math.max(0, buf.readVarInt());
         return new ShipyardStatusPacket(blocks, sizeX, sizeY, sizeZ, compartments, openPockets,
                 connected, sealed, requirements, disconnectedPos, leakPos, minPos, maxPos,
                 totalInteriorVolume, ballastVolume, powerGenKw, powerLoadKw, engineCount,
-                ballastFloorCells, dryFloorCells, List.copyOf(wireLinks));
+                ballastFloorCells, dryFloorCells, List.copyOf(wireLinks), millis);
     }
 
     private static void writePosList(FriendlyByteBuf buf, List<BlockPos> list) {

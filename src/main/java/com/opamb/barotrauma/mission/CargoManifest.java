@@ -46,6 +46,10 @@ public record CargoManifest(String crateItemId, int rewardPerCrate, int maxCrate
                     new Entry("lead", 10),
                     new Entry("copper", 10),
                     new Entry("titanium", 10))),
+            "cargosecurityminerals", new CargoManifest("metalcrate", 100, 25, List.of(
+                    new Entry("magnesium", 5), new Entry("copper", 5), new Entry("steel", 5),
+                    new Entry("lead", 5), new Entry("aluminium", 5), new Entry("iron", 10),
+                    new Entry("titanium", 5))),
             // 易爆货物（挥发）：炸药收纳箱 400/箱；原作每个雷管里还塞 1 份挥发性叠氮化合物
             "cargovolatilecompoundn", new CargoManifest("explosivecrate", 400, 10, List.of(
                     new Entry("volatilecompoundn", 20),

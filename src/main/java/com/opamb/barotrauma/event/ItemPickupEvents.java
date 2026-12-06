@@ -2,6 +2,8 @@ package com.opamb.barotrauma.event;
 
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.item.TwoHanded;
+import com.opamb.barotrauma.registry.ModBlocks;
+import com.opamb.barotrauma.ship.vs.VsBlockHit;
 import com.opamb.barotrauma.network.ModNetwork;
 import com.opamb.barotrauma.network.PickupItemPacket;
 import net.minecraft.world.InteractionHand;
@@ -10,6 +12,8 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.BlockHitResult;
+import org.jetbrains.annotations.Nullable;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.ClipContext;
 import net.minecraftforge.event.entity.item.ItemExpireEvent;
@@ -61,6 +65,7 @@ public final class ItemPickupEvents {
         Player player = event.getEntity();
         if (player.level().isClientSide) {
             // 交互包已经在客户端发过了；这里只挡掉本地处理，避免重复。
+            if (TwoHanded.is(itemEntity.getItem())) ShipBlockUseEvents.consumeCrateUsePress();
             event.setCanceled(true);
             event.setCancellationResult(InteractionResult.SUCCESS);
             return;
@@ -135,24 +140,8 @@ public final class ItemPickupEvents {
             return;
         }
         Player player = event.getEntity();
-        boolean emptyHand = event.getItemStack().isEmpty();
-        // 空手用宽松锥形；手里拿着工具/单手物品时只对双手持箱子放宽，
-        // 用更准的锥形（用户实测：拿着焊接工具去捡任务箱，右键被方块交互吃掉）。
-        ItemEntity target = findAimedItem(player, emptyHand ? CONE_COS : LEFT_CLICK_CONE_COS);
-        if (target == null) {
-            return;
-        }
-        if (!emptyHand && (TwoHanded.is(event.getItemStack()) || !TwoHanded.is(target.getItem()))) {
-            // 已经抱着箱子（或目标不是箱子）时，右键留给方块/手里物品自己处理。
-            return;
-        }
-        Vec3 eye = player.getEyePosition();
-        Vec3 center = target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D);
-        Vec3 hit = event.getHitVec().getLocation();
-        if (eye.distanceTo(hit) < eye.distanceTo(center) - 1.0E-3D) {
-            // 准星先打到方块（机器面板/柜门等在物品前面），交给方块自己处理。
-            return;
-        }
+        ItemEntity target = rightClickTarget(player, event.getHitVec());
+        if (target == null) return;
         if (player.level().isClientSide) {
             // 客户端也要消费这次点击：否则原版会继续走副手，抱着箱子时
             // 捡东西还会把箱子界面弹出来。实际拾取只由服务端执行。
@@ -163,6 +152,7 @@ public final class ItemPickupEvents {
             // 即使发过去也会被 handleUseItemOn 的距离检查丢掉。
             // 之前的实现只在"命中方块离玩家 > 8 格"时才发包，方块船/站内（坐标正常）
             // 反而一条请求都不发——用户实测右键有人物挥手动画但东西捡不起来。
+            if (TwoHanded.is(target.getItem())) ShipBlockUseEvents.consumeCrateUsePress();
             ModNetwork.sendToServer(new PickupItemPacket(target.getId()));
             return;
         }
@@ -187,14 +177,9 @@ public final class ItemPickupEvents {
         if (player.isSpectator() || !player.level().isClientSide) {
             return;
         }
-        boolean emptyHand = event.getItemStack().isEmpty();
-        ItemEntity target = findAimedItem(player, emptyHand ? CONE_COS : LEFT_CLICK_CONE_COS);
-        if (target == null) {
-            return;
-        }
-        if (!emptyHand && (TwoHanded.is(event.getItemStack()) || !TwoHanded.is(target.getItem()))) {
-            return;
-        }
+        ItemEntity target = rightClickTarget(player, null);
+        if (target == null) return;
+        if (TwoHanded.is(target.getItem())) ShipBlockUseEvents.consumeCrateUsePress();
         ModNetwork.sendToServer(new PickupItemPacket(target.getId()));
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.SUCCESS);
@@ -252,20 +237,31 @@ public final class ItemPickupEvents {
         return Pickup.PICKED;
     }
 
-    /** 视线锥形里最近的掉落物（空手右键兜底用，宽松锥形）。 */
-    private static ItemEntity findAimedItem(Player player) {
-        return findAimedItem(player, CONE_COS);
+    /** Uses the same target for the pickup request and the rack hint. */
+    @Nullable
+    public static ItemEntity rightClickTarget(Player player, @Nullable BlockHitResult block) {
+        if (player.isSpectator() || TwoHanded.isCarrying(player)) return null;
+        boolean empty = player.getMainHandItem().isEmpty();
+        boolean rack = block != null && player.level().getBlockState(block.getBlockPos()).is(ModBlocks.CRATE_SHELF.get());
+        Vec3 obstruction = block == null ? null : VsBlockHit.worldLocation(player.level(), block);
+        return findAimedItem(player, empty ? CONE_COS : LEFT_CLICK_CONE_COS, !empty || rack, rack, obstruction);
     }
 
-    /** 视线锥形里最近的掉落物（左键用更准的锥形）。 */
     private static ItemEntity findAimedItem(Player player, double coneCos) {
+        return findAimedItem(player, coneCos, false, false, null);
+    }
+
+    private static ItemEntity findAimedItem(Player player, double coneCos,
+                                           boolean cratesOnly, boolean precise, @Nullable Vec3 obstruction) {
         Vec3 eye = player.getEyePosition();
         Vec3 look = player.getLookAngle();
+        double blockDistance = obstruction == null ? FALLBACK_RANGE : eye.distanceTo(obstruction);
+        Vec3 rayEnd = eye.add(look.scale(Math.min(FALLBACK_RANGE, blockDistance)));
         ItemEntity best = null;
         double bestDist = FALLBACK_RANGE * FALLBACK_RANGE;
         for (ItemEntity item : player.level().getEntitiesOfClass(ItemEntity.class,
                 player.getBoundingBox().inflate(FALLBACK_RANGE))) {
-            if (item.getItem().isEmpty()) {
+            if (item.getItem().isEmpty() || (cratesOnly && !TwoHanded.is(item.getItem()))) {
                 continue;
             }
             Vec3 center = item.position().add(0.0D, item.getBbHeight() * 0.5D, 0.0D);
@@ -274,13 +270,19 @@ public final class ItemPickupEvents {
             if (distance > bestDist || distance < 1.0E-4D) {
                 continue;
             }
-            if (delta.normalize().dot(look) < coneCos) {
+            // Ground crates near a rack only take priority when the ray crosses their own space.
+            boolean aimed = precise
+                    ? item.getBoundingBox().inflate(0.15D).clip(eye, rayEnd).isPresent()
+                    : distance <= (blockDistance + 1.0E-3D) * (blockDistance + 1.0E-3D)
+                      && delta.normalize().dot(look) >= coneCos;
+            if (!aimed) {
                 continue;
             }
             // 隔墙不捡：视线到物品之间有实心方块就跳过。
-            if (player.level().clip(new ClipContext(eye, center,
-                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player))
-                    .getType() != HitResult.Type.MISS) {
+            var wall = player.level().clip(new ClipContext(eye, center,
+                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+            if (wall.getType() != HitResult.Type.MISS
+                    && eye.distanceToSqr(VsBlockHit.worldLocation(player.level(), wall)) < distance - 1.0E-4D) {
                 continue;
             }
             best = item;
