@@ -240,7 +240,8 @@ public final class ShipyardServer {
         private final int minX, minY, minZ, maxX, maxY, maxZ;
         private final int skipMinX, skipMinY, skipMinZ, skipMaxX, skipMaxY, skipMaxZ;
         private final boolean scaffoldsOnly;
-        private int x, y, z;
+        private final int minCx, maxCx, minCz, maxCz, minSec, maxSec;
+        private int cx, cz, secIdx;
         private boolean done;
 
         PlotClearTask(ServerLevel level, ShipyardSavedData.Plot plot, long generation,
@@ -264,45 +265,79 @@ public final class ShipyardServer {
             this.skipMaxY = skipMaxY;
             this.skipMaxZ = skipMaxZ;
             this.scaffoldsOnly = scaffoldsOnly;
-            this.x = minX;
-            this.y = minY;
-            this.z = minZ;
-            this.done = minX > maxX || minY > maxY || minZ > maxZ;
+            this.minCx = minX >> 4;
+            this.maxCx = maxX >> 4;
+            this.minCz = minZ >> 4;
+            this.maxCz = maxZ >> 4;
+            int minBuildY = level.getMinBuildHeight();
+            this.minSec = Math.max(0, (minY - minBuildY) >> 4);
+            this.maxSec = Math.min(level.getSectionsCount() - 1, (maxY - minBuildY) >> 4);
+            this.cx = minCx;
+            this.cz = minCz;
+            this.secIdx = minSec;
+            this.done = minX > maxX || minY > maxY || minZ > maxZ || minSec > maxSec;
         }
 
         int step(int limit) {
             int count = 0;
+            int minBuildY = level.getMinBuildHeight();
             BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+            Set<BlockPos> tracked = SCAFFOLDS.get(plot.index);
+            // 按区块 → 区段顺序遍历并跳过 hasOnlyAir() 空区段，避免单 tick 同步加载 32+ 区块与空扫全地块。
             while (!done && count < limit) {
-                if (!(x >= skipMinX && x <= skipMaxX && y >= skipMinY && y <= skipMaxY && z >= skipMinZ && z <= skipMaxZ)) {
-                    cursor.set(x, y, z);
-                    if (!protectedPos.contains(cursor) && insidePlot(plot, cursor)) {
-                        // 分 tick 清场按需加载未加载区块，避免旧船外围在卸载区块中残留。
-                        if (!level.hasChunkAt(cursor)) {
-                            level.getChunk(x >> 4, z >> 4);
-                        }
-                        BlockState cur = level.getBlockState(cursor);
-                        if (!cur.isAir()) {
-                            boolean shouldClear = scaffoldsOnly
-                                    ? isScaffold(cur)
-                                    : (ModShipBlocks.isShipBlock(cur) || ModShipBlocks.isEquipment(cur) || isScaffold(cur));
-                            if (shouldClear) {
-                                level.setBlock(cursor, Blocks.AIR.defaultBlockState(),
-                                        Block.UPDATE_CLIENTS | Block.UPDATE_SUPPRESS_DROPS);
-                                Set<BlockPos> tracked = SCAFFOLDS.get(plot.index);
-                                if (tracked != null) {
-                                    tracked.remove(cursor);
+                var chunk = level.getChunk(cx, cz);
+                var sections = chunk.getSections();
+                while (secIdx <= maxSec && count < limit) {
+                    var section = sections[secIdx];
+                    int secY = minBuildY + (secIdx << 4);
+                    if (section != null && !section.hasOnlyAir()) {
+                        int x0 = Math.max(minX, cx << 4);
+                        int x1 = Math.min(maxX, (cx << 4) + 15);
+                        int z0 = Math.max(minZ, cz << 4);
+                        int z1 = Math.min(maxZ, (cz << 4) + 15);
+                        int y0 = Math.max(minY, secY);
+                        int y1 = Math.min(maxY, secY + 15);
+                        for (int y = y0; y <= y1; y++) {
+                            int ly = y & 15;
+                            for (int x = x0; x <= x1; x++) {
+                                int lx = x & 15;
+                                for (int z = z0; z <= z1; z++) {
+                                    count++;
+                                    if (x >= skipMinX && x <= skipMaxX && y >= skipMinY && y <= skipMaxY
+                                            && z >= skipMinZ && z <= skipMaxZ) {
+                                        continue;
+                                    }
+                                    BlockState cur = section.getBlockState(lx, ly, z & 15);
+                                    if (cur.isAir()) {
+                                        continue;
+                                    }
+                                    boolean shouldClear = scaffoldsOnly
+                                            ? isScaffold(cur)
+                                            : (ModShipBlocks.isShipBlock(cur) || ModShipBlocks.isEquipment(cur) || isScaffold(cur));
+                                    if (!shouldClear) {
+                                        continue;
+                                    }
+                                    cursor.set(x, y, z);
+                                    if (!protectedPos.contains(cursor) && insidePlot(plot, cursor)) {
+                                        level.setBlock(cursor, Blocks.AIR.defaultBlockState(),
+                                                Block.UPDATE_CLIENTS | Block.UPDATE_SUPPRESS_DROPS);
+                                        if (tracked != null) {
+                                            tracked.remove(cursor);
+                                        }
+                                    }
                                 }
                             }
                         }
+                    } else {
+                        count += 64;
                     }
+                    secIdx++;
                 }
-                count++;
-                if (++x > maxX) {
-                    x = minX;
-                    if (++z > maxZ) {
-                        z = minZ;
-                        if (++y > maxY) {
+                if (secIdx > maxSec) {
+                    secIdx = minSec;
+                    if (++cx > maxCx) {
+                        cx = minCx;
+                        if (++cz > maxCz) {
                             done = true;
                         }
                     }
@@ -1357,6 +1392,7 @@ public final class ShipyardServer {
         LAST_UNDO_STEP_MS.clear();
         LAST_LOG_REQUEST_MS.clear();
         LOG_SUBSCRIBED.clear();
+        com.opamb.barotrauma.network.ShipyardRequestPacket.clearAll();
         RATE_LIMITS.clear();
         PENDING.clear();
         DIRTY_CORES.clear();
@@ -1443,7 +1479,7 @@ public final class ShipyardServer {
         }
         trimUndo(uuid, undoLimitFor(uuid));
         REDO.remove(uuid);
-        sendBuildLog(player);
+        requestBuildLog(player);
     }
 
     private static void appendToLastBatch(ServerPlayer player, String action, boolean mirrored, List<Change> changes) {
@@ -1486,7 +1522,7 @@ public final class ShipyardServer {
         LAST_PLACE_TOKEN.put(uuid, new PlaceToken(top.stepNo(), nowMs));
         trimUndo(uuid, limit);
         REDO.remove(uuid);
-        sendBuildLog(player);
+        requestBuildLog(player);
     }
 
     public static void sendBuildLog(ServerPlayer player) {

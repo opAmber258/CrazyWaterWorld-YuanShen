@@ -9,6 +9,9 @@ import software.bernie.geckolib.renderer.GeoBlockRenderer;
 /** 潜望镜底座渲染器：{@code geo/block/periscope_stand.geo.json}。 */
 public class PeriscopeStandRenderer extends GeoBlockRenderer<PeriscopeStandBlockEntity> {
 
+    private static final ResourceLocation TEXTURE =
+            new ResourceLocation(BarotraumaMod.MOD_ID, "textures/block/periscope_stand.png");
+
     public PeriscopeStandRenderer() {
         super(new DefaultedBlockGeoModel<>(
                 new ResourceLocation(BarotraumaMod.MOD_ID, "periscope_stand")));
@@ -16,6 +19,6 @@ public class PeriscopeStandRenderer extends GeoBlockRenderer<PeriscopeStandBlock
 
     @Override
     public ResourceLocation getTextureLocation(PeriscopeStandBlockEntity animatable) {
-        return new ResourceLocation(BarotraumaMod.MOD_ID, "textures/block/periscope_stand.png");
+        return TEXTURE;
     }
 }

@@ -74,7 +74,7 @@ public class DeconstructorBlockEntity extends BlockEntity
     private double lastVoltage;
     private BlockPos boundBox;
     /** 缓存的船状态 + 重扫冷却：stateNear 每次要翻 9×9 区块，不能每 tick 扫。 */
-    private ShipState cachedShip;
+    private BlockPos cachedCorePos;
     private int shipCacheTicks;
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
@@ -359,17 +359,22 @@ public class DeconstructorBlockEntity extends BlockEntity
         if (VsState.active() && VsPilot.isYardBlock(pos)) {
             return VsState.activeState();
         }
-        // 船状态不存档：世界重开后第一次 tick 靠自己补扫，不能等玩家去开电力面板。
-        // stateNear 会翻 9×9 区块，缓存 1 秒；核心被拆/换船时最多 1 秒后自动失效。
-        // 冷却只看计时：找不到船时 cachedShip 是 null，也要等 1 秒再扫，
-        // 否则没接入船体的机器会每 tick 翻一遍附近 9×9 区块。
+        // 缓存核心坐标而非 ShipState 引用，确保方块船 rescan 后立刻读取最新模拟实例。
+        if (cachedCorePos != null && level.hasChunkAt(cachedCorePos)
+                && level.getBlockEntity(cachedCorePos) instanceof ShipCoreBlockEntity core) {
+            ShipState state = core.state() != null ? core.state() : core.rescan(level);
+            if (state != null && state.tracksHullBlock(pos)) {
+                return state;
+            }
+        }
         if (shipCacheTicks > 0) {
             shipCacheTicks--;
-            return cachedShip;
+            return null;
         }
         shipCacheTicks = 20;
-        cachedShip = ShipCores.stateOwning(level, pos, 64.0D);
-        return cachedShip;
+        ShipCoreBlockEntity core = ShipCores.coreOwning(level, pos, 64.0D);
+        cachedCorePos = core == null ? null : core.getBlockPos().immutable();
+        return core == null ? null : core.state();
     }
 
     private static BlockPos assemblyPos(ServerLevel level, BlockPos pos) {

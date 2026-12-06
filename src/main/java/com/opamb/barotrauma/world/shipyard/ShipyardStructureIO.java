@@ -75,6 +75,14 @@ public final class ShipyardStructureIO {
         return ok;
     }
 
+    /** 按蓝图 ID 的并发文件锁，消除后台 saveAsync 与主线程 load/delete/rename/duplicate 的文件竞态。 */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Object> ID_LOCKS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static Object lockFor(String id) {
+        return ID_LOCKS.computeIfAbsent(id == null ? "" : id, k -> new Object());
+    }
+
     private static final java.util.concurrent.ExecutorService IO_EXECUTOR =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "barotrauma-shipyard-io");
@@ -124,20 +132,27 @@ public final class ShipyardStructureIO {
     private static boolean writeTagAndMeta(String id, String name, int sizeX, int sizeY, int sizeZ,
                                            CompoundTag tag, TagCounts counts,
                                            String ownerUuid, String ownerName, boolean verified) {
-        try {
-            Path dir = ShipLibrary.directory(id);
-            Files.createDirectories(dir);
-            Path temp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
-            NbtIo.writeCompressed(tag, temp.toFile());
-            Files.move(temp, ShipLibrary.structurePath(id),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            ShipLibrary.Entry entry = new ShipLibrary.Entry(id, name, sizeX, sizeY, sizeZ,
-                    counts.shipBlocks(), counts.devices(), System.currentTimeMillis(), dir,
-                    ownerUuid == null ? "" : ownerUuid, ownerName == null ? "" : ownerName, verified);
-            return ShipLibrary.writeMeta(dir, entry);
-        } catch (IOException | RuntimeException ignored) {
-            return false;
+        synchronized (lockFor(id)) {
+            try {
+                Path dir = ShipLibrary.directory(id);
+                Files.createDirectories(dir);
+                Path temp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
+                NbtIo.writeCompressed(tag, temp.toFile());
+                try {
+                    Files.move(temp, ShipLibrary.structurePath(id),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.nio.file.AtomicMoveNotSupportedException fallback) {
+                    Files.move(temp, ShipLibrary.structurePath(id),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+                ShipLibrary.Entry entry = new ShipLibrary.Entry(id, name, sizeX, sizeY, sizeZ,
+                        counts.shipBlocks(), counts.devices(), System.currentTimeMillis(), dir,
+                        ownerUuid == null ? "" : ownerUuid, ownerName == null ? "" : ownerName, verified);
+                return ShipLibrary.writeMeta(dir, entry);
+            } catch (IOException | RuntimeException ignored) {
+                return false;
+            }
         }
     }
 

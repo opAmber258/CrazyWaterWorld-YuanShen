@@ -20,6 +20,10 @@ public record ShipyardRequestPacket() {
         }
     }
 
+    public static void clearAll() {
+        LAST_REQ_MS.clear();
+    }
+
     public void encode(FriendlyByteBuf buf) {
     }
 

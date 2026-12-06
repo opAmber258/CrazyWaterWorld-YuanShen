@@ -160,11 +160,27 @@ final class HammerheadCollision {
     }
 
     private boolean scan(Matrix4d pose, HammerheadBend bend, int space, Set<Contact> allowed, Set<Contact> found) {
+        // 整身粗筛：如果覆盖整条锤头鲨（含弯曲摆动余量）的所有区块段均为纯空气，直接 O(1) 放行。
+        double sx = Math.sqrt(pose.m00() * pose.m00() + pose.m01() * pose.m01() + pose.m02() * pose.m02());
+        double sy = Math.sqrt(pose.m10() * pose.m10() + pose.m11() * pose.m11() + pose.m12() * pose.m12());
+        double sz = Math.sqrt(pose.m20() * pose.m20() + pose.m21() * pose.m21() + pose.m22() * pose.m22());
+        double boundRadius = 14.5D * Math.max(sx, Math.max(sy, sz));
+        double px = pose.m30();
+        double py = pose.m31();
+        double pz = pose.m32();
+        if (allSectionsAir(px - boundRadius, py - boundRadius, pz - boundRadius,
+                px + boundRadius, py + boundRadius, pz + boundRadius)) {
+            return true;
+        }
         Frame body = new Frame(pose);
         Frame head = new Frame(bend.atHead(pose));
         Frame first = new Frame(bend.atFirst(pose));
         Frame tail = new Frame(bend.atTail(pose));
         Frame tip = new Frame(bend.atTip(tail.pose));
+        Vector3d center = new Vector3d();
+        Vector3d half = new Vector3d();
+        Vector3d blockCenter = new Vector3d();
+        Vector3d blockHalf = new Vector3d();
         for (int i = 0; i < BODY.length; i++) {
             Frame frame = switch (i) {
                 case 0 -> head;
@@ -174,22 +190,69 @@ final class HammerheadCollision {
                 default -> body;
             };
             AABB part = BODY[i];
-            Vec3 local = part.getCenter();
-            Vector3d center = frame.pose.transformPosition(new Vector3d(local.x, local.y, local.z));
-            Vector3d half = new Vector3d(part.getXsize() * frame.sx / 2,
-                    part.getYsize() * frame.sy / 2, part.getZsize() * frame.sz / 2);
+            center.set((part.minX + part.maxX) * 0.5D, (part.minY + part.maxY) * 0.5D, (part.minZ + part.maxZ) * 0.5D);
+            frame.pose.transformPosition(center);
+            half.set(part.getXsize() * frame.sx * 0.5D,
+                    part.getYsize() * frame.sy * 0.5D, part.getZsize() * frame.sz * 0.5D);
             double dx = Math.abs(frame.x.x) * half.x + Math.abs(frame.y.x) * half.y + Math.abs(frame.z.x) * half.z;
             double dy = Math.abs(frame.x.y) * half.x + Math.abs(frame.y.y) * half.y + Math.abs(frame.z.y) * half.z;
             double dz = Math.abs(frame.x.z) * half.x + Math.abs(frame.y.z) * half.y + Math.abs(frame.z.z) * half.z;
+            if (allSectionsAir(center.x - dx, center.y - dy, center.z - dz,
+                    center.x + dx, center.y + dy, center.z + dz)) {
+                continue;
+            }
             AABB broad = new AABB(center.x - dx, center.y - dy, center.z - dz,
                     center.x + dx, center.y + dy, center.z + dz);
             for (var shape : level.getBlockCollisions(mob, broad)) {
                 for (AABB block : shape.toAabbs()) {
-                    if (!overlaps(center, frame.x, frame.y, frame.z, half, block)) continue;
+                    if (!overlaps(center, frame.x, frame.y, frame.z, half, block, blockCenter, blockHalf)) continue;
                     if (found != null) {
                         found.add(new Contact(space, i, block));
                     } else if (allowed.isEmpty() || !allowed.contains(new Contact(space, i, block))) {
                         return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private boolean allSectionsAir(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+        if (!level.getWorldBorder().isWithinBounds(minX, minZ)
+                || !level.getWorldBorder().isWithinBounds(maxX, maxZ)) {
+            return false;
+        }
+        int minBx = (int) Math.floor(minX) - 1;
+        int maxBx = (int) Math.floor(maxX) + 1;
+        int minBy = (int) Math.floor(minY) - 1;
+        int maxBy = (int) Math.floor(maxY) + 1;
+        int minBz = (int) Math.floor(minZ) - 1;
+        int maxBz = (int) Math.floor(maxZ) + 1;
+        int worldMinY = level.getMinBuildHeight();
+        int worldMaxY = level.getMaxBuildHeight() - 1;
+        int clampedMinY = Math.max(worldMinY, minBy);
+        int clampedMaxY = Math.min(worldMaxY, maxBy);
+        if (clampedMinY > clampedMaxY) {
+            return true;
+        }
+        int minSec = (clampedMinY - worldMinY) >> 4;
+        int maxSec = (clampedMaxY - worldMinY) >> 4;
+        int minCx = minBx >> 4;
+        int maxCx = maxBx >> 4;
+        int minCz = minBz >> 4;
+        int maxCz = maxBz >> 4;
+        for (int cx = minCx; cx <= maxCx; cx++) {
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                if (!level.hasChunk(cx, cz)) {
+                    return false;
+                }
+                net.minecraft.world.level.chunk.LevelChunkSection[] sections = level.getChunk(cx, cz).getSections();
+                for (int si = minSec; si <= maxSec; si++) {
+                    if (si >= 0 && si < sections.length) {
+                        net.minecraft.world.level.chunk.LevelChunkSection sec = sections[si];
+                        if (sec != null && !sec.hasOnlyAir()) {
+                            return false;
+                        }
                     }
                 }
             }
@@ -222,10 +285,12 @@ final class HammerheadCollision {
 
     record Contact(int space, int bodyPart, AABB block) { }
 
-    private static boolean overlaps(Vector3d center, Vector3d x, Vector3d y, Vector3d z, Vector3d half, AABB block) {
-        Vec3 blockCenter = block.getCenter();
+    private static boolean overlaps(Vector3d center, Vector3d x, Vector3d y, Vector3d z, Vector3d half,
+                                    AABB block, Vector3d blockCenter, Vector3d blockHalf) {
+        blockCenter.set((block.minX + block.maxX) * 0.5D,
+                (block.minY + block.maxY) * 0.5D, (block.minZ + block.maxZ) * 0.5D);
+        blockHalf.set(block.getXsize() * 0.5D, block.getYsize() * 0.5D, block.getZsize() * 0.5D);
         return Intersectiond.testObOb(center, x, y, z, half,
-                new Vector3d(blockCenter.x, blockCenter.y, blockCenter.z), WORLD_X, WORLD_Y, WORLD_Z,
-                new Vector3d(block.getXsize() / 2, block.getYsize() / 2, block.getZsize() / 2));
+                blockCenter, WORLD_X, WORLD_Y, WORLD_Z, blockHalf);
     }
 }

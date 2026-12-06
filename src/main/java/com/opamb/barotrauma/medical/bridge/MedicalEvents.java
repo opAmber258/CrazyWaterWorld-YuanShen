@@ -83,6 +83,19 @@ public final class MedicalEvents {
     private MedicalEvents() {
     }
 
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(net.minecraftforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) {
+        UUID id = event.getEntity().getUUID();
+        lastSyncSignatures.remove(id);
+        DOWNED_APPLIED.remove(id);
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(net.minecraftforge.event.server.ServerStoppedEvent event) {
+        lastSyncSignatures.clear();
+        DOWNED_APPLIED.clear();
+    }
+
     /** 世界加载时强制关闭自然回血 gamerule——本模组所有治疗归医疗系统（原作同款哲学）。 */
     @SubscribeEvent
     public static void onServerStarted(net.minecraftforge.event.server.ServerStartedEvent event) {

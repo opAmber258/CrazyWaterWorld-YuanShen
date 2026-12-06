@@ -75,6 +75,9 @@ public final class ShipState {
      */
     private ShipWaterStatePacket waterBoxCache;
     private long waterBoxCacheTick = Long.MIN_VALUE;
+    private boolean waterBoxCacheFiltered;
+    private int[] cachedPocketInteriorVolumes;
+    private int cachedPocketKnownSize = -1;
 
     private int throttleX;
     private int throttleY;
@@ -407,11 +410,12 @@ public final class ShipState {
      * <p>调用方必须只在服务端持有 {@link ShipState} 的时候用它——客户端没有这个对象。</p>
      */
     public ShipWaterStatePacket waterBoxesFor(long gameTime) {
-        if (waterBoxCache != null && waterBoxCacheTick == gameTime) {
+        if (waterBoxCache != null && waterBoxCacheTick == gameTime && !waterBoxCacheFiltered) {
             return waterBoxCache;
         }
         waterBoxCache = ShipWaterStateBuilder.build(this, -1L, false, 0.0F, 0.0F, 0.0F);
         waterBoxCacheTick = gameTime;
+        waterBoxCacheFiltered = false;
         return waterBoxCache;
     }
 
@@ -421,15 +425,27 @@ public final class ShipState {
      */
     public ShipWaterStatePacket waterBoxesFor(net.minecraft.world.level.Level level,
                                               long gameTime) {
-        if (waterBoxCache != null && waterBoxCacheTick == gameTime) {
+        boolean filtered = level != null;
+        if (waterBoxCache != null && waterBoxCacheTick == gameTime
+                && waterBoxCacheFiltered == filtered) {
             return waterBoxCache;
         }
         java.util.function.Predicate<net.minecraft.core.BlockPos> fullCube = level == null
                 ? null
-                : pos -> level.getBlockState(pos).isCollisionShapeFullBlock(level, pos);
+                : pos -> level.hasChunkAt(pos) && level.getBlockState(pos).isCollisionShapeFullBlock(level, pos);
         waterBoxCache = ShipWaterStateBuilder.build(this, -1L, false, 0.0F, 0.0F, 0.0F, fullCube);
         waterBoxCacheTick = gameTime;
+        waterBoxCacheFiltered = filtered;
         return waterBoxCache;
+    }
+
+    /** 复用同 tick 已构建好的水面包，避免方块船同步与干湿判定在同一 tick 内重复构建。 */
+    public void cacheWaterBoxes(long gameTime, boolean filtered, ShipWaterStatePacket packet) {
+        if (packet != null) {
+            this.waterBoxCache = packet;
+            this.waterBoxCacheTick = gameTime;
+            this.waterBoxCacheFiltered = filtered;
+        }
     }
 
     /** 连到外海的破口；随水包发给客户端，用来在洞口画水花/气泡。 */
@@ -1020,35 +1036,39 @@ public final class ShipState {
     private double waterRatio(boolean excludeBallast) {
         // 分母必须把"连海空腔"也算上：舱室破洞后会从 compartments 移到 openPockets，
         // 只数密闭舱室的话，整艘船灌满水时比例反而是 0，物理上不会下沉。
-        // 但只算**船壳以内**的格：圆角船体的包围盒四角也在同一片连海空腔里，
-        // 那部分外海海水不能算成船内进水（否则内部全干的船会显示 60% 进水直接沉底）。
+        // 缓存各连海空腔的壳内容积并直接读取 ShipFluidField 的 O(1) 水量汇总，避免每 tick 反复扫描全空腔与分配 HashSet。
         double volume = 0.0D;
-        for (ShipGeometry.Compartment compartment : compartments()) {
+        List<ShipGeometry.Compartment> sealed = compartments();
+        for (ShipGeometry.Compartment compartment : sealed) {
             volume += compartment.volume();
         }
-        for (ShipGeometry.Compartment pocket : geometry.openPockets()) {
-            volume += interiorCellsOf(pocket).size();
+        List<ShipGeometry.Compartment> pockets = geometry.openPockets();
+        int pocketCount = pockets.size();
+        if (pocketCount > 0) {
+            if (cachedPocketInteriorVolumes == null || cachedPocketKnownSize != knownInterior.size()) {
+                int[] vols = new int[pocketCount];
+                for (int i = 0; i < pocketCount; i++) {
+                    vols[i] = interiorCellsOf(pockets.get(i)).size();
+                }
+                cachedPocketInteriorVolumes = vols;
+                cachedPocketKnownSize = knownInterior.size();
+            }
+            for (int v : cachedPocketInteriorVolumes) {
+                volume += v;
+            }
         }
         if (volume <= 0.0D) {
             return 0.0D;
         }
-        // 连海空腔按逐列水位累加“船壳内格”的实际水量：各列底高不同，
-        // 按格数比例折算会让进水比例偏离真实水量（下沉判断跟着错）。
         double pocketWater = 0.0D;
-        List<ShipGeometry.Compartment> pockets = geometry.openPockets();
-        for (int i = 0; i < pockets.size(); i++) {
-            ShipGeometry.Compartment pocket = pockets.get(i);
-            java.util.Set<BlockPos> interior = interiorCellsOf(pocket);
-            if (interior.isEmpty()) {
-                continue;
-            }
-            java.util.List<BlockPos> sources = new java.util.ArrayList<>();
-            for (Breach breach : breaches.values()) {
-                if (pocket.cells().contains(breach.pos())) {
-                    sources.add(breach.pos());
+        var field = simulation().fluid();
+        if (field != null && pocketCount > 0) {
+            int offset = sealed.size();
+            for (int i = 0; i < pocketCount; i++) {
+                if (cachedPocketInteriorVolumes[i] > 0) {
+                    pocketWater += field.bodyWater(offset + i);
                 }
             }
-            pocketWater += simulation().interiorWater(i, interior, sources);
         }
         double units = simulation().waterUnits() + pocketWater;
         double capacity = volume * ShipSimulation.UNITS_PER_BLOCK;
@@ -1200,15 +1220,14 @@ public final class ShipState {
      * 否则每推进一格反应堆都会从 3000°C 重新开始。</p>
      */
     public ShipState shifted(int dx, int dy, int dz) {
-        ShipState next = new ShipState(geometry.shifted(dx, dy, dz), machines);
+        ShipGeometry.Result movedGeometry = geometry.shifted(dx, dy, dz);
+        ShipState next = new ShipState(movedGeometry, machines);
         // 显式扫描范围同样跟着船走，否则平移后 collectBlocks 会去旧位置收方块。
         next.scanBounds = this.scanBounds == null ? null : this.scanBounds.shifted(dx, dy, dz);
         next.simulation = this.simulation;
         if (next.simulation != null) {
-            // 模拟实例原样带过去，但几何/上报表的键还是平移前的坐标：
-            // 几何不换的话 bodyOf()/waterLevelAt() 查不到新位置；
-            // 上报表不换的话设备按新坐标上报后旧记录还会重复计入需求。
-            next.simulation.shiftGeometry(dx, dy, dz);
+            // 复用已平移好的几何，避免 geometry.shifted 被执行两次。
+            next.simulation.shiftGeometry(movedGeometry, dx, dy, dz);
             next.simulation.shiftReports(dx, dy, dz);
         }
         // 历史舱内格也要平移，否则破洞兜底会指向旧坐标。

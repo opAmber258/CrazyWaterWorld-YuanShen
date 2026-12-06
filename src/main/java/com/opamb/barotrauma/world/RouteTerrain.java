@@ -114,7 +114,8 @@ final class RouteTerrain {
             ceiling = blend(ceiling, Math.min(ceiling, nearest.y() + Math.max(100.0D, height * 0.20D)),
                     outsideDock);
             double mainWall = SeaTerrain.smooth((nearest.distance() - radius) / 76.0D);
-            double sideWall = SeaTerrain.smooth((path.distanceToNetwork(x, z) - radius * 0.52D) / 54.0D);
+            double netDist = Math.min(nearest.distance(), path.distanceToBranches(x, z));
+            double sideWall = SeaTerrain.smooth((netDist - radius * 0.52D) / 54.0D);
             double wall = Math.min(mainWall, sideWall) * outsideDock;
             double valley = nearest.y() - Math.max(112.0D, height * 0.18D) + rough * 25.0D;
             bed = blend(valley, ceiling - 18.0D - rough * 15.0D, wall);

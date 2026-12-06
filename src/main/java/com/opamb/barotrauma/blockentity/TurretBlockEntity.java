@@ -97,6 +97,16 @@ public class TurretBlockEntity extends BlockEntity implements GeoBlockEntity {
     /** 每个玩家当前占用的炮塔，防止同时占用两台后旧的那台一直锁着。 */
     private static final Map<UUID, BlockPos> ACTIVE = new HashMap<>();
 
+    public static void clearPlayer(UUID player) {
+        if (player != null) {
+            ACTIVE.remove(player);
+        }
+    }
+
+    public static void clearAllActive() {
+        ACTIVE.clear();
+    }
+
     private float yaw;
     private float pitch;
     private float prevYaw;
@@ -137,6 +147,9 @@ public class TurretBlockEntity extends BlockEntity implements GeoBlockEntity {
     private boolean boxPresent;
     private CoilgunInteractionEntity interactionEntity;
     private long recoilStart = -100;
+    @Nullable
+    private TurretStatePacket lastBroadcastState;
+    private long lastBroadcastTick = Long.MIN_VALUE;
     private final AnimatableInstanceCache animationCache = GeckoLibUtil.createInstanceCache(this);
     private static final RawAnimation FIRE_ANIMATION = RawAnimation.begin().thenPlay("animation.coilgun.fire_single");
 
@@ -505,8 +518,8 @@ public class TurretBlockEntity extends BlockEntity implements GeoBlockEntity {
                 if (turret.coilgunTrigger.held(server.getGameTime())) {
                     turret.fire(player);
                 }
-                // 同步冷却和已随船变换的炮塔镜头位置。
-                turret.broadcastState();
+                // 仅在状态变化或 1 Hz 心跳时同步，避免静止炮塔无条件 20 Hz 广播。
+                turret.broadcastStateIfChanged(server.getGameTime());
             }
         }
     }
@@ -862,8 +875,28 @@ public class TurretBlockEntity extends BlockEntity implements GeoBlockEntity {
         if (!(level instanceof ServerLevel server)) {
             return;
         }
+        sendStatePacket(server, statePacket(), server.getGameTime());
+    }
+
+    private void broadcastStateIfChanged(long now) {
+        if (!(level instanceof ServerLevel server)) {
+            return;
+        }
         TurretStatePacket packet = statePacket();
-        Vec3 center = cameraAnchor();
+        if (lastBroadcastState != null
+                && lastBroadcastTick != Long.MIN_VALUE
+                && now >= lastBroadcastTick
+                && now - lastBroadcastTick < 20L
+                && sameTurretState(lastBroadcastState, packet)) {
+            return;
+        }
+        sendStatePacket(server, packet, now);
+    }
+
+    private void sendStatePacket(ServerLevel server, TurretStatePacket packet, long now) {
+        lastBroadcastState = packet;
+        lastBroadcastTick = now;
+        Vec3 center = packet.cameraAnchor() != null ? packet.cameraAnchor() : cameraAnchor();
         double radius = 128.0D * 128.0D;
         ServerPlayer operatorPlayer = operator == null ? null
                 : server.getServer().getPlayerList().getPlayer(operator);
@@ -873,6 +906,35 @@ public class TurretBlockEntity extends BlockEntity implements GeoBlockEntity {
                 ModNetwork.sendToPlayer(player, packet);
             }
         }
+    }
+
+    private static boolean sameTurretState(TurretStatePacket a, TurretStatePacket b) {
+        if (a.cooldown() != b.cooldown()
+                || a.operatorEntityId() != b.operatorEntityId()
+                || a.fromStation() != b.fromStation()
+                || a.usesAmmo() != b.usesAmmo()
+                || a.ammoShots() != b.ammoShots()
+                || a.powered() != b.powered()
+                || a.autoFire() != b.autoFire()
+                || a.loaderBroken() != b.loaderBroken()
+                || a.boxPresent() != b.boxPresent()
+                || !java.util.Objects.equals(a.pos(), b.pos())
+                || !java.util.Objects.equals(a.controllerPos(), b.controllerPos())) {
+            return false;
+        }
+        if (Math.abs(a.yaw() - b.yaw()) > 1.0E-3F
+                || Math.abs(a.pitch() - b.pitch()) > 1.0E-3F
+                || Math.abs(a.chargeFraction() - b.chargeFraction()) > 1.0E-3F
+                || Math.abs(a.minimumChargeFraction() - b.minimumChargeFraction()) > 1.0E-3F
+                || Math.abs(a.shipYaw() - b.shipYaw()) > 1.0E-2F) {
+            return false;
+        }
+        Vec3 ca = a.cameraAnchor();
+        Vec3 cb = b.cameraAnchor();
+        if (ca == null || cb == null) {
+            return ca == cb;
+        }
+        return ca.distanceToSqr(cb) <= 1.0E-4D;
     }
 
     /** 客户端收包后写入纯表现字段（不参与服务端占用逻辑）。 */

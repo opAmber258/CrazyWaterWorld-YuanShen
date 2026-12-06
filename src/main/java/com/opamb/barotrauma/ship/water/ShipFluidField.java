@@ -61,8 +61,16 @@ public final class ShipFluidField {
     private final double[] bodyWater;
     private final int[] bodyCapacityUnits;
     private final int[][] bodyCells;
-    /** 每个 body 的格按 y 升序（同 y 保持插入顺序）；找水平面用。 */
+    /** 每个 body 的格按 y 升序（同 y 按格索引升序）；找水平面和注/抽水直接复用。 */
     private final int[][] bodyCellsByY;
+    /** 每个 body 按 Y 层切分的元数据：层高度、起始偏移、层内格数、以及该层以下累计容量（units）。 */
+    private final int[][] layerY;
+    private final int[][] layerStart;
+    private final int[][] layerCount;
+    private final int[][] layerCapBelow;
+    /** 每个 body 预按 packXZ 升序分好组、且列内按 y 升序排好的格子下标表（供水面包零排序 O(N) 读取）。 */
+    private final int[][][] bodyColumns;
+    private final boolean[] bodyDirty;
     private final int[][] columns;
     private final Edge[] edges;
     private final Edge[] gateEdges;
@@ -118,17 +126,74 @@ public final class ShipFluidField {
         }
         bodyCells = new int[bodyCount][];
         bodyCellsByY = new int[bodyCount][];
+        layerY = new int[bodyCount][];
+        layerStart = new int[bodyCount][];
+        layerCount = new int[bodyCount][];
+        layerCapBelow = new int[bodyCount][];
+        bodyColumns = new int[bodyCount][][];
+        bodyDirty = new boolean[Math.max(0, bodyCount)];
         for (int i = 0; i < bodyCount; i++) {
             bodyCells[i] = bodyLists.get(i).stream().mapToInt(Integer::intValue).toArray();
             bodyCapacityUnits[i] = bodyCells[i].length * (int) UNITS_PER_BLOCK;
             int[] byY = bodyCells[i].clone();
-            // 稳定排序：同 y 的格保持原顺序，均摊结果可复现。
+            // 稳定排序：按 y 升序，同 y 按索引升序，供 level/addBody/removeBody 零分配复用。
             byY = java.util.Arrays.stream(byY)
                     .boxed()
-                    .sorted((a, b) -> Integer.compare(ys[a], ys[b]))
+                    .sorted((a, b) -> {
+                        int cmp = Integer.compare(ys[a], ys[b]);
+                        return cmp != 0 ? cmp : Integer.compare(a, b);
+                    })
                     .mapToInt(Integer::intValue)
                     .toArray();
             bodyCellsByY[i] = byY;
+            // 预计算每个 Y 层的起止切片与下层累计容量，避免 capacityBelow/bodyLevel 全舱遍历。
+            int layers = 0;
+            for (int k = 0; k < byY.length; ) {
+                int y = ys[byY[k]];
+                layers++;
+                while (k < byY.length && ys[byY[k]] == y) {
+                    k++;
+                }
+            }
+            int[] lY = new int[layers];
+            int[] lStart = new int[layers];
+            int[] lCount = new int[layers];
+            int[] lCap = new int[layers];
+            int idx = 0;
+            int capAcc = 0;
+            for (int k = 0; k < byY.length; ) {
+                int y = ys[byY[k]];
+                int st = k;
+                while (k < byY.length && ys[byY[k]] == y) {
+                    k++;
+                }
+                int cnt = k - st;
+                lY[idx] = y;
+                lStart[idx] = st;
+                lCount[idx] = cnt;
+                lCap[idx] = capAcc;
+                capAcc += cnt * (int) UNITS_PER_BLOCK;
+                idx++;
+            }
+            layerY[i] = lY;
+            layerStart[i] = lStart;
+            layerCount[i] = lCount;
+            layerCapBelow[i] = lCap;
+            // 预建本 body 的稳定列结构（按 packXZ 升序，每列按 y 升序）：ShipWaterStateBuilder 10Hz 热路径零排序复用。
+            java.util.TreeMap<Long, List<Integer>> cols = new java.util.TreeMap<>();
+            for (int cellIdx : byY) {
+                cols.computeIfAbsent(packXZ(xs[cellIdx], zs[cellIdx]), k -> new ArrayList<>()).add(cellIdx);
+            }
+            int[][] bCols = new int[cols.size()][];
+            int cIdx = 0;
+            for (List<Integer> col : cols.values()) {
+                int[] arr = new int[col.size()];
+                for (int k = 0; k < arr.length; k++) {
+                    arr[k] = col.get(k);
+                }
+                bCols[cIdx++] = arr;
+            }
+            bodyColumns[i] = bCols;
         }
 
         // 同 (x,z) 的竖直列：重力下落和渲染的逐列盒都按这个顺序用。
@@ -610,10 +675,14 @@ public final class ShipFluidField {
      * 水堆，跨 body 的流动仍然只走门/舱口。</p>
      */
     public void level() {
-        boolean changed = false;
         for (int body = 0; body < bodyCount; body++) {
+            if (!bodyDirty[body]) {
+                continue;
+            }
+            bodyDirty[body] = false;
             int[] cells = bodyCellsByY[body];
             if (cells.length == 0) {
+                bodyWater[body] = 0.0D;
                 continue;
             }
             double total = 0.0D;
@@ -621,35 +690,39 @@ public final class ShipFluidField {
                 total += water[idx];
             }
             if (total <= 1.0E-9D) {
+                for (int idx : cells) {
+                    water[idx] = 0.0D;
+                }
+                bodyWater[body] = 0.0D;
                 continue;
             }
             double capacity = cells.length * MAX_CELL_WATER;
             if (total > capacity) {
                 total = capacity;
             }
-            for (int idx : cells) {
-                water[idx] = 0.0D;
-            }
-            int i = 0;
+            int[] starts = layerStart[body];
+            int[] counts = layerCount[body];
             double remaining = total;
-            while (i < cells.length && remaining > 1.0E-6D) {
-                int y = ys[cells[i]];
-                int start = i;
-                while (i < cells.length && ys[cells[i]] == y) {
-                    i++;
+            double assigned = 0.0D;
+            for (int l = 0; l < starts.length; l++) {
+                int st = starts[l];
+                int cnt = counts[l];
+                int end = st + cnt;
+                if (remaining <= 1.0E-6D) {
+                    for (int k = st; k < end; k++) {
+                        water[cells[k]] = 0.0D;
+                    }
+                    continue;
                 }
-                int count = i - start;
-                double take = Math.min(remaining, count * MAX_CELL_WATER);
-                double each = take / count;
-                for (int k = start; k < i; k++) {
+                double take = Math.min(remaining, cnt * MAX_CELL_WATER);
+                double each = take / cnt;
+                for (int k = st; k < end; k++) {
                     water[cells[k]] = each;
                 }
                 remaining -= take;
+                assigned += take;
             }
-            changed = true;
-        }
-        if (changed) {
-            refreshBodyWater();
+            bodyWater[body] = assigned;
         }
     }
 
@@ -771,37 +844,35 @@ public final class ShipFluidField {
         if (body < 0 || body >= bodyCount || units <= 0.0D) {
             return 0.0D;
         }
-        int[] cells = bodyCells[body];
+        int[] cells = bodyCellsByY[body];
         if (cells.length == 0) {
             return 0.0D;
         }
-        List<Integer> candidates = new ArrayList<>(cells.length);
-        for (int idx : cells) {
-            if (ys[idx] < maxYExclusive) {
-                candidates.add(idx);
-            }
-        }
-        candidates.sort((a, b) -> {
-            int cmp = Integer.compare(ys[a], ys[b]);
-            return cmp != 0 ? cmp : Integer.compare(a, b);
-        });
+        int[] lY = layerY[body];
+        int[] starts = layerStart[body];
+        int[] counts = layerCount[body];
         double remaining = units;
         double added = 0.0D;
-        int i = 0;
-        while (i < candidates.size() && remaining > 1.0E-6D) {
-            int y = ys[candidates.get(i)];
-            int groupStart = i;
+        // 直接复用构造时按 Y 升序预排好的层表：零装箱、零 ArrayList、零排序。
+        for (int l = 0; l < lY.length && remaining > 1.0E-6D; l++) {
+            if (lY[l] >= maxYExclusive) {
+                break;
+            }
+            int groupStart = starts[l];
+            int groupEnd = groupStart + counts[l];
             double groupRoom = 0.0D;
-            while (i < candidates.size() && ys[candidates.get(i)] == y) {
-                groupRoom += MAX_CELL_WATER - water[candidates.get(i)];
-                i++;
+            for (int k = groupStart; k < groupEnd; k++) {
+                double room = MAX_CELL_WATER - water[cells[k]];
+                if (room > 0.0D) {
+                    groupRoom += room;
+                }
             }
             if (groupRoom <= 1.0E-9D) {
                 continue;
             }
             double take = Math.min(remaining, groupRoom);
-            for (int k = groupStart; k < i; k++) {
-                int idx = candidates.get(k);
+            for (int k = groupStart; k < groupEnd; k++) {
+                int idx = cells[k];
                 double room = MAX_CELL_WATER - water[idx];
                 if (room <= 0.0D) {
                     continue;
@@ -812,47 +883,43 @@ public final class ShipFluidField {
             }
             remaining -= take;
         }
-        // 增量更新本舱汇总，避免每次注水都全格重扫（门流每步会调很多次）。
-        bodyWater[body] += added;
+        if (added > 0.0D) {
+            bodyWater[body] = Math.min(bodyCapacityUnits[body], bodyWater[body] + added);
+            bodyDirty[body] = true;
+        }
         return added;
     }
 
     /** 从 body 抽水，从最高水面格开始扣，保持水面整体下降。 */
     public double removeBody(int body, double units) {
-        if (body < 0 || body >= bodyCount || units <= 0.0D) {
+        if (body < 0 || body >= bodyCount || units <= 0.0D || bodyWater[body] <= 0.0D) {
             return 0.0D;
         }
-        int[] cells = bodyCells[body];
+        int[] cells = bodyCellsByY[body];
         if (cells.length == 0) {
             return 0.0D;
         }
-        List<Integer> candidates = new ArrayList<>(cells.length);
-        for (int idx : cells) {
-            if (water[idx] > 0.0D) {
-                candidates.add(idx);
-            }
-        }
-        candidates.sort((a, b) -> {
-            int cmp = Integer.compare(ys[b], ys[a]);
-            return cmp != 0 ? cmp : Integer.compare(a, b);
-        });
+        int[] starts = layerStart[body];
+        int[] counts = layerCount[body];
         double remaining = units;
         double removed = 0.0D;
-        int i = 0;
-        while (i < candidates.size() && remaining > 1.0E-6D) {
-            int y = ys[candidates.get(i)];
-            int groupStart = i;
+        // 逆序遍历预排好的层表（高 Y → 低 Y）：零装箱、零 ArrayList、零排序。
+        for (int l = starts.length - 1; l >= 0 && remaining > 1.0E-6D; l--) {
+            int groupStart = starts[l];
+            int groupEnd = groupStart + counts[l];
             double groupWater = 0.0D;
-            while (i < candidates.size() && ys[candidates.get(i)] == y) {
-                groupWater += water[candidates.get(i)];
-                i++;
+            for (int k = groupStart; k < groupEnd; k++) {
+                double amount = water[cells[k]];
+                if (amount > 0.0D) {
+                    groupWater += amount;
+                }
             }
             if (groupWater <= 1.0E-9D) {
                 continue;
             }
             double take = Math.min(remaining, groupWater);
-            for (int k = groupStart; k < i; k++) {
-                int idx = candidates.get(k);
+            for (int k = groupStart; k < groupEnd; k++) {
+                int idx = cells[k];
                 double amount = water[idx];
                 if (amount <= 0.0D) {
                     continue;
@@ -864,8 +931,11 @@ public final class ShipFluidField {
             }
             remaining -= take;
         }
-        // 增量更新本舱汇总：每道门都全格重扫会让 100 道门 × 3 万格变成 600 万次/步。
-        bodyWater[body] -= removed;
+        if (removed > 0.0D) {
+            double next = bodyWater[body] - removed;
+            bodyWater[body] = next <= 1.0E-9D ? 0.0D : next;
+            bodyDirty[body] = true;
+        }
         return removed;
     }
 
@@ -901,10 +971,10 @@ public final class ShipFluidField {
         return idx == null ? 0.0D : water[idx];
     }
 
-    /** 全场水量合计（单位）；给存档标脏等粗粒度比较用。 */
+    /** 全场水量合计（单位）；直接汇总 bodyWater[]（O(B)）。 */
     public double totalWater() {
         double sum = 0.0D;
-        for (double value : water) {
+        for (double value : bodyWater) {
             sum += value;
         }
         return sum;
@@ -932,34 +1002,50 @@ public final class ShipFluidField {
         return body >= 0 && body < bodyCapacityUnits.length ? bodyCapacityUnits[body] : 0.0D;
     }
 
-    /** 水位到 {@code maxYExclusive} 时该 body 最多能装多少 units（按整格容量）。 */
+    /** 水位到 {@code maxYExclusive} 时该 body 最多能装多少 units（O(layers) 层表查）。 */
     public double capacityBelow(int body, double maxYExclusive) {
         if (body < 0 || body >= bodyCount) {
             return 0.0D;
         }
-        int cells = 0;
-        for (int idx : bodyCells[body]) {
-            if (ys[idx] < maxYExclusive) {
-                cells++;
-            }
-        }
-        return cells * UNITS_PER_BLOCK;
-    }
-
-    /** body 的水面：最高一格的 y + 水量比例；干 body 返回最低格 y。 */
-    public double bodyLevel(int body) {
-        if (body < 0 || body >= bodyCount || bodyCells[body].length == 0) {
+        int[] lY = layerY[body];
+        if (lY.length == 0) {
             return 0.0D;
         }
-        double level = Double.NEGATIVE_INFINITY;
-        int minY = Integer.MAX_VALUE;
-        for (int idx : bodyCells[body]) {
-            minY = Math.min(minY, ys[idx]);
-            if (water[idx] > 0.0D) {
-                level = Math.max(level, ys[idx] + water[idx] / UNITS_PER_BLOCK);
+        for (int l = 0; l < lY.length; l++) {
+            if (lY[l] >= maxYExclusive) {
+                return layerCapBelow[body][l];
             }
         }
-        return level == Double.NEGATIVE_INFINITY ? minY : level;
+        return bodyCapacityUnits[body];
+    }
+
+    /** body 的水面：最高一格的 y + 水量比例；干 body 返回最低格 y（从最高层向下找，O(layers) 快速命中）。 */
+    public double bodyLevel(int body) {
+        if (body < 0 || body >= bodyCount || bodyCellsByY[body].length == 0) {
+            return 0.0D;
+        }
+        int[] lY = layerY[body];
+        if (bodyWater[body] <= 1.0E-9D) {
+            return lY[0];
+        }
+        int[] cells = bodyCellsByY[body];
+        int[] starts = layerStart[body];
+        int[] counts = layerCount[body];
+        for (int l = lY.length - 1; l >= 0; l--) {
+            int st = starts[l];
+            int end = st + counts[l];
+            double maxInLayer = 0.0D;
+            for (int k = st; k < end; k++) {
+                double w = water[cells[k]];
+                if (w > maxInLayer) {
+                    maxInLayer = w;
+                }
+            }
+            if (maxInLayer > 0.0D) {
+                return lY[l] + maxInLayer / UNITS_PER_BLOCK;
+            }
+        }
+        return lY[0];
     }
 
     public boolean bodyIsWet(int body) {
@@ -994,7 +1080,43 @@ public final class ShipFluidField {
                 water[idx] = Math.min(MAX_CELL_WATER, entry.getValue());
             }
         }
+        Arrays.fill(bodyDirty, true);
         refreshBodyWater();
+    }
+
+    /** 第 body 个水体的预排序竖直列（按 packXZ 升序，每列按 y 升序），元素为场内格下标。 */
+    public int[][] bodyColumns(int body) {
+        return body >= 0 && body < bodyColumns.length ? bodyColumns[body] : new int[0][];
+    }
+
+    /** 第 body 个水体的 Y 层数量。 */
+    public int bodyLayerCount(int body) {
+        return body >= 0 && body < layerY.length ? layerY[body].length : 0;
+    }
+
+    /** 第 body 个水体第 layer 层的起始/结束偏移（对应 {@link #bodyCellsByY(int)}）。 */
+    public int[] bodyCellsByY(int body) {
+        return body >= 0 && body < bodyCellsByY.length ? bodyCellsByY[body] : new int[0];
+    }
+
+    public int bodyLayerStart(int body, int layer) {
+        return layerStart[body][layer];
+    }
+
+    public int bodyLayerLength(int body, int layer) {
+        return layerCount[body][layer];
+    }
+
+    public int xAt(int index) {
+        return xs[index];
+    }
+
+    public int yAt(int index) {
+        return ys[index];
+    }
+
+    public int zAt(int index) {
+        return zs[index];
     }
 
     /** body 的格位置，按 y、x、z 排序；渲染/测试用。 */

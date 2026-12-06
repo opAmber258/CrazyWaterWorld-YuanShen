@@ -576,6 +576,8 @@ public final class VsPilot {
         unstaticTicks = 0;
         simTickCounter = 0;
         waterStateLogCounter = 0;
+        lastWaterSendTick = Long.MIN_VALUE;
+        lastHullHadDamage = false;
         lastRecordFlushGameTime = Long.MIN_VALUE;
         pendingGeometryLevel = null;
         pendingGeometryDueTick = Long.MIN_VALUE;
@@ -1328,6 +1330,13 @@ public final class VsPilot {
     }
 
     private static void doClearShipVolumeWater(ServerLevel level, int dx, int dy, int dz) {
+        // 空气海域（THE_DEEP）不存在真实海水方块：避免航行时每移动 1 格即遍历全船 5,000–20,000 格。
+        if (com.opamb.barotrauma.world.OceanEnvironment.isOceanDimension(level)) {
+            interiorOffsetX = dx;
+            interiorOffsetY = dy;
+            interiorOffsetZ = dz;
+            return;
+        }
         interiorOffsetX = dx;
         interiorOffsetY = dy;
         interiorOffsetZ = dz;
@@ -1345,6 +1354,9 @@ public final class VsPilot {
     }
 
     private static int clearWaterAt(ServerLevel level, BlockPos target) {
+        if (!level.hasChunkAt(target)) {
+            return 0;
+        }
         if (level.getBlockState(target).getFluidState().is(net.minecraft.tags.FluidTags.WATER)) {
             level.setBlock(target, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2);
             return 1;
@@ -2677,8 +2689,10 @@ public final class VsPilot {
         engineProxyPos = null;
     }
 
-    /** 水面同步日志节流。 */
+    /** 水面同步日志节流与脏检查状态。 */
     private static long waterStateLogCounter;
+    private static long lastWaterSendTick = Long.MIN_VALUE;
+    private static boolean lastHullHadDamage;
 
     /** 把每个舱室的包围盒 + 水面高度发给客户端（自绘水面用）。 */
     private static void sendWaterState(ShipState st) {
@@ -2690,7 +2704,7 @@ public final class VsPilot {
                 return true;
             }
             BlockPos yard = toYard(pos);
-            if (yard == null) {
+            if (yard == null || !lastLevel.hasChunkAt(yard)) {
                 return true;
             }
             net.minecraft.world.level.block.state.BlockState state = lastLevel.getBlockState(yard);
@@ -2699,11 +2713,39 @@ public final class VsPilot {
         ShipWaterStatePacket packet = com.opamb.barotrauma.ship.ShipWaterStateBuilder.build(st, shipId, true,
                 (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z, fullCube,
                 lastLevel == null ? "" : lastLevel.dimension().location().toString());
+        ShipWaterStatePacket prev = lastWaterPacket;
         lastWaterPacket = packet;
-        ModNetwork.sendToAll(packet);
-        // 船壳耐久和水平同步：同一套 anchor/坐标空间，客户端用同一个 render 变换映射。
-        ModNetwork.sendToAll(ShipHullDamagePacket.build(st, shipId, true,
-                (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z, packet.dimension()));
+        long now = lastLevel == null ? 0L : lastLevel.getGameTime();
+        boolean changed = prev == null
+                || prev.shipId() != packet.shipId()
+                || prev.anchorX() != packet.anchorX()
+                || prev.anchorY() != packet.anchorY()
+                || prev.anchorZ() != packet.anchorZ()
+                || !java.util.Arrays.equals(prev.boxes(), packet.boxes())
+                || !java.util.Arrays.equals(prev.breaches(), packet.breaches())
+                || !java.util.Arrays.equals(prev.streams(), packet.streams())
+                || !java.util.Arrays.equals(prev.sideFlows(), packet.sideFlows());
+        // 变化时立刻 10 Hz 发送；完全静止干燥时降为 20 tick（1 Hz）心跳保活，且只发本维度玩家。
+        if (changed || lastWaterSendTick == Long.MIN_VALUE || now - lastWaterSendTick >= 20L) {
+            lastWaterSendTick = now;
+            if (lastLevel != null) {
+                ModNetwork.sendToDimension(lastLevel, packet);
+            } else {
+                ModNetwork.sendToAll(packet);
+            }
+        }
+        // 船壳耐久仅在存在损伤或刚修满清零时同步，不再每 2 tick 无条件广播空包。
+        boolean hasDamage = !st.hullDamage().isEmpty();
+        if (hasDamage || lastHullHadDamage) {
+            lastHullHadDamage = hasDamage;
+            ShipHullDamagePacket hullPkt = ShipHullDamagePacket.build(st, shipId, true,
+                    (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z, packet.dimension());
+            if (lastLevel != null) {
+                ModNetwork.sendToDimension(lastLevel, hullPkt);
+            } else {
+                ModNetwork.sendToAll(hullPkt);
+            }
+        }
         if (++waterStateLogCounter % 60L == 0L) {
             LOGGER.info("[vs] 水面同步：船 {}｜密闭舱 {}｜连海 {}｜连海水 {} 单位｜进水 {}%",
                     shipId, st.compartments().size(), st.geometry().openPockets().size(),
@@ -2718,9 +2760,15 @@ public final class VsPilot {
             return;
         }
         long shipId = ship != null ? ship.getId() : -1L;
-        ModNetwork.sendToAll(ShipHullDamagePacket.build(st, shipId, true,
+        lastHullHadDamage = !st.hullDamage().isEmpty();
+        ShipHullDamagePacket pkt = ShipHullDamagePacket.build(st, shipId, true,
                 (float) assembledPos.x, (float) assembledPos.y, (float) assembledPos.z,
-                lastLevel == null ? "" : lastLevel.dimension().location().toString()));
+                lastLevel == null ? "" : lastLevel.dimension().location().toString());
+        if (lastLevel != null) {
+            ModNetwork.sendToDimension(lastLevel, pkt);
+        } else {
+            ModNetwork.sendToAll(pkt);
+        }
     }
 
     /** 装船成功后登记到 {@link VsState}，让方块那一套知道要停手。 */

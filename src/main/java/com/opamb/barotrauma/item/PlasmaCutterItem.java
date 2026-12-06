@@ -368,6 +368,10 @@ public class PlasmaCutterItem extends Item {
         CUTS.remove(player);
     }
 
+    public static void clearAll() {
+        CUTS.clear();
+    }
+
     /** 方块船上的舱门/舱口（物理船上的由 {@link VsState#tryCut} 处理）。 */
     private static boolean isFixture(BlockState state) {
         Block block = state.getBlock();

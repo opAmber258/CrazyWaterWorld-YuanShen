@@ -94,6 +94,11 @@ public final class DeepSeaEvents {
         if (event.getEntity() instanceof ServerPlayer player) {
             com.opamb.barotrauma.network.PowerPanelState.clear(player);
             com.opamb.barotrauma.item.PlasmaCutterItem.clearPlayer(player.getUUID());
+            com.opamb.barotrauma.item.InstrumentItem.clearPlayer(player.getUUID());
+            com.opamb.barotrauma.blockentity.TurretBlockEntity.clearPlayer(player.getUUID());
+            if (VsSupport.available()) {
+                com.opamb.barotrauma.ship.vs.VsServerDrag.clearPlayer(player.getUUID());
+            }
             com.opamb.barotrauma.ship.vs.VsPilot.flushShipRecord(player.serverLevel());
         }
     }
@@ -1188,6 +1193,14 @@ public final class DeepSeaEvents {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         resetShipRuntime("服务器停止");
+        com.opamb.barotrauma.network.PowerPanelState.clearAll();
+        com.opamb.barotrauma.item.PlasmaCutterItem.clearAll();
+        com.opamb.barotrauma.item.InstrumentItem.clearAll();
+        com.opamb.barotrauma.equipment.BagManager.clearAll();
+        com.opamb.barotrauma.blockentity.TurretBlockEntity.clearAllActive();
+        if (VsSupport.available()) {
+            com.opamb.barotrauma.ship.vs.VsServerDrag.clearAll();
+        }
     }
 
     /**

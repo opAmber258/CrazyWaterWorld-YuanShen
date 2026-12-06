@@ -107,4 +107,14 @@ public final class VsServerDrag {
 
     /** 每个玩家只打一次，确认拖拽真的挂上了。 */
     private static final java.util.Set<java.util.UUID> LOGGED = new java.util.HashSet<>();
+
+    public static void clearPlayer(java.util.UUID player) {
+        if (player != null) {
+            LOGGED.remove(player);
+        }
+    }
+
+    public static void clearAll() {
+        LOGGED.clear();
+    }
 }

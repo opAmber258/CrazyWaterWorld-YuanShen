@@ -88,44 +88,45 @@ public class ShipyardChunkGenerator extends ChunkGenerator {
                                                         RandomState randomState, StructureManager structureManager,
                                                         ChunkAccess chunk) {
         return CompletableFuture.supplyAsync(() -> {
-            int originX = chunk.getPos().getMinBlockX();
-            int originZ = chunk.getPos().getMinBlockZ();
+            int minBuildY = chunk.getMinBuildHeight();
+            int maxBuildY = chunk.getMaxBuildHeight();
+            net.minecraft.world.level.chunk.LevelChunkSection[] sections = chunk.getSections();
             // floorY == minY 也要铺满最低层；Integer.MIN_VALUE（虚空）< minY，仍然跳过。
             if (floorY >= minY) {
                 BlockState stone = Blocks.STONE.defaultBlockState();
-                int top = Math.min(floorY, chunk.getMaxBuildHeight() - 1);
-                for (int y = chunk.getMinBuildHeight(); y <= top; y++) {
-                    for (int x = 0; x < 16; x++) {
-                        for (int z = 0; z < 16; z++) {
-                            chunk.setBlockState(new BlockPos(originX + x, y, originZ + z), stone, false);
-                        }
-                    }
-                }
+                int top = Math.min(floorY, maxBuildY - 1);
+                fillYRange(sections, minBuildY, minBuildY, top, stone);
             }
             // 试航维度需要真实水体：VS2 浮力/进水/压力都依赖水方块。
             if (waterTopY >= minY) {
                 BlockState water = Blocks.WATER.defaultBlockState();
-                int bottom = Math.max(chunk.getMinBuildHeight(),
-                        floorY >= minY ? floorY + 1 : chunk.getMinBuildHeight());
-                int top = Math.min(waterTopY, chunk.getMaxBuildHeight() - 1);
-                for (int y = bottom; y <= top; y++) {
-                    for (int x = 0; x < 16; x++) {
-                        for (int z = 0; z < 16; z++) {
-                            chunk.setBlockState(new BlockPos(originX + x, y, originZ + z), water, false);
-                        }
-                    }
-                }
+                int bottom = Math.max(minBuildY, floorY >= minY ? floorY + 1 : minBuildY);
+                int top = Math.min(waterTopY, maxBuildY - 1);
+                fillYRange(sections, minBuildY, bottom, top, water);
             }
-            if (barrierFloorY >= chunk.getMinBuildHeight() && barrierFloorY < chunk.getMaxBuildHeight()) {
+            if (barrierFloorY >= minBuildY && barrierFloorY < maxBuildY) {
                 BlockState barrier = Blocks.BARRIER.defaultBlockState();
-                for (int x = 0; x < 16; x++) {
-                    for (int z = 0; z < 16; z++) {
-                        chunk.setBlockState(new BlockPos(originX + x, barrierFloorY, originZ + z), barrier, false);
-                    }
-                }
+                fillYRange(sections, minBuildY, barrierFloorY, barrierFloorY, barrier);
             }
             return chunk;
         }, executor);
+    }
+
+    private static void fillYRange(net.minecraft.world.level.chunk.LevelChunkSection[] sections,
+                                   int minBuildY, int fromY, int toY, BlockState state) {
+        for (int y = fromY; y <= toY; y++) {
+            int si = (y - minBuildY) >> 4;
+            if (si < 0 || si >= sections.length) {
+                continue;
+            }
+            var section = sections[si];
+            int ly = y & 15;
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    section.setBlockState(x, ly, z, state, false);
+                }
+            }
+        }
     }
 
     @Override

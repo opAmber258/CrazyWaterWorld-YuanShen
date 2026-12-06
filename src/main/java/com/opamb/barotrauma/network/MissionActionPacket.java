@@ -126,7 +126,7 @@ public record MissionActionPacket(int action) {
             state.removeBreach(pos);
         }
         core.setChanged();
-        ModNetwork.sendToAll(com.opamb.barotrauma.network.ShipHullDamagePacket.build(
+        ModNetwork.sendToDimension(level, com.opamb.barotrauma.network.ShipHullDamagePacket.build(
                 state, core.getBlockPos().asLong(), false, 0.0F, 0.0F, 0.0F,
                 level.dimension().location().toString()));
         player.sendSystemMessage(Component.literal(

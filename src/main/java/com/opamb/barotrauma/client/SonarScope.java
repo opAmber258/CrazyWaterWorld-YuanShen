@@ -113,14 +113,19 @@ final class SonarScope {
 
     /** Draw only the boundary of the projected hull blocks, preserving gaps and steps. */
     List<Segment> hullEdges(int[] points, Vec3 offset, Quaternionfc rotation, float[] view, double camera) {
-        if (camera == lastCamera && offset.equals(lastOffset) && rotation.equals(lastRotation)
-                && Arrays.equals(view, lastView) && Arrays.equals(points, lastHull)) {
+        if (lastHull != null && lastOffset != null && lastRotation != null && lastView != null
+                && Math.abs(camera - lastCamera) < 1.0E-3D
+                && offset.distanceToSqr(lastOffset) < 1.0E-4D
+                && Math.abs(rotation.x() * lastRotation.x() + rotation.y() * lastRotation.y()
+                        + rotation.z() * lastRotation.z() + rotation.w() * lastRotation.w()) > 0.99995F
+                && approxEqual(view, lastView)
+                && (points == lastHull || Arrays.equals(points, lastHull))) {
             return outline;
         }
         lastHull = points;
         lastOffset = offset;
-        lastRotation = rotation;
-        lastView = view;
+        lastRotation = new org.joml.Quaternionf(rotation);
+        lastView = view.clone();
         lastCamera = camera;
 
         int size = 2 * field;
@@ -398,15 +403,31 @@ final class SonarScope {
         return lengthSquared > 0.0D ? (float) Math.sqrt(1.0D - perpendicular * perpendicular / lengthSquared) : 0.0F;
     }
 
+    private static boolean approxEqual(float[] a, float[] b) {
+        if (a.length != b.length) {
+            return false;
+        }
+        for (int i = 0; i < a.length; i++) {
+            if (Math.abs(a[i] - b[i]) > 1.0E-3F) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private boolean putEcho(BlockPos world, int type, float x, float y, float timer, double depth) {
         float strength = Math.min(1.0F, timer * 0.5F);
         int col = (int) (x + field) / 2;
         int row = (int) (y + field) / 2;
         int index = row * (field + 1) + col;
-        Echo echo = new Echo(world, type, x, y, strength, depth);
+        double priority = switch (type) {
+            case SonarScan.TYPE_ORE -> 3.0 + strength;
+            case SonarScan.TYPE_CONTACT -> 2.0 + strength;
+            default -> strength;
+        };
         Echo previous = cells[index];
-        if (previous == null || echo.priority() > previous.priority()) {
-            cells[index] = echo;
+        if (previous == null || priority > previous.priority()) {
+            cells[index] = new Echo(world, type, x, y, strength, depth);
             return true;
         }
         return false;

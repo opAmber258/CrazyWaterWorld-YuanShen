@@ -42,6 +42,14 @@ public final class BagManager {
         CONTAINERS.remove(key(player));
     }
 
+    public static void clearClient() {
+        CONTAINERS.keySet().removeIf(k -> k.startsWith("client:"));
+    }
+
+    public static void clearAll() {
+        CONTAINERS.clear();
+    }
+
     /** 这件背包物品提供多少格。 */
     public static int capacityOf(ItemStack bag) {
         if (bag == null || bag.isEmpty()) {

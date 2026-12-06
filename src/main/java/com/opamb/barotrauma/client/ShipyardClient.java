@@ -135,9 +135,9 @@ public final class ShipyardClient {
         }
     }
 
-    private static ShipyardStatePacket state;
+    private static volatile ShipyardStatePacket state;
     private static com.opamb.barotrauma.network.ShipyardStatusPacket status;
-    private static boolean editorOpen;
+    private static volatile boolean editorOpen;
     private static Vec3 focus = Vec3.ZERO;
     private static float yaw = 45.0F;
     private static float pitch = 25.0F;
@@ -168,15 +168,15 @@ public final class ShipyardClient {
     private static int rotationSteps;
     private static int verticalFacing; // 0=水平四向(R) 1=朝上(T) 2=朝下(T)
     private static byte mirrorAxis = ShipyardShapes.MIRROR_NONE;
-    private static int workPlaneOffset;
+    private static volatile int workPlaneOffset;
     private static boolean pointerOverUi;
     private static boolean showDiagnostics = true;
     private static boolean showRuler = true;
     private static boolean showCompartments;
     private static boolean showWiring = true;
-    private static boolean sliceEnabled;
-    private static Direction.Axis sliceAxis = Direction.Axis.Y;
-    private static int sliceAxisOffset;
+    private static volatile boolean sliceEnabled;
+    private static volatile Direction.Axis sliceAxis = Direction.Axis.Y;
+    private static volatile int sliceAxisOffset;
     private static int mirrorCenterMode; // 0=船坞原点 1=潜艇中心 2=自定义方块
     private static int customMirrorX;
     private static int customMirrorZ;
@@ -2805,5 +2805,23 @@ public final class ShipyardClient {
         while (TOGGLE_EDITOR.consumeClick()) {
             openEditor();
         }
+    }
+
+    @SubscribeEvent
+    public static void onLoggingOut(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        state = null;
+        status = null;
+        editorOpen = false;
+        sliceEnabled = false;
+        library = java.util.List.of();
+        libraryTotalCount = 0;
+        clipboard = java.util.List.of();
+        cachedRotatedClip = java.util.List.of();
+        cachedRotatedSource = null;
+        cachedRotatedTurns = -1;
+        repairPreviewCells = java.util.List.of();
+        buildLog = java.util.List.of();
+        ShipyardGhostRenderer.clearCache();
+        ShipyardGridRenderer.reset();
     }
 }

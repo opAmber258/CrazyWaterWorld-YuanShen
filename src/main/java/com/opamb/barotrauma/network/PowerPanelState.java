@@ -44,6 +44,8 @@ public final class PowerPanelState {
     }
 
     private static final Map<UUID, Panel> PANELS = new ConcurrentHashMap<>();
+    /** 按玩家记录上次发送的面板状态快照（统一按 open=false 归一化），避免无变化时每 20 tick 重复发包。 */
+    private static final Map<UUID, PowerStatePacket> LAST_SENT = new ConcurrentHashMap<>();
 
     private PowerPanelState() {
     }
@@ -151,10 +153,15 @@ public final class PowerPanelState {
         PowerStatePacket state = build(player, boxCell, physical, ship, open);
         if (state == null) {
             PANELS.remove(player.getUUID());
+            LAST_SENT.remove(player.getUUID());
             return;
         }
         PANELS.put(player.getUUID(), new Panel(player.serverLevel().dimension(),
                 boxCell.immutable(), physical, corePos == null ? null : corePos.immutable()));
+        PowerStatePacket normalized = open ? new PowerStatePacket(state.boxPos(), state.supplyKw(),
+                state.demandKw(), state.voltage(), state.condition(), state.boxLoadKw(), false,
+                state.batteryOutputKw(), state.storedKwm(), state.storageCapacityKwm(), state.devices())
+                : state;
         if (open) {
             BlockPos pos = physical ? VsPilot.toYard(boxCell) : boxCell;
             if (pos == null) return;
@@ -165,7 +172,10 @@ public final class PowerPanelState {
                         buf.writeBlockPos(pos);
                         buf.writeBlockPos(boxCell);
                     });
+        } else if (normalized.equals(LAST_SENT.get(player.getUUID()))) {
+            return;
         }
+        LAST_SENT.put(player.getUUID(), normalized);
         ModNetwork.sendToPlayer(player, state);
     }
 
@@ -199,6 +209,7 @@ public final class PowerPanelState {
         if (!(level.getBlockEntity(boxYard) instanceof JunctionBoxBlockEntity)) {
             // 面板目标已经不存在，这次会话作废。
             PANELS.remove(player.getUUID());
+            LAST_SENT.remove(player.getUUID());
             return false;
         }
         // 不再限制盒子到设备的距离：列表里列的是整条船的设备，远端的设备同样允许绑定。
@@ -249,6 +260,7 @@ public final class PowerPanelState {
             if (!panel.dimension().equals(player.serverLevel().dimension())) {
                 // 玩家换了维度：同坐标可能是另一艘船的接线盒，旧会话直接作废。
                 PANELS.remove(player.getUUID());
+                LAST_SENT.remove(player.getUUID());
                 return;
             }
             // 绑定后的刷新：只更新已经打开的面板，不再触发 setScreen。
@@ -259,6 +271,7 @@ public final class PowerPanelState {
     /** 玩家退出时丢掉面板会话。 */
     public static void clear(ServerPlayer player) {
         PANELS.remove(player.getUUID());
+        LAST_SENT.remove(player.getUUID());
     }
 
     /**
@@ -269,6 +282,7 @@ public final class PowerPanelState {
      */
     public static void clearAll() {
         PANELS.clear();
+        LAST_SENT.clear();
     }
 
     /**
@@ -277,7 +291,13 @@ public final class PowerPanelState {
      * <p>方块船 B 的面板会话不受影响，玩家不用重新打开面板。</p>
      */
     public static void clearPhysical() {
-        PANELS.values().removeIf(Panel::physical);
+        PANELS.entrySet().removeIf(entry -> {
+            if (entry.getValue().physical()) {
+                LAST_SENT.remove(entry.getKey());
+                return true;
+            }
+            return false;
+        });
     }
 
     /** 没有快捷打开请求时自己找船：方块船的核心可能离盒子很远，按 64 格找。 */

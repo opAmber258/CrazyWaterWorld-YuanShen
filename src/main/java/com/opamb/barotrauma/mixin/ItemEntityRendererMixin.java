@@ -13,9 +13,12 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import java.util.WeakHashMap;
 
 /**
  * 掉落物渲染成"躺在地上"：不浮、不转，平放在地面上（原作物品掉地就是躺着的）。
@@ -26,6 +29,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(ItemEntityRenderer.class)
 public abstract class ItemEntityRendererMixin {
+
+    @Unique
+    private static final WeakHashMap<BakedModel, Float> BAROTRAUMA$MIN_Z_CACHE = new WeakHashMap<>();
+    @Unique
+    private static final net.minecraft.core.Direction[] BAROTRAUMA$DIRECTIONS = net.minecraft.core.Direction.values();
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void barotrauma$renderLyingFlat(ItemEntity entity, float entityYaw, float partialTick,
@@ -40,7 +48,7 @@ public abstract class ItemEntityRendererMixin {
         BakedModel model = itemRenderer.getModel(stack, entity.level(), null, entity.getId());
         float scale = stack.getItem() instanceof CrateItem ? 0.55F : 0.5F;
         // 平放后"高度"来自模型原来的 z 深度：按实际最低点贴地，别留缝/陷进去。
-        float bottom = (modelMinZ(model) - 0.5F) * scale;
+        float bottom = (barotrauma$modelMinZ(model) - 0.5F) * scale;
         poseStack.pushPose();
         poseStack.translate(0.0D, 0.02D - bottom, 0.0D);
         poseStack.mulPose(Axis.YP.rotationDegrees((entity.getId() & 3) * 90.0F));
@@ -52,19 +60,29 @@ public abstract class ItemEntityRendererMixin {
         ci.cancel();
     }
 
-    /** 模型在 z 轴上的最低点（物品模型坐标 0..1）；拿不到时按薄片处理。 */
-    private static float modelMinZ(BakedModel model) {
+    /** 模型在 z 轴上的最低点（物品模型坐标 0..1）；按 BakedModel 弱引用缓存，资源重载后自动回收。 */
+    @Unique
+    private static float barotrauma$modelMinZ(BakedModel model) {
+        Float cached = BAROTRAUMA$MIN_Z_CACHE.get(model);
+        if (cached != null) {
+            return cached;
+        }
         float min = Float.MAX_VALUE;
         var random = net.minecraft.util.RandomSource.create(0L);
-        // getQuads(null, null, ...) 只给“无剔除方向”的面；六个方向的面也要算，
-        // 否则全 cullface 的立方体会被当成薄片，最低点算错。
-        java.util.List<net.minecraft.client.renderer.block.model.BakedQuad> quads =
-                new java.util.ArrayList<>(model.getQuads(null, null, random));
-        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values()) {
-            quads.addAll(model.getQuads(null, direction, random));
+        min = barotrauma$scanQuadsMinZ(model.getQuads(null, null, random), min);
+        for (net.minecraft.core.Direction direction : BAROTRAUMA$DIRECTIONS) {
+            min = barotrauma$scanQuadsMinZ(model.getQuads(null, direction, random), min);
         }
-        for (net.minecraft.client.renderer.block.model.BakedQuad quad : quads) {
-            int[] vertices = quad.getVertices();
+        float result = min == Float.MAX_VALUE ? 0.5F : min;
+        BAROTRAUMA$MIN_Z_CACHE.put(model, result);
+        return result;
+    }
+
+    @Unique
+    private static float barotrauma$scanQuadsMinZ(java.util.List<net.minecraft.client.renderer.block.model.BakedQuad> quads,
+                                                  float min) {
+        for (int q = 0, n = quads.size(); q < n; q++) {
+            int[] vertices = quads.get(q).getVertices();
             for (int i = 0; i < 4; i++) {
                 float z = Float.intBitsToFloat(vertices[i * 8 + 2]);
                 if (z < min) {
@@ -72,6 +90,6 @@ public abstract class ItemEntityRendererMixin {
                 }
             }
         }
-        return min == Float.MAX_VALUE ? 0.5F : min;
+        return min;
     }
 }

@@ -165,6 +165,29 @@ public final class OceanEnvironment {
     }
 
     /**
+     * 单次查询：该位置是否位于开放海域（在水柱内、未撞实心块、不在任何船舱内、不在哨站干燥区内）。
+     *
+     * <p>等价于 {@code isSubmerged && !isInsideShipCompartment && !isInOutpostDryZone}，
+     * 避免每子步重复执行两次物理船逆变换与附近核心扫描。</p>
+     */
+    public static boolean isOpenOceanWater(Level level, Vec3 pos) {
+        if (!isInOcean(level, pos) || insideCollision(level, BlockPos.containing(pos), pos)) {
+            return false;
+        }
+        if (isInOutpostDryZone(level, pos)) {
+            return false;
+        }
+        if (level.isClientSide()) {
+            DryZone zone = clientDryZone;
+            return zone == null || zone.dryAt(level, pos) == null;
+        }
+        if (VsState.queryPlayerInDryCompartment(level, pos) != null) {
+            return false;
+        }
+        return blockShipDryAt(level, pos) == null;
+    }
+
+    /**
      * 这个位置是否在某艘船的舱室里（干舱/进水舱都算）。
      *
      * <p>潜行防掉边必须在这里关掉：VS2 物理船的方块对 {@code level.noCollision}

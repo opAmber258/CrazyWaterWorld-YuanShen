@@ -47,8 +47,10 @@ public record ShipyardStatusPacket(int blocks, int sizeX, int sizeY, int sizeZ,
         buf.writeVarInt(openPockets);
         buf.writeBoolean(connected);
         buf.writeBoolean(sealed);
-        buf.writeVarInt(requirements.size());
-        for (ShipyardValidator.Requirement requirement : requirements) {
+        int reqCount = Math.min(64, requirements.size());
+        buf.writeVarInt(reqCount);
+        for (int i = 0; i < reqCount; i++) {
+            ShipyardValidator.Requirement requirement = requirements.get(i);
             buf.writeUtf(requirement.id(), 32);
             buf.writeByte(requirement.state().ordinal());
             buf.writeUtf(requirement.detail(), 256);
@@ -75,8 +77,10 @@ public record ShipyardStatusPacket(int blocks, int sizeX, int sizeY, int sizeZ,
         buf.writeVarInt(engineCount);
         writePosList(buf, ballastFloorCells);
         writePosList(buf, dryFloorCells);
-        buf.writeVarInt(wireLinks.size());
-        for (ShipyardValidator.WireLink link : wireLinks) {
+        int wireCount = Math.min(512, wireLinks.size());
+        buf.writeVarInt(wireCount);
+        for (int i = 0; i < wireCount; i++) {
+            ShipyardValidator.WireLink link = wireLinks.get(i);
             buf.writeBlockPos(link.from());
             buf.writeBlockPos(link.to());
             buf.writeByte(link.kind());
@@ -133,9 +137,10 @@ public record ShipyardStatusPacket(int blocks, int sizeX, int sizeY, int sizeZ,
     }
 
     private static void writePosList(FriendlyByteBuf buf, List<BlockPos> list) {
-        buf.writeVarInt(list.size());
-        for (BlockPos pos : list) {
-            buf.writeBlockPos(pos);
+        int size = Math.min(512, list.size());
+        buf.writeVarInt(size);
+        for (int i = 0; i < size; i++) {
+            buf.writeBlockPos(list.get(i));
         }
     }
 

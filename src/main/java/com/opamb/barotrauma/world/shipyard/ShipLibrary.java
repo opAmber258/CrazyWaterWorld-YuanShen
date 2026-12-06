@@ -63,9 +63,11 @@ public final class ShipLibrary {
         ensureRoot();
         ShipyardBuiltins.ensureInstalled();
         List<Entry> entries = new ArrayList<>();
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
         try (var stream = Files.list(root())) {
             stream.filter(Files::isDirectory).forEach(dir -> {
                 String id = dir.getFileName().toString();
+                seenIds.add(id);
                 Path meta = dir.resolve(META_FILE);
                 if (!Files.isRegularFile(meta)) {
                     CACHE.remove(id);
@@ -90,6 +92,7 @@ public final class ShipLibrary {
         } catch (IOException ignored) {
             return List.of();
         }
+        CACHE.keySet().retainAll(seenIds);
         entries.sort(Comparator.comparingLong(Entry::modified).reversed());
         return entries;
     }

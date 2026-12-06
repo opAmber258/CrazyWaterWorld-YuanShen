@@ -39,16 +39,26 @@ public class InstrumentItem extends Item {
         this.pitchJitter = pitchJitter;
     }
 
+    public static void clearPlayer(UUID playerId) {
+        if (playerId != null) {
+            LAST_PLAY_GAME_TIME.remove(playerId);
+        }
+    }
+
+    public static void clearAll() {
+        LAST_PLAY_GAME_TIME.clear();
+    }
+
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (level.isClientSide) {
             return InteractionResultHolder.sidedSuccess(stack, true);
         }
-        // 用关卡时间而不是 player.tickCount：重生后 tickCount 会重置，旧记录会一直挡住播放
+        // 用关卡时间而不是 player.tickCount：重生后 tickCount 会重置；同时防跨存档 gameTime 回退导致永久锁死。
         long now = level.getGameTime();
         Long last = LAST_PLAY_GAME_TIME.get(player.getUUID());
-        if (last != null && now - last < minIntervalTicks) {
+        if (last != null && now >= last && now - last < minIntervalTicks) {
             return InteractionResultHolder.fail(stack);
         }
         LAST_PLAY_GAME_TIME.put(player.getUUID(), now);

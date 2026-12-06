@@ -304,6 +304,7 @@ public final class ShipyardManager {
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         // 撤销历史是会话级的；登录进另一个存档后旧坐标不能继续生效。
+        WAS_SPECTATOR.remove(event.getEntity().getUUID());
         ShipyardServer.clearPlayer(event.getEntity().getUUID());
         ShipyardTestService.cancelPendingLaunch(event.getEntity().getUUID());
         if (event.getEntity() instanceof ServerPlayer sp) {

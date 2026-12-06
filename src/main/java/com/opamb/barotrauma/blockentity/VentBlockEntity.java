@@ -21,7 +21,7 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 public class VentBlockEntity extends BlockEntity {
 
-    private ShipState cachedShip;
+    private BlockPos cachedCorePos;
     private int shipCacheTicks;
     /** 当前服务哪个舱室（-1 = 不在密封舱里）。 */
     private int compartment = -1;
@@ -49,11 +49,7 @@ public class VentBlockEntity extends BlockEntity {
         be.compartment = simulation.bodyOf(cell);
         boolean wet = false;
         if (be.compartment >= 0 && simulation.bodyIsWet(be.compartment)) {
-            java.util.List<BlockPos> breachSources = new java.util.ArrayList<>();
-            for (ShipState.Breach breach : ship.breaches()) {
-                breachSources.add(breach.pos());
-            }
-            wet = cell.getY() < simulation.waterLevelAt(cell, breachSources);
+            wet = cell.getY() < simulation.waterLevelAt(cell, java.util.List.of());
         }
         be.active = be.compartment >= 0 && !wet;
         simulation.reportVent(cell, be.compartment, be.active);
@@ -71,13 +67,21 @@ public class VentBlockEntity extends BlockEntity {
         if (VsState.active() && VsPilot.isYardBlock(pos)) {
             return VsState.activeState();
         }
+        if (cachedCorePos != null && level.hasChunkAt(cachedCorePos)
+                && level.getBlockEntity(cachedCorePos) instanceof ShipCoreBlockEntity core) {
+            ShipState state = core.state() != null ? core.state() : core.rescan(level);
+            if (state != null && state.tracksHullBlock(pos)) {
+                return state;
+            }
+        }
         if (shipCacheTicks > 0) {
             shipCacheTicks--;
-            return cachedShip;
+            return null;
         }
         shipCacheTicks = 20;
-        cachedShip = ShipCores.stateOwning(level, pos, 64.0D);
-        return cachedShip;
+        ShipCoreBlockEntity core = ShipCores.coreOwning(level, pos, 64.0D);
+        cachedCorePos = core == null ? null : core.getBlockPos().immutable();
+        return core == null ? null : core.state();
     }
 
     private static BlockPos assemblyPos(BlockPos pos) {

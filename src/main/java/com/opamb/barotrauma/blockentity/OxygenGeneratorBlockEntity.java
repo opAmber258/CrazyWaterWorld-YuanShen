@@ -63,7 +63,7 @@ public class OxygenGeneratorBlockEntity extends BlockEntity
             new ConditionComponent(100.0D, 0.125D, 120, 750, 0.0D, 0.8D);
 
     private BlockPos boundBox;
-    private ShipState cachedShip;
+    private BlockPos cachedCorePos;
     private int shipCacheTicks;
     private boolean submerged;
     private int saveTicks;
@@ -374,15 +374,22 @@ public class OxygenGeneratorBlockEntity extends BlockEntity
         if (VsState.active() && VsPilot.isYardBlock(pos)) {
             return VsState.activeState();
         }
-        // 船状态不存档：世界重开后第一次 tick 靠自己补扫；找不到也要等 1 秒再扫，
-        // 否则没接入船体的机器会每 tick 翻一遍附近区块。
+        // 缓存核心坐标而非 ShipState 引用，确保方块船 rescan 后立刻读取最新模拟实例。
+        if (cachedCorePos != null && level.hasChunkAt(cachedCorePos)
+                && level.getBlockEntity(cachedCorePos) instanceof ShipCoreBlockEntity core) {
+            ShipState state = core.state() != null ? core.state() : core.rescan(level);
+            if (state != null && state.tracksHullBlock(pos)) {
+                return state;
+            }
+        }
         if (shipCacheTicks > 0) {
             shipCacheTicks--;
-            return cachedShip;
+            return null;
         }
         shipCacheTicks = 20;
-        cachedShip = ShipCores.stateOwning(level, pos, 64.0D);
-        return cachedShip;
+        ShipCoreBlockEntity core = ShipCores.coreOwning(level, pos, 64.0D);
+        cachedCorePos = core == null ? null : core.getBlockPos().immutable();
+        return core == null ? null : core.state();
     }
 
     private static BlockPos assemblyPos(BlockPos pos) {
