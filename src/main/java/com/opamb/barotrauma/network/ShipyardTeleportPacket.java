@@ -32,7 +32,7 @@ public record ShipyardTeleportPacket(BlockPos pos, float yaw, float pitch) {
                     || !level.dimension().equals(ModDimensions.SHIPYARD)) {
                 return;
             }
-            ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).plot(player.getUUID());
+            ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
             if (plot == null || !ShipyardServer.insidePlot(plot, pos)
                     || pos.getY() < plot.originY()) {
                 return;

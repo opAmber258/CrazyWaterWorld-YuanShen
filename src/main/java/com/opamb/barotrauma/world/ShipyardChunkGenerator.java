@@ -40,7 +40,9 @@ public class ShipyardChunkGenerator extends ChunkGenerator {
                     Codec.INT.optionalFieldOf("floor_y", Integer.MIN_VALUE)
                             .forGetter(generator -> generator.floorY),
                     Codec.INT.optionalFieldOf("water_top_y", Integer.MIN_VALUE)
-                            .forGetter(generator -> generator.waterTopY)
+                            .forGetter(generator -> generator.waterTopY),
+                    Codec.INT.optionalFieldOf("barrier_floor_y", Integer.MIN_VALUE)
+                            .forGetter(generator -> generator.barrierFloorY)
             ).apply(instance, ShipyardChunkGenerator::new));
 
     private final int minY;
@@ -49,23 +51,31 @@ public class ShipyardChunkGenerator extends ChunkGenerator {
     private final int floorY;
     /** 海水最高 y；{@link Integer#MIN_VALUE} 表示不生成水。 */
     private final int waterTopY;
+    /** 隐形屏障地面层 y（视觉仍为虚空但可站立）；{@link Integer#MIN_VALUE} 表示不生成。 */
+    private final int barrierFloorY;
 
     public ShipyardChunkGenerator(BiomeSource biomeSource) {
         this(biomeSource, ModDimensions.SHIPYARD_MIN_Y, ModDimensions.SHIPYARD_HEIGHT,
-                Integer.MIN_VALUE, Integer.MIN_VALUE);
+                Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE);
     }
 
     public ShipyardChunkGenerator(BiomeSource biomeSource, int minY, int height, int floorY) {
-        this(biomeSource, minY, height, floorY, Integer.MIN_VALUE);
+        this(biomeSource, minY, height, floorY, Integer.MIN_VALUE, Integer.MIN_VALUE);
     }
 
     public ShipyardChunkGenerator(BiomeSource biomeSource, int minY, int height, int floorY,
                                   int waterTopY) {
+        this(biomeSource, minY, height, floorY, waterTopY, Integer.MIN_VALUE);
+    }
+
+    public ShipyardChunkGenerator(BiomeSource biomeSource, int minY, int height, int floorY,
+                                  int waterTopY, int barrierFloorY) {
         super(biomeSource);
         this.minY = minY;
         this.height = height;
         this.floorY = floorY;
         this.waterTopY = waterTopY;
+        this.barrierFloorY = barrierFloorY;
     }
 
     @Override
@@ -103,6 +113,14 @@ public class ShipyardChunkGenerator extends ChunkGenerator {
                         for (int z = 0; z < 16; z++) {
                             chunk.setBlockState(new BlockPos(originX + x, y, originZ + z), water, false);
                         }
+                    }
+                }
+            }
+            if (barrierFloorY >= chunk.getMinBuildHeight() && barrierFloorY < chunk.getMaxBuildHeight()) {
+                BlockState barrier = Blocks.BARRIER.defaultBlockState();
+                for (int x = 0; x < 16; x++) {
+                    for (int z = 0; z < 16; z++) {
+                        chunk.setBlockState(new BlockPos(originX + x, barrierFloorY, originZ + z), barrier, false);
                     }
                 }
             }

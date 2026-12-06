@@ -57,8 +57,11 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
     private EditBox projectNameBox;
     private EditBox searchBox;
     private EditBox renameBox;
+    private final ShipyardAnim.Animator anim = new ShipyardAnim.Animator();
+    private boolean pointerDown;
 
-    private int filterMode; // 0=全部 1=适航认证 2=仅我的
+    private int filterMode; // 0=全部 1=适航认证 2=仅我的 3=模板
+    private int sortMode;   // 0=最新 1=名称 2=方块数
     private int selected;
     private int scroll;
     private String lastSelectedId = "";
@@ -86,7 +89,7 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
         projectNameBox.setValue(resolveDefaultProjectName());
         addRenderableWidget(projectNameBox);
 
-        searchBox = new EditBox(font, 33, 97, 134, 12, Component.literal("搜索蓝图"));
+        searchBox = new EditBox(font, 33, 97, 84, 12, Component.literal("搜索蓝图"));
         searchBox.setHint(Component.literal("搜索船名 / ID"));
         searchBox.setBordered(false);
         searchBox.setMaxLength(32);
@@ -189,13 +192,22 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
             if (filterMode == 2 && !myName.isEmpty() && !myName.equalsIgnoreCase(e.ownerName())) {
                 continue;
             }
+            if (filterMode == 3 && !e.sample()) {
+                continue;
+            }
             if (!q.isEmpty()
                     && !e.name().toLowerCase(Locale.ROOT).contains(q)
                     && !e.id().toLowerCase(Locale.ROOT).contains(q)
+                    && !e.tag().toLowerCase(Locale.ROOT).contains(q)
                     && !e.ownerName().toLowerCase(Locale.ROOT).contains(q)) {
                 continue;
             }
             out.add(e);
+        }
+        if (sortMode == 1) {
+            out.sort(java.util.Comparator.comparing(ShipyardLibraryListPacket.Entry::name, String.CASE_INSENSITIVE_ORDER));
+        } else if (sortMode == 2) {
+            out.sort(java.util.Comparator.comparingInt(ShipyardLibraryListPacket.Entry::blocks).reversed());
         }
         return out;
     }
@@ -209,6 +221,7 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
 
     @Override
     protected void renderDesign(GuiGraphics g, int mx, int my, float partialTick) {
+        anim.beginFrame();
         syncRenameBox();
         List<ShipyardLibraryListPacket.Entry> entries = filteredEntries();
         ShipyardLibraryListPacket.Entry sel = selectedEntry(entries);
@@ -269,18 +282,24 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
         frame(g, 10, 86, 346, PANEL_H - 96, BORDER);
 
         boolean sFocus = searchBox != null && searchBox.isFocused();
-        g.fill(16, 92, 172, 110, BG_SLOT);
-        frame(g, 16, 92, 156, 18, sFocus ? ACCENT : BORDER);
+        g.fill(16, 92, 122, 110, BG_SLOT);
+        frame(g, 16, 92, 106, 18, sFocus ? ACCENT : BORDER);
         ShipyardIcons.drawSearch(g, 19, 95, sFocus ? ACCENT : TEXT_DIM);
 
-        String[] filters = {"全部", "✓适航", "我的"};
-        int fx = 176;
+        String[] filters = {"全部", "✓适航", "我的", "模板"};
+        int fx = 126;
         for (int i = 0; i < filters.length; i++) {
-            int fw = font.width(filters[i]) + 10;
-            drawChip(g, mx, my, fx, 93, fw, 16, filters[i], filterMode == i, i == 1 ? GREEN : ACCENT);
-            fx += fw + 3;
+            int fw = font.width(filters[i]) + 8;
+            drawChip(g, mx, my, fx, 93, fw, 16, filters[i], filterMode == i, i == 1 ? GREEN : i == 3 ? CYAN : ACCENT);
+            fx += fw + 2;
         }
-        String cntTxt = entries.size() + " 艘";
+        String[] sorts = {"最新", "名称", "方块"};
+        String sortLabel = "排序:" + sorts[sortMode % sorts.length];
+        drawChip(g, mx, my, fx + 2, 93, font.width(sortLabel) + 8, 16, sortLabel, sortMode != 0, GOLD);
+        int totalCount = ShipyardClient.libraryTotalCount();
+        String cntTxt = totalCount > entries.size()
+                ? "前 " + entries.size() + "/" + totalCount + " 艘"
+                : entries.size() + " 艘";
         g.drawString(font, cntTxt, 350 - font.width(cntTxt), 97, TEXT_DIM, false);
         g.fill(14, 113, 352, 114, BORDER);
 
@@ -311,16 +330,25 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
                     g.fill(LIST_X, ry, LIST_X + 3, ry + ROW_H - 2, ACCENT);
                 }
 
-                // 第一行：适航徽章 + 船名 + [当前船坞] 标签
-                String badge = entry.verified() ? "✓适航" : "草稿";
-                int badgeCol = entry.verified() ? GREEN : 0xFFE6B85C;
-                int badgeW = font.width(badge) + 6;
-                g.fill(LIST_X + 6, ry + 3, LIST_X + 6 + badgeW, ry + 13,
-                        entry.verified() ? 0x2A55D98C : 0x2AE6B85C);
-                g.drawString(font, badge, LIST_X + 9, ry + 4, badgeCol, false);
+                // 微缩潜艇侧视轮廓缩略图
+                int tw = Math.max(8, Math.min(24, Math.round(entry.sizeX() * 0.7F)));
+                int th = Math.max(5, Math.min(14, Math.round(entry.sizeY() * 1.1F)));
+                int tx0 = LIST_X + 8;
+                int ty0 = ry + (ROW_H - 2 - th) / 2;
+                g.fill(tx0, ty0, tx0 + tw, ty0 + th, entry.sample() ? 0x556FD3FF : 0x444CD980);
+                frame(g, tx0, ty0, tw, th, entry.verified() ? GREEN : BORDER_STRONG);
 
-                int nx = LIST_X + 10 + badgeW;
-                String clippedName = font.plainSubstrByWidth(entry.name(), 175);
+                // 第一行：适航/模板徽章 + 船名 + [当前船坞] 标签
+                String badge = entry.sample() ? "模板" : entry.verified() ? "✓适航" : "草稿";
+                int badgeCol = entry.sample() ? CYAN : entry.verified() ? GREEN : 0xFFE6B85C;
+                int badgeW = font.width(badge) + 6;
+                int bx0 = LIST_X + 36;
+                g.fill(bx0, ry + 3, bx0 + badgeW, ry + 13,
+                        entry.sample() ? 0x2A6FD3FF : entry.verified() ? 0x2A55D98C : 0x2AE6B85C);
+                g.drawString(font, badge, bx0 + 3, ry + 4, badgeCol, false);
+
+                int nx = bx0 + 4 + badgeW;
+                String clippedName = font.plainSubstrByWidth(entry.name(), 150);
                 g.drawString(font, clippedName, nx, ry + 4, isSel ? GOLD : TEXT, false);
 
                 if (isCur) {
@@ -331,10 +359,11 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
                     g.drawString(font, curTag, ctx + 3, ry + 4, CYAN, false);
                 }
 
-                // 第二行：尺寸 · 方块数 · ID · 作者
+                // 第二行：尺寸 · 方块数 · 评分 · 作者
+                String scorePart = entry.lastScore() >= 0 ? " · 试航" + entry.lastScore() + "分" : "";
                 String meta = entry.sizeX() + "×" + entry.sizeY() + "×" + entry.sizeZ()
-                        + " · " + entry.blocks() + "块 · " + entry.id();
-                g.drawString(font, font.plainSubstrByWidth(meta, 240), LIST_X + 7, ry + 16, TEXT_DIM, false);
+                        + " · " + entry.blocks() + "块" + scorePart;
+                g.drawString(font, font.plainSubstrByWidth(meta, 210), LIST_X + 36, ry + 16, TEXT_DIM, false);
                 if (!entry.ownerName().isEmpty()) {
                     String owner = "@" + font.plainSubstrByWidth(entry.ownerName(), 68);
                     g.drawString(font, owner, LIST_X + LIST_W - 10 - font.width(owner), ry + 16, TEXT_MUTED, false);
@@ -351,7 +380,10 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
                 g.fill(sbX, thumbY, sbX + 2, thumbY + thumbH, ACCENT);
             }
         }
-        g.drawString(font, "提示：双击条目可快速载入到当前船坞", LIST_X + 2, PANEL_H - 19, TEXT_DIM, false);
+        g.drawString(font, font.plainSubstrByWidth(
+                        "⚠ 免责声明：当前造船厂的船体存放与逻辑都有可能在未来发生重大改变，请妥善保存您的产物。",
+                        LIST_W - 6),
+                LIST_X + 2, PANEL_H - 19, 0xFFE6B85C, false);
 
         // 右下：选中蓝图详情与操作检视面板
         drawRightInspector(g, mx, my, sel, curShipId, dirty, now);
@@ -404,6 +436,17 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
         drawBtn(g, mx, my, ix + iw - 40, RIGHT_Y + 25, 40, 18, "改名", false, CYAN);
 
         // 规格参数卡
+        int px = RIGHT_X + RIGHT_W - 58;
+        int py = RIGHT_Y + 52;
+        g.fill(px, py, px + 46, py + 32, BG_SLOT);
+        frame(g, px, py, 46, 32, BORDER_STRONG);
+        float rot = (now % 6000L) / 6000.0F * (float) (Math.PI * 2.0D);
+        int bw = Math.max(10, Math.min(34, Math.round(sel.sizeX() * (0.7F + 0.3F * Math.abs((float) Math.cos(rot))))));
+        int bh = Math.max(6, Math.min(20, Math.round(sel.sizeY() * 1.4F)));
+        int bx = px + (46 - bw) / 2;
+        int pyBox = py + (32 - bh) / 2;
+        g.fill(bx, pyBox, bx + bw, pyBox + bh, sel.verified() ? 0x4455D98C : 0x446FD3FF);
+        frame(g, bx, pyBox, bw, bh, sel.verified() ? GREEN : CYAN);
         int infoY = RIGHT_Y + 48;
         int infoH = 92;
         g.fill(ix, infoY, ix + iw, infoY + infoH, BG_SLOT);
@@ -482,13 +525,15 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
     private void drawChip(GuiGraphics g, int mx, int my, int x, int y, int w, int h,
                           String label, boolean active, int accent) {
         boolean hover = inBox(mx, my, x, y, w, h);
-        g.fill(x, y, x + w, y + h, active ? ACCENT_SOFT : hover ? BG_HOVER : BG_SLOT);
-        frame(g, x, y, w, h, active ? accent : hover ? BORDER_STRONG : BORDER);
-        g.drawCenteredString(font, label, x + w / 2, y + (h - 8) / 2, active ? accent : TEXT_MUTED);
+        float ht = anim.trackKey(ShipyardAnim.Animator.chipKey(1, x, y, label), hover, 20.0F);
+        float pt = anim.trackKey(ShipyardAnim.Animator.chipKey(2, x, y, label), hover && pointerDown, 28.0F);
+        ShipyardAnim.drawAnimatedChip(g, font, x, y, w, h, label, active, accent,
+                BG_SLOT, BG_HOVER, ACCENT_SOFT, BORDER, BORDER_STRONG, TEXT_MUTED, ht, pt);
     }
 
     @Override
     public boolean mouseClicked(double screenX, double screenY, int button) {
+        pointerDown = true;
         double mx = designX(screenX);
         double my = designY(screenY);
         if (super.mouseClicked(screenX, screenY, button)) {
@@ -555,10 +600,10 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
         }
 
         // 筛选标签切换
-        String[] filters = {"全部", "✓适航", "我的"};
-        int fx = 176;
+        String[] filters = {"全部", "✓适航", "我的", "模板"};
+        int fx = 126;
         for (int i = 0; i < filters.length; i++) {
-            int fw = font.width(filters[i]) + 10;
+            int fw = font.width(filters[i]) + 8;
             if (inBox(mx, my, fx, 93, fw, 16)) {
                 filterMode = i;
                 scroll = 0;
@@ -566,7 +611,16 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
                 syncRenameBox();
                 return true;
             }
-            fx += fw + 3;
+            fx += fw + 2;
+        }
+        String[] sorts = {"最新", "名称", "方块"};
+        String sortLabel = "排序:" + sorts[sortMode % sorts.length];
+        if (inBox(mx, my, fx + 2, 93, font.width(sortLabel) + 8, 16)) {
+            sortMode = (sortMode + 1) % sorts.length;
+            scroll = 0;
+            selected = 0;
+            syncRenameBox();
+            return true;
         }
 
         // 列表点击（支持双击快速载入）
@@ -634,6 +688,7 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
             confirmLoadId = sel.id();
             confirmLoadUntil = now + 4000L;
             confirmDeleteId = "";
+            lastClickTime = 0L;
             return;
         }
         clearConfirms();
@@ -684,6 +739,12 @@ public final class ShipyardLibraryScreen extends ScaledScreen {
             return true;
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean mouseReleased(double screenX, double screenY, int button) {
+        pointerDown = false;
+        return super.mouseReleased(screenX, screenY, button);
     }
 
     private void returnToEditor() {

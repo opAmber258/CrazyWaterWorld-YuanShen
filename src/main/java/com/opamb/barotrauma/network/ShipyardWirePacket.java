@@ -19,15 +19,20 @@ import net.minecraftforge.network.NetworkEvent;
 import java.util.function.Supplier;
 
 /** 客户端 → 服务端：在造船厂编辑器内直接绑定/解绑供电接线盒或炮塔瞄准站。 */
-public record ShipyardWirePacket(BlockPos a, BlockPos b) {
+public record ShipyardWirePacket(BlockPos a, BlockPos b, boolean bindOnly) {
+
+    public ShipyardWirePacket(BlockPos a, BlockPos b) {
+        this(a, b, false);
+    }
 
     public void encode(FriendlyByteBuf buf) {
         buf.writeBlockPos(a);
         buf.writeBlockPos(b);
+        buf.writeBoolean(bindOnly);
     }
 
     public static ShipyardWirePacket decode(FriendlyByteBuf buf) {
-        return new ShipyardWirePacket(buf.readBlockPos(), buf.readBlockPos());
+        return new ShipyardWirePacket(buf.readBlockPos(), buf.readBlockPos(), buf.readBoolean());
     }
 
     public void handle(Supplier<NetworkEvent.Context> supplier) {
@@ -42,23 +47,31 @@ public record ShipyardWirePacket(BlockPos a, BlockPos b) {
                 return;
             }
             ShipyardSavedData data = ShipyardSavedData.get(level);
-            ShipyardSavedData.Plot plot = data.plot(player.getUUID());
-            if (plot == null || !ShipyardServer.insidePlot(plot, a)
+            ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
+            if (plot == null || !plot.canEdit(player.getUUID())
+                    || !ShipyardServer.insidePlot(plot, a)
                     || !ShipyardServer.insidePlot(plot, b) || a.equals(b)) {
+                return;
+            }
+            if (!ShipyardServer.consumeEditBudget(player, 1.0D)) {
                 return;
             }
             BlockEntity beA = level.getBlockEntity(a);
             BlockEntity beB = level.getBlockEntity(b);
-            boolean changed = tryBindPower(player, beA, a, beB, b)
-                    || tryBindPower(player, beB, b, beA, a)
-                    || tryBindTurret(player, beA, beB, b)
-                    || tryBindTurret(player, beB, beA, a);
+            boolean changed = tryBindPower(player, beA, a, beB, b, bindOnly)
+                    || tryBindPower(player, beB, b, beA, a, bindOnly)
+                    || tryBindTurret(player, beA, beB, b, bindOnly)
+                    || tryBindTurret(player, beB, beA, a, bindOnly);
             if (changed) {
                 data.setDirty(player.getUUID(), true);
                 data.setDirty();
-                ModNetwork.sendToPlayer(player, ShipyardStatusPacket.of(
-                        ShipyardValidator.validate(level, plot)));
-            } else {
+                if (bindOnly) {
+                    ShipyardServer.schedule(player, level, plot);
+                } else {
+                    ModNetwork.sendToPlayer(player, ShipyardStatusPacket.of(
+                            ShipyardValidator.validate(level, plot)));
+                }
+            } else if (!bindOnly) {
                 player.displayClientMessage(Component.literal("两端不是可绑定的设备（接线盒↔用电器 或 瞄准站↔炮塔）"), true);
             }
         });
@@ -66,33 +79,43 @@ public record ShipyardWirePacket(BlockPos a, BlockPos b) {
     }
 
     private static boolean tryBindPower(ServerPlayer player, BlockEntity boxBe, BlockPos boxPos,
-                                        BlockEntity consumerBe, BlockPos consumerPos) {
+                                        BlockEntity consumerBe, BlockPos consumerPos, boolean bindOnly) {
         if (!(boxBe instanceof JunctionBoxBlockEntity) || !(consumerBe instanceof PowerConsumer consumer)) {
             return false;
         }
         if (boxPos.equals(consumer.powerBox())) {
+            if (bindOnly) {
+                return false;
+            }
             consumer.setPowerBox(null);
             player.displayClientMessage(Component.literal("已解绑供电连接"), true);
         } else {
             consumer.setPowerBox(boxPos.immutable());
-            player.displayClientMessage(Component.literal("已绑定到接线盒 " + boxPos.toShortString()), true);
+            if (!bindOnly) {
+                player.displayClientMessage(Component.literal("已绑定到接线盒 " + boxPos.toShortString()), true);
+            }
         }
         consumerBe.setChanged();
         return true;
     }
 
     private static boolean tryBindTurret(ServerPlayer player, BlockEntity stationBe,
-                                         BlockEntity turretBe, BlockPos turretPos) {
+                                         BlockEntity turretBe, BlockPos turretPos, boolean bindOnly) {
         if (!(stationBe instanceof TurretStationBlockEntity station)
                 || !(turretBe instanceof TurretBlockEntity)) {
             return false;
         }
         if (station.boundTo(turretPos)) {
+            if (bindOnly) {
+                return false;
+            }
             station.clearBinding();
             player.displayClientMessage(Component.literal("已解绑炮塔瞄准站"), true);
         } else {
             station.bindTo(turretPos);
-            player.displayClientMessage(Component.literal("已绑定瞄准站 → 炮塔 " + turretPos.toShortString()), true);
+            if (!bindOnly) {
+                player.displayClientMessage(Component.literal("已绑定瞄准站 → 炮塔 " + turretPos.toShortString()), true);
+            }
         }
         return true;
     }

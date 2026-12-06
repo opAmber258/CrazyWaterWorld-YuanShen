@@ -35,6 +35,7 @@
     "ItemEntityRendererMixin",
     "ItemInHandRendererAccessor",
     "ItemInHandRendererMixin",
+    "LevelLoadingScreenAccessor",
     "LightTextureMixin",
     "LivingEntityRendererMixin",
     "LocalPlayerMixin",

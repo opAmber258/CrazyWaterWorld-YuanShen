@@ -1,12 +1,17 @@
 package com.opamb.barotrauma.client;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.blockentity.JunctionBoxBlockEntity;
+import com.opamb.barotrauma.blockentity.TurretStationBlockEntity;
 import com.opamb.barotrauma.network.ModNetwork;
 import com.opamb.barotrauma.network.ShipyardEditPacket;
 import com.opamb.barotrauma.network.ShipyardFillPacket;
+import com.opamb.barotrauma.network.ShipyardInteractPacket;
 import com.opamb.barotrauma.network.ShipyardPastePacket;
 import com.opamb.barotrauma.network.ShipyardStatusPacket;
 import com.opamb.barotrauma.network.ShipyardWirePacket;
+import com.opamb.barotrauma.ship.PowerConsumer;
+import com.opamb.barotrauma.world.shipyard.ShipyardServer;
 import com.opamb.barotrauma.world.shipyard.ShipyardShapes;
 import com.opamb.barotrauma.world.shipyard.ShipyardValidator;
 import net.minecraft.ChatFormatting;
@@ -50,7 +55,12 @@ public final class ShipyardFirstPersonController {
     private static boolean altUsedWithScroll;
     private static boolean suppressAttackUntilRelease;
     private static float smoothSlotIndex;
+    private static float smoothInteractSlot;
     private static long lastHudMs;
+    private static boolean wasFirstPersonActive;
+    private static long fpEnteredAtMs;
+    private static boolean wasEditorActive;
+    private static long editorExitPulseMs;
 
     private ShipyardFirstPersonController() {
     }
@@ -60,13 +70,27 @@ public final class ShipyardFirstPersonController {
         if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) {
             return;
         }
+        boolean ed = ShipyardClient.editorActive();
+        if (wasEditorActive && !ed && ShipyardClient.firstPersonActive()) {
+            editorExitPulseMs = System.currentTimeMillis();
+        }
+        wasEditorActive = ed;
+        boolean fp = ShipyardClient.firstPersonActive();
+        if (fp && !wasFirstPersonActive) {
+            fpEnteredAtMs = System.currentTimeMillis();
+        }
+        wasFirstPersonActive = fp;
         Minecraft mc = Minecraft.getInstance();
+        if (!ShipyardClient.inShipyard() || mc.screen != null) {
+            suppressAttackUntilRelease = false;
+            return;
+        }
         if (suppressAttackUntilRelease && (mc.options == null || !mc.options.keyAttack.isDown())) {
             suppressAttackUntilRelease = false;
         }
     }
 
-    /** 在船厂第一人称下按 E 键直接打开造船厂工程方块库，而不是原版合成格/背包。 */
+    /** 在船厂第一人称下按 E 键：建造模式打开方块库，交互模式提示不可打开方块库。 */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onScreenOpening(ScreenEvent.Opening event) {
         if (!ShipyardClient.inShipyard() || ShipyardClient.editorActive()) {
@@ -74,6 +98,11 @@ public final class ShipyardFirstPersonController {
         }
         Screen next = event.getNewScreen();
         if (next instanceof InventoryScreen || next instanceof CreativeModeInventoryScreen) {
+            if (!ShipyardClient.firstPersonBuildMode()) {
+                event.setCanceled(true);
+                ShipyardClient.showToast("交互模式下不打开方块库（按 Shift+B 切回建造）");
+                return;
+            }
             event.setNewScreen(new ShipyardInventoryScreen());
         }
     }
@@ -81,7 +110,7 @@ public final class ShipyardFirstPersonController {
     /** 拦截造船厂/试航的服务端系统反馈，转入造船厂专属顶层横幅，不再写入原版左下角聊天栏避免被 UI 遮挡。 */
     @SubscribeEvent
     public static void onSystemMessage(ClientChatReceivedEvent.System event) {
-        if (!ShipyardClient.inShipyard()) {
+        if (!ShipyardClient.inShipyard() && !ShipyardClient.inTest()) {
             return;
         }
         String key = event.getMessage().getContents() instanceof TranslatableContents tc ? tc.getKey() : "";
@@ -166,7 +195,15 @@ public final class ShipyardFirstPersonController {
 
     @SubscribeEvent
     public static void onInteraction(InputEvent.InteractionKeyMappingTriggered event) {
-        if (!ShipyardClient.firstPersonActive() || !ShipyardClient.firstPersonBuildMode()) {
+        if (ShipyardTransitionOverlay.isActive() || ShipyardLaunchOverlay.isBlockingTitleInput()) {
+            event.setCanceled(true);
+            return;
+        }
+        if (!ShipyardClient.firstPersonActive()) {
+            return;
+        }
+        if (!ShipyardClient.firstPersonBuildMode()) {
+            handleInteractModeInput(event);
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -362,6 +399,226 @@ public final class ShipyardFirstPersonController {
         }
     }
 
+    private static void handleInteractModeInput(InputEvent.InteractionKeyMappingTriggered event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) {
+            event.setCanceled(true);
+            return;
+        }
+        ShipyardClient.InteractTool tool = ShipyardClient.interactTool();
+
+        if (event.isPickBlock()) {
+            event.setCanceled(true);
+            if (tool == ShipyardClient.InteractTool.PAINTER) {
+                sampleBlockConfig(mc);
+            }
+            return;
+        }
+
+        if (event.isAttack()) {
+            event.setCanceled(true);
+            event.setSwingHand(false);
+            if (suppressAttackUntilRelease) {
+                return;
+            }
+            if (tool == ShipyardClient.InteractTool.PAINTER) {
+                suppressAttackUntilRelease = true;
+                sampleBlockConfig(mc);
+                return;
+            }
+            if (tool == ShipyardClient.InteractTool.WIRE && ShipyardClient.wireAnchor() != null) {
+                ShipyardClient.setWireAnchor(null);
+                suppressAttackUntilRelease = true;
+                ShipyardClient.showToast("已取消连线起点");
+                return;
+            }
+            suppressAttackUntilRelease = true;
+            ShipyardClient.showToast("交互模式下不可破坏方块（Shift+B 切回建造）");
+            return;
+        }
+
+        if (!event.isUseItem()) {
+            return;
+        }
+
+        ShipyardClient.updateFirstPersonTarget();
+        BlockPos target = ShipyardClient.target();
+
+        if (tool == ShipyardClient.InteractTool.HAND) {
+            if (mc.player.getMainHandItem().getItem() instanceof net.minecraft.world.item.BlockItem) {
+                event.setCanceled(true);
+                ShipyardClient.showToast("交互模式下不可放置方块（主手请勿持方块）");
+                return;
+            }
+            if (target != null && !mc.level.getBlockState(target).isAir()) {
+                ShipyardClient.triggerInteractPulse();
+            }
+            return;
+        }
+
+        // 其余 5 件专属工具均拦截原版放置/默认交互，改走造船厂交互通道
+        event.setCanceled(true);
+        event.setSwingHand(false);
+        if (target == null || mc.level.getBlockState(target).isAir()) {
+            return;
+        }
+        mc.player.swing(InteractionHand.MAIN_HAND);
+        boolean shift = mc.player.isShiftKeyDown();
+
+        switch (tool) {
+            case WIRE -> {
+                if (shift) {
+                    ShipyardClient.setWireAnchor(null);
+                    ModNetwork.sendToServer(ShipyardInteractPacket.clearWires(target));
+                    ShipyardClient.triggerInteractPulse();
+                    playInteractClick(mc, 0.85F);
+                } else {
+                    BlockPos anchor = ShipyardClient.wireAnchor();
+                    if (anchor == null) {
+                        ShipyardClient.setWireAnchor(target);
+                        ShipyardClient.triggerInteractPulse();
+                        playInteractClick(mc, 1.15F);
+                        ShipyardClient.showToast("连线起点已锁定，请右键目标设备（Shift+右键清空）");
+                    } else {
+                        if (!anchor.equals(target)) {
+                            ModNetwork.sendToServer(new ShipyardWirePacket(anchor, target));
+                            ShipyardClient.triggerInteractPulse();
+                            playInteractClick(mc, 1.32F);
+                            ShipyardClient.showToast("已发送设备连线/解绑请求");
+                        }
+                        ShipyardClient.setWireAnchor(null);
+                    }
+                }
+            }
+            case WRENCH -> {
+                ModNetwork.sendToServer(shift
+                        ? ShipyardInteractPacket.flipProp(target)
+                        : ShipyardInteractPacket.rotateCw(target));
+                ShipyardClient.triggerInteractPulse();
+                playInteractClick(mc, shift ? 0.92F : 1.08F);
+            }
+            case TUNER -> {
+                if (shift) {
+                    ModNetwork.sendToServer(ShipyardInteractPacket.flipProp(target));
+                    ShipyardClient.triggerInteractPulse();
+                    playInteractClick(mc, 1.05F);
+                } else {
+                    ShipyardClient.triggerInteractPulse();
+                    playInteractClick(mc, 1.20F);
+                    mc.setScreen(new ShipyardBlockPropertyScreen(target));
+                }
+            }
+            case PAINTER -> {
+                net.minecraft.world.level.block.Block copiedBlock = ShipyardClient.copiedConfigBlock();
+                CompoundTag copiedTag = ShipyardClient.copiedConfigTag();
+                if (copiedBlock == null || copiedTag == null) {
+                    ShipyardClient.showToast("请先左键吸取目标方块的属性或供电配置");
+                    return;
+                }
+                if (mc.level.getBlockState(target).getBlock() != copiedBlock) {
+                    ShipyardClient.showAlertToast("目标方块类型与已吸取的「" + ShipyardClient.copiedConfigLabel() + "」不同", true);
+                    return;
+                }
+                ModNetwork.sendToServer(ShipyardInteractPacket.applyConfig(target, copiedTag));
+                ShipyardClient.triggerInteractPulse();
+                playInteractClick(mc, 1.26F);
+            }
+            case PROBE -> {
+                runProbeAt(mc, target);
+                ShipyardClient.triggerInteractPulse();
+                playInteractClick(mc, 1.35F);
+            }
+            default -> {
+            }
+        }
+    }
+
+    private static void sampleBlockConfig(Minecraft mc) {
+        ShipyardClient.updateFirstPersonTarget();
+        BlockPos target = ShipyardClient.target();
+        if (target == null || mc.level == null) {
+            return;
+        }
+        BlockState state = mc.level.getBlockState(target);
+        if (state.isAir()) {
+            return;
+        }
+        CompoundTag payload = new CompoundTag();
+        CompoundTag props = new CompoundTag();
+        for (var prop : state.getProperties()) {
+            String name = prop.getName();
+            if (!ShipyardServer.isProtectedProperty(name)) {
+                props.putString(name, propertyValueString(state, prop));
+            }
+        }
+        payload.put("Props", props);
+        var be = mc.level.getBlockEntity(target);
+        String powerSuffix = "";
+        if (be instanceof PowerConsumer pc && pc.powerBox() != null) {
+            payload.put("PowerBox", NbtUtils.writeBlockPos(pc.powerBox()));
+            powerSuffix = " + 供电绑定";
+        }
+        String label = state.getBlock().getName().getString();
+        ShipyardClient.setCopiedConfig(state.getBlock(), payload, label);
+        ShipyardClient.triggerInteractPulse();
+        playInteractClick(mc, 1.42F);
+        ShipyardClient.showToast("已吸取配置：" + label + powerSuffix);
+    }
+
+    private static void runProbeAt(Minecraft mc, BlockPos target) {
+        if (mc.level == null) {
+            return;
+        }
+        BlockState state = mc.level.getBlockState(target);
+        String name = state.getBlock().getName().getString();
+        var be = mc.level.getBlockEntity(target);
+        StringBuilder detail = new StringBuilder();
+        if (be instanceof PowerConsumer pc) {
+            detail.append(pc.powerBox() != null ? "供电:已连 " + pc.powerBox().toShortString() : "供电:未接线");
+        } else if (be instanceof TurretStationBlockEntity ts) {
+            detail.append(ts.turretPos() != null ? "炮塔:已绑 " + ts.turretPos().toShortString() : "炮塔:未绑定");
+        } else if (be instanceof JunctionBoxBlockEntity) {
+            detail.append("类型:配电接线盒");
+        } else {
+            detail.append("坐标:").append(target.toShortString());
+        }
+
+        BlockPos nearestLeak = null;
+        double bestDist = Double.MAX_VALUE;
+        ShipyardStatusPacket st = ShipyardClient.status();
+        if (st != null) {
+            if (!st.leakPos().isEmpty()) {
+                for (BlockPos lp : st.leakPos()) {
+                    double d = lp.distSqr(target);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        nearestLeak = lp;
+                    }
+                }
+                detail.append(" · 船体漏水:").append(st.leakPos().size()).append("处");
+                if (nearestLeak != null) {
+                    detail.append(" (最近 ").append(Math.round(Math.sqrt(bestDist))).append("m)");
+                }
+            } else {
+                detail.append(" · 水密:正常");
+            }
+        }
+        ShipyardClient.setProbeResult(target, name, detail.toString(), nearestLeak);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Comparable<T>> String propertyValueString(BlockState state,
+                                                                       net.minecraft.world.level.block.state.properties.Property<T> prop) {
+        return prop.getName(state.getValue(prop));
+    }
+
+    private static void playInteractClick(Minecraft mc, float pitch) {
+        if (mc.getSoundManager() != null) {
+            mc.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(
+                    net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.get(), pitch, 0.16F));
+        }
+    }
+
     private static void playPlaceSound(Minecraft mc, BlockPos pos, BlockState state) {
         if (mc.level == null || pos == null || state == null) {
             return;
@@ -384,6 +641,10 @@ public final class ShipyardFirstPersonController {
 
     @SubscribeEvent
     public static void onMouseScroll(InputEvent.MouseScrollingEvent event) {
+        if (ShipyardTransitionOverlay.isActive() || ShipyardLaunchOverlay.isBlockingTitleInput()) {
+            event.setCanceled(true);
+            return;
+        }
         if (!ShipyardClient.firstPersonActive()) {
             return;
         }
@@ -391,6 +652,8 @@ public final class ShipyardFirstPersonController {
         int dir = event.getScrollDelta() > 0 ? -1 : 1;
         if (Screen.hasControlDown()) {
             ShipyardClient.adjustFpParam(event.getScrollDelta() > 0 ? 1 : -1);
+        } else if (!ShipyardClient.firstPersonBuildMode()) {
+            ShipyardClient.stepInteractTool(dir);
         } else if (Screen.hasAltDown()) {
             altUsedWithScroll = true;
             ShipyardClient.cycleSelectedEntry(dir);
@@ -401,6 +664,14 @@ public final class ShipyardFirstPersonController {
 
     @SubscribeEvent
     public static void onKey(InputEvent.Key event) {
+        if (ShipyardTransitionOverlay.isActive()) {
+            if (event.getKey() == GLFW.GLFW_KEY_ESCAPE
+                    && event.getAction() == GLFW.GLFW_PRESS
+                    && ShipyardTransitionOverlay.canEscCancel()) {
+                ShipyardTransitionOverlay.cancel();
+            }
+            return;
+        }
         if (!ShipyardClient.firstPersonActive()) {
             altHeld = false;
             return;
@@ -435,7 +706,14 @@ public final class ShipyardFirstPersonController {
         }
         if (!Screen.hasControlDown() && !Screen.hasAltDown()
                 && key >= GLFW.GLFW_KEY_1 && key <= GLFW.GLFW_KEY_9) {
-            ShipyardClient.selectHotbarSlot(key - GLFW.GLFW_KEY_1);
+            if (!ShipyardClient.firstPersonBuildMode()) {
+                int idx = key - GLFW.GLFW_KEY_1;
+                if (idx < ShipyardClient.InteractTool.values().length) {
+                    ShipyardClient.selectInteractTool(idx);
+                }
+            } else {
+                ShipyardClient.selectHotbarSlot(key - GLFW.GLFW_KEY_1);
+            }
             return;
         }
         // 长按 G 键弹出第一人称圆形工具轮盘（拖到扇区松手即刻切换）
@@ -509,41 +787,68 @@ public final class ShipyardFirstPersonController {
         if (!ShipyardClient.firstPersonActive()) {
             return;
         }
+        long now = System.currentTimeMillis();
+        float enterT = ShipyardAnim.easeOutCubic((now - fpEnteredAtMs) / 150.0F);
+        boolean build = ShipyardClient.firstPersonBuildMode();
+        long exitElapsed = now - editorExitPulseMs;
+        long modeElapsed = now - ShipyardClient.modeSwitchMs();
+        long pulseElapsed = (modeElapsed >= 0L && modeElapsed < 180L) ? modeElapsed : exitElapsed;
+        if (pulseElapsed >= 0L && pulseElapsed < 180L) {
+            float p = 1.0F - ShipyardAnim.easeOutCubic(pulseElapsed / 180.0F);
+            int edgeCol = ShipyardAnim.withAlpha(build ? 0x366FD3FF : 0x4434C8AD, p);
+            g.fill(0, 0, screenW, 2, edgeCol);
+            g.fill(0, screenH - 2, screenW, screenH, edgeCol);
+            g.fill(0, 2, 2, screenH - 2, edgeCol);
+            g.fill(screenW - 2, 2, screenW, screenH - 2, edgeCol);
+        }
+        if (enterT < 0.999F) {
+            com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+            ShipyardAnim.setShaderAlpha(enterT);
+        }
+        int topSlideY = -Math.round((1.0F - enterT) * 6.0F);
+        int botSlideY = Math.round((1.0F - enterT) * 10.0F);
+        g.pose().pushPose();
+        g.pose().translate(0.0F, topSlideY, 0.0F);
+
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
 
-        boolean build = ShipyardClient.firstPersonBuildMode();
         ShipyardClient.FpTool fp = ShipyardClient.fpTool();
-        String modeTag = !build ? "纯漫游" : fp.label;
-        int modeColor = !build ? 0xFF7B8B9E : fp.color;
+        ShipyardClient.InteractTool it = ShipyardClient.interactTool();
+        String modeTag = build ? fp.label : "交互 · " + it.label;
+        int modeColor = build ? fp.color : it.color;
 
         ShipyardPalette.Entry entry = ShipyardClient.selectedEntry();
         String blockName = entry == null ? "未选方块" : entry.name();
         StringBuilder infoSb = new StringBuilder();
-        infoSb.append(ShipyardClient.fpParamBadge());
-        if (ShipyardClient.fpAirPlace()) {
-            infoSb.append(" · 凌空");
-        }
-        infoSb.append(" · 镜:").append(mirrorLabel());
-        if (build && ShipyardClient.dragActive()) {
-            BlockPos a = ShipyardClient.dragAnchor();
-            BlockPos b = ShipyardClient.dragCurrent();
-            long cnt = ShipyardShapes.estimateCount(a, b, ShipyardClient.dragMode());
-            int dx = Math.abs(b.getX() - a.getX()) + 1;
-            int dy = Math.abs(b.getY() - a.getY()) + 1;
-            int dz = Math.abs(b.getZ() - a.getZ()) + 1;
-            infoSb.append(" · ").append(dx).append("×").append(dy).append("×").append(dz)
-                    .append("(").append(cnt).append("格)");
-        } else if (build && fp == ShipyardClient.FpTool.WAND_EXTRUDE) {
-            int n = ShipyardClient.firstPersonWandPreview().size();
-            if (n > 0) {
-                infoSb.append(" · 预览").append(n).append("格");
+        if (build) {
+            infoSb.append(ShipyardClient.fpParamBadge());
+            if (ShipyardClient.fpAirPlace()) {
+                infoSb.append(" · 凌空");
             }
-        } else if (build && fp == ShipyardClient.FpTool.REPLACE_BRUSH) {
-            int n = ShipyardClient.firstPersonReplacePreview().size();
-            if (n > 0) {
-                infoSb.append(" · 匹配").append(n).append("格");
+            infoSb.append(" · 镜:").append(mirrorLabel());
+            if (ShipyardClient.dragActive()) {
+                BlockPos a = ShipyardClient.dragAnchor();
+                BlockPos b = ShipyardClient.dragCurrent();
+                long cnt = ShipyardShapes.estimateCount(a, b, ShipyardClient.dragMode());
+                int dx = Math.abs(b.getX() - a.getX()) + 1;
+                int dy = Math.abs(b.getY() - a.getY()) + 1;
+                int dz = Math.abs(b.getZ() - a.getZ()) + 1;
+                infoSb.append(" · ").append(dx).append("×").append(dy).append("×").append(dz)
+                        .append("(").append(cnt).append("格)");
+            } else if (fp == ShipyardClient.FpTool.WAND_EXTRUDE) {
+                int n = ShipyardClient.firstPersonWandPreview().size();
+                if (n > 0) {
+                    infoSb.append(" · 预览").append(n).append("格");
+                }
+            } else if (fp == ShipyardClient.FpTool.REPLACE_BRUSH) {
+                int n = ShipyardClient.firstPersonReplacePreview().size();
+                if (n > 0) {
+                    infoSb.append(" · 匹配").append(n).append("格");
+                }
             }
+        } else {
+            infoSb.append(it.desc);
         }
         String info = infoSb.toString();
 
@@ -563,9 +868,9 @@ public final class ShipyardFirstPersonController {
             }
         }
 
-        // 顶部紧凑工程状态栏
-        int tagW = font.width(modeTag) + 10;
-        int blockW = (entry != null ? 18 : 0) + font.width(blockName) + 8;
+        // 顶部紧凑状态栏
+        int tagW = font.width(modeTag) + 12;
+        int blockW = build ? ((entry != null ? 18 : 0) + font.width(blockName) + 8) : 20;
         int infoW = font.width(info) + 12;
         int statW = statusTxt.isEmpty() ? 0 : font.width(statusTxt) + 12;
         int barW = tagW + blockW + infoW + statW + 12;
@@ -573,20 +878,25 @@ public final class ShipyardFirstPersonController {
         int y0 = 6;
         int barH = 22;
 
-        g.fill(x0, y0, x0 + barW, y0 + barH, 0xCC0E1314);
-        frame(g, x0, y0, barW, barH, 0xFF2B3838);
+        g.fill(x0, y0, x0 + barW, y0 + barH, build ? 0xCC0E1314 : 0xD40A1619);
+        frame(g, x0, y0, barW, barH, build ? 0xFF2B3838 : 0xFF285852);
 
         int x = x0 + 4;
         g.fill(x, y0 + 3, x + tagW, y0 + barH - 3, modeColor);
         g.drawCenteredString(font, modeTag, x + tagW / 2, y0 + 7, 0xFF111314);
         x += tagW + 6;
 
-        if (entry != null) {
-            g.renderItem(entry.icon(), x, y0 + 3);
-            x += 18;
+        if (build) {
+            if (entry != null) {
+                g.renderItem(entry.icon(), x, y0 + 3);
+                x += 18;
+            }
+            g.drawString(font, blockName, x, y0 + 7, 0xFFEAEFE9, false);
+            x += font.width(blockName) + 10;
+        } else {
+            g.blit(it.iconTexture, x, y0 + 3, 0, 0, 16, 16, 16, 16);
+            x += 20;
         }
-        g.drawString(font, blockName, x, y0 + 7, 0xFFEAEFE9, false);
-        x += font.width(blockName) + 10;
 
         g.drawString(font, info, x, y0 + 7, 0xFFACB8B2, false);
         x += font.width(info) + 10;
@@ -595,10 +905,12 @@ public final class ShipyardFirstPersonController {
             g.drawString(font, statusTxt, x, y0 + 7, statusColor, false);
         }
 
-        String hints = build && ShipyardClient.dragActive()
+        String hints = !build
+                ? "滚轮 / 1-6 切工具 · 禁止破坏与放置 · Ctrl+Z撤销 · Shift+B切建造 · Tab上帝"
+                : (ShipyardClient.dragActive()
                 ? "右键确认 " + fp.label + " · 左键取消起点 · Ctrl+滚轮调射程 · Ctrl+Z撤销"
                 : "长按" + ShipyardKeybinds.label(ShipyardKeybinds.Action.TOGGLE_GRID)
-                + "轮盘 · Alt切双快捷栏 · Ctrl+滚轮调参数 · E方块库 · Tab上帝";
+                + "轮盘 · Alt切双快捷栏 · Ctrl+滚轮调参数 · E方块库 · Tab上帝");
         int hw = font.width(hints) + 14;
         int hx = (screenW - hw) / 2;
         int hy = y0 + barH + 3;
@@ -627,8 +939,137 @@ public final class ShipyardFirstPersonController {
             g.drawCenteredString(font, disp, screenW / 2, extraY + 4, err ? 0xFFFFD8D2 : 0xFF6FD3FF);
         }
 
-        // 底部 9 格造船厂专属工程快捷栏
-        renderShipyardHotbar(g, font, screenW, screenH, entry);
+        g.pose().popPose();
+
+        // 底部快捷栏：建造模式 9 格方块栏 / 交互模式 6 格专属工具坞
+        g.pose().pushPose();
+        g.pose().translate(0.0F, botSlideY, 0.0F);
+        if (build) {
+            renderShipyardHotbar(g, font, screenW, screenH, entry);
+        } else {
+            renderInteractHotbar(g, font, screenW, screenH, now);
+        }
+        g.pose().popPose();
+        if (!build) {
+            renderProbeCard(g, font, screenW, screenH, now);
+        }
+        if (enterT < 0.999F) {
+            ShipyardAnim.resetShaderColor();
+        }
+    }
+
+    private static void renderInteractHotbar(GuiGraphics g, Font font, int screenW, int screenH, long now) {
+        float dt = lastHudMs == 0L ? 0.016F : Math.max(0.001F, Math.min(0.06F, (now - lastHudMs) / 1000.0F));
+        lastHudMs = now;
+        ShipyardClient.InteractTool[] tools = ShipyardClient.InteractTool.values();
+        ShipyardClient.InteractTool cur = ShipyardClient.interactTool();
+        float glideRate = 1.0F - (float) Math.exp(-dt * 24.0F);
+        smoothInteractSlot += (cur.ordinal() - smoothInteractSlot) * glideRate;
+
+        // 切入交互模式时的底部弹性上滑动画
+        float modeT = Math.min(1.0F, (now - ShipyardClient.modeSwitchMs()) / 240.0F);
+        float modeEase = modeT < 1.0F ? ShipyardAnim.easeOutBack(modeT) : 1.0F;
+        int dockOffsetY = Math.round((1.0F - modeEase) * 14.0F);
+
+        int slotSize = 28;
+        int gap = 4;
+        int count = tools.length;
+        int totalW = count * slotSize + (count - 1) * gap;
+        int startX = (screenW - totalW) / 2;
+        int y = screenH - slotSize - 8 + dockOffsetY;
+
+        // 工具切换横幅动画
+        float swT = Math.min(1.0F, (now - ShipyardClient.interactToolSwitchMs()) / 200.0F);
+        float swEase = ShipyardAnim.easeOutCubic(swT);
+        int titleY = y - 18 + Math.round((1.0F - swEase) * 4.0F);
+        String title = cur.label + "  ·  " + cur.desc;
+        int tw = font.width(title) + 18;
+        int tx = (screenW - tw) / 2;
+        g.fill(tx, titleY, tx + tw, titleY + 14, 0xCC0A1518);
+        frame(g, tx, titleY, tw, 14, ShipyardAnim.withAlpha(cur.color, 0.78F));
+        g.drawCenteredString(font, title, screenW / 2, titleY + 3, 0xFFEAF7FF);
+
+        // 左侧模式切换徽章：[Shift+B] 切回建造
+        String backTxt = "Shift+B 建造";
+        int backW = font.width(backTxt) + 12;
+        int backX = startX - 8 - backW - 6;
+        int dockH = slotSize + 8;
+        int dockY = y - 4;
+        g.fill(backX, dockY + 4, backX + backW, dockY + dockH - 4, 0xCC0D181B);
+        frame(g, backX, dockY + 4, backW, dockH - 8, 0xFF2B4C52);
+        g.drawCenteredString(font, backTxt, backX + backW / 2, dockY + (dockH - 8) / 2, 0xFF9AC2C9);
+
+        // 交互工具坞主底板（带极光青绿顶部光带）
+        g.fill(startX - 6, dockY, startX + totalW + 6, dockY + dockH, 0xDE091215);
+        frame(g, startX - 6, dockY, totalW + 12, dockH, 0xFF24494E);
+        g.fill(startX - 4, dockY, startX + totalW + 4, dockY + 2, 0xFF34C8AD);
+
+        long pulseElapsed = now - ShipyardClient.interactActionPulseMs();
+        float actionPulse = (pulseElapsed >= 0L && pulseElapsed < 260L)
+                ? 1.0F - ShipyardAnim.easeOutCubic(pulseElapsed / 260.0F)
+                : 0.0F;
+
+        for (int i = 0; i < count; i++) {
+            ShipyardClient.InteractTool t = tools[i];
+            int sx = startX + i * (slotSize + gap);
+            boolean active = i == cur.ordinal();
+            float lift = active ? 3.0F : 0.0F;
+            float bounce = active && swT < 1.0F ? (float) Math.sin(swT * Math.PI) * 3.5F : 0.0F;
+            int sy = y - Math.round(lift + bounce);
+
+            g.fill(sx, sy, sx + slotSize, sy + slotSize,
+                    active ? ShipyardAnim.withAlpha(t.color, 0.18F) : 0xD8111B1E);
+            if (i == ShipyardClient.interactActionSlot() && actionPulse > 0.02F) {
+                g.fill(sx, sy, sx + slotSize, sy + slotSize,
+                        ShipyardAnim.withAlpha(t.color, 0.35F * actionPulse));
+            }
+            frame(g, sx, sy, slotSize, slotSize, active ? t.color : 0xFF233A3F);
+            g.blit(t.iconTexture, sx + 4, sy + 4, 0, 0, 20, 20, 20, 20);
+            g.drawString(font, t.keyHint, sx + 2, sy + 2, active ? t.color : 0xFF6B858C, false);
+        }
+
+        // 平滑滑动高亮框与底部光条
+        int glideX = Math.round(startX + smoothInteractSlot * (slotSize + gap));
+        int glideY = y - 3;
+        frame(g, glideX, glideY, slotSize, slotSize, cur.color);
+        g.fill(glideX + 3, glideY + slotSize - 2, glideX + slotSize - 3, glideY + slotSize, cur.color);
+
+        // 右侧附加状态徽章（连线起点 / 吸管样本）
+        String extra = "";
+        int extraCol = 0xFF6FD3FF;
+        if (cur == ShipyardClient.InteractTool.WIRE && ShipyardClient.wireAnchor() != null) {
+            extra = "起点已锁定";
+            extraCol = 0xFF6FD3FF;
+        } else if (cur == ShipyardClient.InteractTool.PAINTER && !ShipyardClient.copiedConfigLabel().isEmpty()) {
+            extra = "样本: " + font.plainSubstrByWidth(ShipyardClient.copiedConfigLabel(), 56);
+            extraCol = 0xFFB87EFF;
+        }
+        if (!extra.isEmpty()) {
+            int ex = startX + totalW + 12;
+            int ew = font.width(extra) + 12;
+            g.fill(ex, dockY + 4, ex + ew, dockY + dockH - 4, 0xCC0D181B);
+            frame(g, ex, dockY + 4, ew, dockH - 8, extraCol);
+            g.drawCenteredString(font, extra, ex + ew / 2, dockY + (dockH - 8) / 2, extraCol);
+        }
+    }
+
+    private static void renderProbeCard(GuiGraphics g, Font font, int screenW, int screenH, long now) {
+        long remain = ShipyardClient.probeUntilMs() - now;
+        if (remain <= 0L || ShipyardClient.probeTitle().isEmpty()) {
+            return;
+        }
+        float alpha = remain < 350L ? ShipyardAnim.clamp01(remain / 350.0F) : 1.0F;
+        String t1 = "◎ 探针读数：" + ShipyardClient.probeTitle();
+        String t2 = ShipyardClient.probeDetail();
+        int bw = Math.max(font.width(t1), font.width(t2)) + 16;
+        int bh = 30;
+        int bx = Math.max(8, Math.min(screenW - bw - 8, screenW / 2 + 16));
+        int by = screenH / 2 - bh / 2;
+        int accent = ShipyardClient.probeLeakPos() != null ? 0xFFF2A444 : 0xFF55D98C;
+        g.fill(bx, by, bx + bw, by + bh, ShipyardAnim.withAlpha(0xE00A1417, alpha));
+        frame(g, bx, by, bw, bh, ShipyardAnim.withAlpha(accent, 0.85F * alpha));
+        g.drawString(font, t1, bx + 8, by + 5, ShipyardAnim.withAlpha(0xFFEAF7FF, alpha), false);
+        g.drawString(font, t2, bx + 8, by + 17, ShipyardAnim.withAlpha(accent, alpha), false);
     }
 
     private static void renderShipyardHotbar(GuiGraphics g, Font font, int screenW, int screenH,

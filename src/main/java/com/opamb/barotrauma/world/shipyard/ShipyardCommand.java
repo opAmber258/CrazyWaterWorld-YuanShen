@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.opamb.barotrauma.world.ModDimensions;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -42,12 +43,54 @@ public final class ShipyardCommand {
                     ctx.getSource().sendSuccess(() -> Component.translatable("shipyard.message.status"), false);
                     return 1;
                 }))
+                .then(Commands.literal("stats").executes(ctx -> {
+                    ctx.getSource().sendSuccess(() -> Component.literal(ShipyardServer.statsReport()), false);
+                    return 1;
+                }))
+                .then(Commands.literal("invite")
+                        .then(Commands.argument("target", net.minecraft.commands.arguments.EntityArgument.player())
+                                .executes(ctx -> invite(ctx.getSource().getPlayerOrException(),
+                                        net.minecraft.commands.arguments.EntityArgument.getPlayer(ctx, "target"),
+                                        ShipyardSavedData.Plot.Role.BUILDER))
+                                .then(Commands.literal("visitor").executes(ctx -> invite(
+                                        ctx.getSource().getPlayerOrException(),
+                                        net.minecraft.commands.arguments.EntityArgument.getPlayer(ctx, "target"),
+                                        ShipyardSavedData.Plot.Role.VISITOR)))))
+                .then(Commands.literal("kick")
+                        .then(Commands.argument("target", net.minecraft.commands.arguments.EntityArgument.player())
+                                .executes(ctx -> kickMember(ctx.getSource().getPlayerOrException(),
+                                        net.minecraft.commands.arguments.EntityArgument.getPlayer(ctx, "target")))))
+                .then(Commands.literal("visit")
+                        .then(Commands.argument("owner", net.minecraft.commands.arguments.EntityArgument.player())
+                                .executes(ctx -> visitPlot(ctx.getSource().getPlayerOrException(),
+                                        net.minecraft.commands.arguments.EntityArgument.getPlayer(ctx, "owner")))))
+                .then(Commands.literal("lock").executes(ctx -> toggleLock(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("test")
                         .requires(source -> source.hasPermission(2))
                         .executes(ctx -> ShipyardTestService.start(
                                 ctx.getSource().getPlayerOrException()) ? 1 : 0)
+                        .then(Commands.argument("scenario", StringArgumentType.word())
+                                .executes(ctx -> ShipyardTestService.start(
+                                        ctx.getSource().getPlayerOrException(),
+                                        ShipyardTestScenario.byName(StringArgumentType.getString(ctx, "scenario"))) ? 1 : 0))
                         .then(Commands.literal("stop").executes(ctx -> ShipyardTestService.stop(
                                 ctx.getSource().getPlayerOrException()) ? 1 : 0)))
+                .then(Commands.literal("launch")
+                        .then(Commands.argument("id", StringArgumentType.word())
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    return ShipyardCampaignLauncher.launch(player.serverLevel(), player,
+                                            StringArgumentType.getString(ctx, "id"),
+                                            player.blockPosition().offset(0, -1, 0), false) ? 1 : 0;
+                                })
+                                .then(Commands.literal("force")
+                                        .requires(source -> source.hasPermission(2))
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            return ShipyardCampaignLauncher.launch(player.serverLevel(), player,
+                                                    StringArgumentType.getString(ctx, "id"),
+                                                    player.blockPosition().offset(0, -1, 0), true) ? 1 : 0;
+                                        }))))
                 .then(Commands.literal("save")
                         .requires(source -> source.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.greedyString())
@@ -78,6 +121,87 @@ public final class ShipyardCommand {
                     }
                     return 1;
                 }));
+    }
+
+    private static int invite(ServerPlayer owner, ServerPlayer target, ShipyardSavedData.Plot.Role role) {
+        ServerLevel shipyard = owner.getServer() == null ? null : owner.getServer().getLevel(ModDimensions.SHIPYARD);
+        if (shipyard == null) {
+            return 0;
+        }
+        ShipyardSavedData data = ShipyardSavedData.get(shipyard);
+        ShipyardSavedData.Plot plot = data.plot(owner.getUUID());
+        if (plot == null || target.getUUID().equals(owner.getUUID())) {
+            return 0;
+        }
+        plot.members.put(target.getUUID(), role);
+        data.setDirty();
+        owner.displayClientMessage(Component.literal("已授予 " + target.getGameProfile().getName() + " 地块权限：" + role.name()), false);
+        target.displayClientMessage(Component.literal(owner.getGameProfile().getName() + " 邀请你协作造船（" + role.name() + "），输入 /barotrauma shipyard visit " + owner.getGameProfile().getName() + " 进入"), false);
+        return 1;
+    }
+
+    private static int kickMember(ServerPlayer owner, ServerPlayer target) {
+        ServerLevel shipyard = owner.getServer() == null ? null : owner.getServer().getLevel(ModDimensions.SHIPYARD);
+        if (shipyard == null) {
+            return 0;
+        }
+        ShipyardSavedData data = ShipyardSavedData.get(shipyard);
+        ShipyardSavedData.Plot plot = data.plot(owner.getUUID());
+        if (plot == null) {
+            return 0;
+        }
+        plot.members.remove(target.getUUID());
+        if (target.getUUID().equals(plot.writeLockOwner)) {
+            plot.writeLockOwner = null;
+        }
+        data.leaveSharedPlot(target.getUUID());
+        ShipyardServer.clearPlayer(target.getUUID());
+        data.setDirty();
+        owner.displayClientMessage(Component.literal("已移除成员 " + target.getGameProfile().getName()), false);
+        return 1;
+    }
+
+    private static int visitPlot(ServerPlayer player, ServerPlayer owner) {
+        ServerLevel shipyard = player.getServer() == null ? null : player.getServer().getLevel(ModDimensions.SHIPYARD);
+        if (shipyard == null) {
+            return 0;
+        }
+        if (player.level().dimension().equals(ModDimensions.SHIPYARD_TEST)) {
+            player.displayClientMessage(Component.literal("请先结束试航后再前往他人地块").withStyle(net.minecraft.ChatFormatting.RED), false);
+            return 0;
+        }
+        ShipyardSavedData data = ShipyardSavedData.get(shipyard);
+        if (!player.level().dimension().equals(ModDimensions.SHIPYARD)) {
+            data.allocate(player.getUUID());
+            data.recordReturn(player.getUUID(), player.level().dimension().location(),
+                    player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot());
+        }
+        if (!data.joinPlot(player.getUUID(), owner.getUUID())) {
+            player.displayClientMessage(Component.literal("你没有该地块的访问权限").withStyle(net.minecraft.ChatFormatting.RED), false);
+            return 0;
+        }
+        ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
+        BlockPos center = ShipyardPlot.center(plot);
+        player.teleportTo(shipyard, center.getX() + 0.5D, center.getY() + 2.0D, center.getZ() + 0.5D, 0.0F, 15.0F);
+        com.opamb.barotrauma.network.ModNetwork.sendToPlayer(player, com.opamb.barotrauma.network.ShipyardStatePacket.of(plot));
+        return 1;
+    }
+
+    private static int toggleLock(ServerPlayer owner) {
+        ServerLevel shipyard = owner.getServer() == null ? null : owner.getServer().getLevel(ModDimensions.SHIPYARD);
+        if (shipyard == null) {
+            return 0;
+        }
+        ShipyardSavedData data = ShipyardSavedData.get(shipyard);
+        ShipyardSavedData.Plot plot = data.plot(owner.getUUID());
+        if (plot == null) {
+            return 0;
+        }
+        plot.writeLockOwner = plot.writeLockOwner == null ? owner.getUUID() : null;
+        plot.writeLockAtMs = plot.writeLockOwner != null ? System.currentTimeMillis() : 0L;
+        data.setDirty();
+        owner.displayClientMessage(Component.literal(plot.writeLockOwner != null ? "已开启独占写锁" : "已释放独占写锁"), false);
+        return 1;
     }
 
     private static int save(ServerPlayer player, String name) {

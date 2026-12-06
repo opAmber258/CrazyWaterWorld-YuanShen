@@ -68,7 +68,7 @@ public final class ShipyardPlot {
         int clearMaxX = Math.max(plot.maxX + 2, center.getX() + PLATFORM_HALF);
         int clearMinZ = Math.min(plot.minZ - 2, center.getZ() - PLATFORM_HALF);
         int clearMaxZ = Math.max(plot.maxZ + 2, center.getZ() + PLATFORM_HALF);
-        int clearMinY = Math.min(plot.minY, center.getY() - 8);
+        int clearMinY = Math.max(center.getY(), Math.min(plot.minY, center.getY()));
         int clearMaxY = Math.max(plot.maxY + 2, center.getY() + 12);
 
         // 只同步预载 65×65 石台覆盖区块，不再为历史极大包围盒同步加载数百区块。

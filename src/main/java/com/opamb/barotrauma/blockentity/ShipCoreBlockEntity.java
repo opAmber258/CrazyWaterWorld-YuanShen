@@ -226,7 +226,7 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
     /** 服务端 tick：每 2 tick 推进一次模拟（0.1 s，即 10 Hz）。 */
     public static void serverTick(net.minecraft.world.level.Level level, BlockPos pos, BlockState blockState,
                                   ShipCoreBlockEntity be) {
-        if (be.isRemoved()) {
+        if (be.isRemoved() || level.dimension().equals(com.opamb.barotrauma.world.ModDimensions.SHIPYARD)) {
             return;
         }
         long now = level.getGameTime();

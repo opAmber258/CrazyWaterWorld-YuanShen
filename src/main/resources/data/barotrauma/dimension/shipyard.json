@@ -6,7 +6,8 @@
       "type": "minecraft:fixed",
       "biome": "minecraft:the_void"
     },
-    "min_y": -64,
-    "height": 384
+    "min_y": 48,
+    "height": 320,
+    "barrier_floor_y": 62
   }
 }
