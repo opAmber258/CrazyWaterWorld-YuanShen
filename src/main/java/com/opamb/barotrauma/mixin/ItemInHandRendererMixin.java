@@ -39,10 +39,6 @@ public abstract class ItemInHandRendererMixin {
         if (held.isEmpty()) {
             return;
         }
-        // 主手还拿着别的东西：交给原版渲染（那件物品 + 副手箱子），别把它藏起来。
-        if (!player.getMainHandItem().isEmpty()) {
-            return;
-        }
         ItemInHandRendererAccessor accessor = (ItemInHandRendererAccessor) (Object) this;
         poseStack.pushPose();
 

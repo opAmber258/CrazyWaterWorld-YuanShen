@@ -1815,6 +1815,20 @@ public final class ShipSimulation {
                 Math.max(0.0D, flow), oxygenSourceTick));
     }
 
+    /** The linked generator's dry hull supplies equipment racks, including residual room oxygen. */
+    public boolean drawDivingRackOxygen(double dtSeconds) {
+        double needed = O2_BREATH_RATE * (10.0D / 700.0D) * dtSeconds;
+        boolean available = false;
+        for (var entry : oxygenSources.entrySet()) {
+            if (oxygenSourceTick - entry.getValue().lastSeen() > OXYGEN_SOURCE_STALE_TICKS) continue;
+            int compartment = pumpBody(entry.getKey());
+            if (compartment < 0 || compartment >= oxygen.length || oxygen[compartment] <= needed) continue;
+            oxygen[compartment] -= needed;
+            available = true;
+        }
+        return available;
+    }
+
     /**
      * 通风口每 tick 上报：服务哪个舱室、当前能不能送氧。
      *

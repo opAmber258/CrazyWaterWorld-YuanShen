@@ -25,10 +25,6 @@ public abstract class HumanoidModelMixin {
         if (!(entity instanceof Player player) || !TwoHanded.isCarrying(player)) {
             return;
         }
-        // 主手还拿着别的东西时不抢手臂：让原版照常渲染那件物品。
-        if (!player.getMainHandItem().isEmpty()) {
-            return;
-        }
         HumanoidModel<?> self = (HumanoidModel<?>) (Object) this;
         self.rightArm.xRot = -0.85F;
         self.rightArm.yRot = -0.45F;

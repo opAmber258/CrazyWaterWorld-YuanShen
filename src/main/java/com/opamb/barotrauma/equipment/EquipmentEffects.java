@@ -38,10 +38,8 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = BarotraumaMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class EquipmentEffects {
 
-    /** 氧气瓶自动补氧间隔（tick）。 */
-    private static final int OXYGEN_INTERVAL = 20;
-    /** 报警蜂鸣间隔（tick）：原作 WarningBeepSlow.ogg 长 0.57 秒、循环播放 ≈ 12 tick。 */
-    private static final int BEEP_INTERVAL = 12;
+    private static final int LOW_BEEP_INTERVAL = 12;
+    private static final int EMPTY_BEEP_INTERVAL = 8;
     /** 陆上减速：原作走 ×0.63 / 跑 ×0.53，这里取 ×0.6。 */
     private static final UUID SLOW_MODIFIER_ID =
             UUID.fromString("6f1d2a7e-7c83-4f5a-9d0c-2b8e4a6c1f37");
@@ -113,12 +111,8 @@ public final class EquipmentEffects {
         DivingSuitState.of(player).barotrauma$setWearingDivingSuit(EquipmentData.hasDivingSuit(player));
         DivingSuitState.of(player).barotrauma$setWearingGlassDivingSuit(EquipmentData.hasGlassDivingSuit(player));
         updateDivingSuitSlowdown(player);
-        // 报警要按原作 0.57s 的循环播放，不能塞进每秒一次的供氧更新里。
         updateDivingSuitBeep(player);
-        if (player.tickCount % OXYGEN_INTERVAL != 0) {
-            return;
-        }
-        updateDivingSuitOxygen(player);
+        if (consumesSuitOxygenOnTick(player.tickCount)) updateDivingSuitOxygen(player);
     }
 
     /** 陆上减速：只在水面以上生效（原作潜水服只换行走/奔跑动画，游泳不减速）。 */
@@ -155,9 +149,7 @@ public final class EquipmentEffects {
             return false;
         }
         ItemStack tank = ItemSubSlot.get(suit);
-        return !tank.isEmpty()
-                && tank.is(EquipmentTags.OXYGEN_TANK)
-                && tank.getDamageValue() < tank.getMaxDamage();
+        return suitOxygenRemaining(tank) > 0;
     }
 
     /** FOV 修正用：当前是否挂着我们的潜水服减速。 */
@@ -171,70 +163,51 @@ public final class EquipmentEffects {
      *
      * <p>氧气瓶 {@code OxygenAvailable="1000.0"} 让穿戴者能呼吸；
      * {@code <StatusEffect type="OnWearing" target="Contained" Condition="-0.3">} 在
-     * 穿戴者 {@code NeedsAir} 时每秒扣瓶 0.3 点 Condition。<b>扣耐久与所在位置无关</b>——
-     * 原作穿着潜水服站在哨站里同样耗瓶。本模组瓶子最大耐久 300，按每秒 1 点折算
-     * （≈ 原作 100 Condition / 0.3 每秒 = 333 秒）。</p>
-     *
-     * <p>空气本身由 {@code UnderwaterSurvival} 的 {@code LivingBreatheEvent} 维持；
-     * 这里只负责耗瓶。</p>
+     * 穿戴者 {@code NeedsAir} 时每秒扣 0.3 点 Condition（上限 200）。保留旧档的 300 点
+     * 容量，相同百分比速率为 20 秒扣 9 点。耗气与穿戴者所在位置无关。</p>
      */
-    private static void updateDivingSuitOxygen(Player player) {
-        EquipmentInventory equipment = EquipmentData.getOrCreate(player);
-        ItemStack suit = equipment.getStackInSlot(EquipmentSlotType.DIVING_SUIT);
-        if (suit.isEmpty()) {
-            return;
-        }
-        ItemStack tank = ItemSubSlot.get(suit);
-        boolean usable = !tank.isEmpty()
-                && tank.is(EquipmentTags.OXYGEN_TANK)
-                && tank.getDamageValue() < tank.getMaxDamage();
-        if (!usable) {
-            return;
-        }
-        // 原作 NeedsAir：创造/旁观/水下呼吸药水不需要空气，也就不耗瓶。
-        if (player.isCreative() || player.isSpectator()
-                || player.hasEffect(net.minecraft.world.effect.MobEffects.WATER_BREATHING)) {
-            return;
-        }
-        player.setAirSupply(player.getMaxAirSupply());
-        tank.hurtAndBreak(1, player, p -> {
-        });
-        ItemSubSlot.set(suit, tank);
-        equipment.setChanged();
+    static boolean consumesSuitOxygenOnTick(long tick) {
+        return tick * 9 / 400 > (tick - 1) * 9 / 400;
     }
 
-    /**
-     * 低氧报警：原作是氧气瓶里的
-     * {@code <StatusEffect type="OnWearing" target="Contained"><Conditional condition="lt 5.0"/>}
-     * 上挂的 {@code <Sound file="WarningBeepSlow.ogg" loop="true"/>}——瓶 Condition 低于
-     * 5%（本模组耐久 ≤5%）时<b>无缝循环播放</b>。音效文件本身长 0.57 秒，所以每
-     * {@link #BEEP_INTERVAL} tick 重放一次就是原作节奏。
-     *
-     * <p>另外按用户要求补上<b>没放氧气瓶也报警</b>：原作空瓶（Condition 0 < 5）本来就会
-     * 一直响，没瓶在语义上一样是"完全没氧"，不能静音让玩家察觉不到。</p>
-     */
-    private static void updateDivingSuitBeep(Player player) {
-        if (player.tickCount % BEEP_INTERVAL != 0 || player.isDeadOrDying()) {
-            return;
-        }
-        if (player.isCreative() || player.isSpectator()
-                || player.hasEffect(net.minecraft.world.effect.MobEffects.WATER_BREATHING)) {
-            return;
-        }
-        EquipmentInventory equipment = EquipmentData.get(player);
-        if (equipment == null) {
-            return;
-        }
+    private static void updateDivingSuitOxygen(Player player) {
+        if (!needsSuitOxygen(player)) return;
+        EquipmentInventory equipment = EquipmentData.getOrCreate(player);
         ItemStack suit = equipment.getStackInSlot(EquipmentSlotType.DIVING_SUIT);
-        if (suit.isEmpty()) {
-            return;
-        }
         ItemStack tank = ItemSubSlot.get(suit);
-        boolean tankPresent = !tank.isEmpty() && tank.is(EquipmentTags.OXYGEN_TANK);
-        int left = tankPresent ? tank.getMaxDamage() - tank.getDamageValue() : 0;
-        if (!tankPresent || left <= Math.max(1, tank.getMaxDamage() / 20)) {
+        int remaining = suitOxygenRemaining(tank);
+        if (remaining == 0) return;
+        tank.setDamageValue(tank.getDamageValue() + 1);
+        ItemSubSlot.set(suit, tank);
+        equipment.setChanged();
+        if (remaining == 1) {
+            BarotraumaMod.LOGGER.debug("[diving-suit] exhausted player={} suit={} tank={} remaining=0 availableOxygen=0",
+                    player.getScoreboardName(), suit.getHoverName().getString(), tank.getHoverName().getString());
+        }
+    }
+
+    public static int suitOxygenRemaining(ItemStack tank) {
+        return tank.is(EquipmentTags.OXYGEN_TANK)
+                ? Math.max(0, tank.getMaxDamage() - tank.getDamageValue()) : 0;
+    }
+
+    private static boolean needsSuitOxygen(Player player) {
+        return player.isAlive() && !player.isCreative() && !player.isSpectator()
+                && !player.hasEffect(net.minecraft.world.effect.MobEffects.WATER_BREATHING);
+    }
+
+    private static void updateDivingSuitBeep(Player player) {
+        if (!needsSuitOxygen(player) || !EquipmentData.hasDivingSuit(player)) return;
+        ItemStack suit = EquipmentData.getStack(player, EquipmentSlotType.DIVING_SUIT);
+        ItemStack tank = ItemSubSlot.get(suit);
+        int left = suitOxygenRemaining(tank);
+        boolean empty = left == 0;
+        // 原作 Conditional condition="lt 5.0" 比较 200 点瓶的绝对 Condition。
+        if ((empty || left * 40 < tank.getMaxDamage())
+                && player.tickCount % (empty ? EMPTY_BEEP_INTERVAL : LOW_BEEP_INTERVAL) == 0) {
             player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
-                    ModSounds.LOW_OXYGEN_BEEP.get(), SoundSource.PLAYERS, 0.7F, 1.0F);
+                    empty ? ModSounds.EMPTY_OXYGEN_BEEP.get() : ModSounds.LOW_OXYGEN_BEEP.get(),
+                    SoundSource.PLAYERS, 0.7F, 1.0F);
         }
     }
 }

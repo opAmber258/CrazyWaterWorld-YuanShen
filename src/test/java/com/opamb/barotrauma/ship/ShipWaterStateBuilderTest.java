@@ -75,6 +75,47 @@ class ShipWaterStateBuilderTest {
         assertNull(ShipWaterBoxes.dryAt(isolated, 2.4D, 0.45D, 0.5D));
     }
 
+    @Test
+    void cabinetGapsFollowTheirRoomBesideANonSeaDoor() {
+        BlockPos locker = BlockPos.ZERO;
+        BlockPos shelf = locker.south();
+        BlockPos door = shelf.west();
+        var cabin = new ShipGeometry.Compartment(Set.of(locker.east(), shelf.east(), shelf.south()), 0);
+        var neighbor = new ShipGeometry.Compartment(Set.of(door, door.west()), 0);
+        var hull = Set.of(locker.west(), locker.north(), door, locker, shelf);
+        var bounds = new ShipGeometry.Bounds(-2, 0, -1, 1, 0, 2);
+        var closed = new ShipGeometry.Result(List.of(cabin, neighbor), List.of(), 0, 5, bounds, hull,
+                List.of(new ShipGeometry.DoorLink(door, 0, 1, false)), Set.of(),
+                Map.of(door, Direction.Axis.X), Set.of(door));
+        var state = new ShipState(closed, MachineCount.EMPTY);
+        state.simulation().flood(1, 100.0D);
+        var result = ShipWaterStateBuilder.build(state, 1L, false, 0, 0, 0,
+                pos -> !pos.equals(locker) && !pos.equals(shelf));
+        assertEquals(Boolean.TRUE, ShipWaterBoxes.dryAt(result.boxes(), 0.8, 0.2, 0.5));
+        assertEquals(Boolean.TRUE, ShipWaterBoxes.dryAt(result.boxes(), 0.8, 0.2, 1.5));
+
+        state.simulation().flood(0, 150.0D);
+        var flooded = ShipWaterStateBuilder.build(state, 1L, false, 0, 0, 0,
+                pos -> !pos.equals(locker) && !pos.equals(shelf));
+        assertEquals(Boolean.FALSE, ShipWaterBoxes.dryAt(flooded.boxes(), 0.8, 0.2, 0.5));
+        assertEquals(Boolean.FALSE, ShipWaterBoxes.dryAt(flooded.boxes(), 0.8, 0.2, 1.5));
+
+        var open = new ShipGeometry.Result(List.of(cabin, neighbor), List.of(), 0, 5, bounds, hull,
+                List.of(new ShipGeometry.DoorLink(door, 0, 1, true)), Set.of(),
+                Map.of(door, Direction.Axis.X));
+        var openState = new ShipState(open, MachineCount.EMPTY);
+        var openPacket = ShipWaterStateBuilder.build(openState, 1L, false, 0, 0, 0,
+                pos -> !pos.equals(locker) && !pos.equals(shelf));
+        assertEquals(Boolean.TRUE, ShipWaterBoxes.dryAt(openPacket.boxes(), 0.8, 0.2, 1.5));
+
+        var sea = new ShipGeometry.Result(List.of(cabin), List.of(), 0, 3, bounds, hull,
+                List.of(new ShipGeometry.DoorLink(door, 0, ShipGeometry.SEA_BODY, true, Direction.WEST)),
+                Set.of(), Map.of(door, Direction.Axis.X));
+        var seaPacket = ShipWaterStateBuilder.build(new ShipState(sea, MachineCount.EMPTY), 1L, false, 0, 0, 0,
+                pos -> !pos.equals(locker) && !pos.equals(shelf));
+        assertNull(ShipWaterBoxes.dryAt(seaPacket.boxes(), 0.8, 0.2, 1.5));
+    }
+
     /** L 形：y=0 有 3 格，y=1 有 1 格；包围盒是 2×2×2。 */
     private static ShipGeometry.Compartment lShape() {
         Set<BlockPos> cells = Set.of(

@@ -56,7 +56,7 @@ public final class ModNetwork {
     // 70：生存物品栏增加随身货箱槽位，开箱响应指定同一个宿主槽。
     // 73：Alt 世界标签选择，服务端从当前玩家姿态重算距离和视线。
     // 74：Alt 标签客户端与服务端使用同一套 Minecraft 方块/实体交互距离。
-    private static final String PROTOCOL = "74";
+    private static final String PROTOCOL = "76";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

@@ -92,10 +92,15 @@ public abstract class InventoryMenuMixin {
         ItemStack original = stack.copy();
         AbstractContainerMenuAccessor accessor = (AbstractContainerMenuAccessor) (Object) this;
 
-        // 双手持物品：Shift 点击只能进 47 号双手栏位；栏位占着就留在原地。
+        // 潜水服可以在穿戴与双手携带之间快移。任一目标已占用就留在原位。
         if (com.opamb.barotrauma.item.TwoHanded.is(stack)) {
             int hands = com.opamb.barotrauma.equipment.HandsSlot.MENU_INDEX;
-            if (index == hands || !accessor.barotrauma$moveItemStackTo(stack, hands, hands + 1, false)) {
+            int target = hands;
+            if (index == hands && stack.is(com.opamb.barotrauma.equipment.EquipmentTags.DIVING_SUIT)) {
+                target = EquipmentSlots.findMatchingEmptySlotMenuIndex(menu.slots, stack);
+            }
+            if (target < 0 || index == target || menu.getSlot(target).hasItem()
+                    || !accessor.barotrauma$moveItemStackTo(stack, target, target + 1, false)) {
                 return ItemStack.EMPTY;
             }
             if (stack.isEmpty()) {

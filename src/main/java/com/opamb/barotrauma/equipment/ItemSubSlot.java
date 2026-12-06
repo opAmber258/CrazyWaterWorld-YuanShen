@@ -101,7 +101,8 @@ public final class ItemSubSlot {
         if (!accepts(host, carried)) return null;
         if (!contained.isEmpty()) {
             // A one-item cursor can receive the old tank even if the inventory is full.
-            if (carried.getCount() != 1 || !(host.getItem() instanceof WeldingToolItem
+            if (carried.getCount() != 1 || !(host.getItem() instanceof DivingSuitItem
+                    || host.getItem() instanceof WeldingToolItem
                     || host.getItem() instanceof PlasmaCutterItem)) return null;
             set(host, carried);
             return contained;

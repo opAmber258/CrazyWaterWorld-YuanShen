@@ -51,6 +51,13 @@ public class CabinetBlockEntity extends BlockEntity implements Container, MenuPr
     private final NonNullList<ItemStack> items;
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
+    public static CabinetBlockEntity create(BlockPos pos, BlockState state) {
+        if (state.getBlock() instanceof CabinetBlock cabinet && cabinet.kind().refillsDivingGear()) {
+            return new DivingRackBlockEntity(pos, state);
+        }
+        return new CabinetBlockEntity(pos, state);
+    }
+
     public CabinetBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.CABINET.get(), pos, state);
         this.items = NonNullList.withSize(kind().slots(), ItemStack.EMPTY);

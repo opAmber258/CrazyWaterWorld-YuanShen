@@ -14,6 +14,7 @@ import com.opamb.barotrauma.blockentity.TurretBlockEntity;
 import com.opamb.barotrauma.item.FlashlightItem;
 import com.opamb.barotrauma.item.FlashlightState;
 import com.opamb.barotrauma.ship.vs.VsClientTurret;
+import com.opamb.barotrauma.world.AirOceanSwimmer;
 import com.opamb.barotrauma.world.ModDimensions;
 import com.opamb.barotrauma.world.OceanEnvironment;
 import com.opamb.barotrauma.world.level.LevelParams;
@@ -52,6 +53,8 @@ import java.util.Set;
 public final class FlashlightRenderer {
     private static final double OTHER_PLAYER_RANGE_SQUARED = 16.0D * 16.0D;
     private static final float FLASHLIGHT_RANGE = 12.0F;
+    // Original light texture spans 2 * Range, with its origin at 5% of the width.
+    private static final float SUIT_LIGHT_RANGE = (float) (2.0 * 200.0 * (1.0 - 0.05) / LevelParams.UNITS_PER_BLOCK);
     // The original draws a 2 × Range texture with the origin on its left edge.
     static final float COILGUN_LIGHT_RANGE = (float) (2.0 * 2500.0 / LevelParams.UNITS_PER_BLOCK);
     private static final double COILGUN_VIEW_DISTANCE_SQUARED = 64.0 * 64.0;
@@ -78,7 +81,7 @@ public final class FlashlightRenderer {
     }
 
     private record Beam(Vec3 origin, Vec3 direction, float brightness, boolean inWater, boolean externalView,
-                        boolean visibleVolume, float range) {
+                        boolean visibleVolume, float range, boolean suitLamp) {
         boolean scatterInWater() {
             return visibleVolume && inWater;
         }
@@ -119,7 +122,7 @@ public final class FlashlightRenderer {
             Vec3 lightOrigin = muzzleWorld.add(direction.scale(0.06));
             boolean inWater = OceanEnvironment.isOceanWaterAt(level, lightOrigin);
             Beam beam = new Beam(lightOrigin.subtract(eye), direction, 1.0F, inWater, true, true,
-                    COILGUN_LIGHT_RANGE);
+                    COILGUN_LIGHT_RANGE, false);
             if (distance < nearDistance) {
                 farCoilgun = nearCoilgun;
                 farDistance = nearDistance;
@@ -199,7 +202,10 @@ public final class FlashlightRenderer {
         }
         float partialTick = event.getPartialTick();
         FlashlightItem.Emitter localEmitter = TurretClient.isActive() ? null : FlashlightItem.findEmitter(mc.player);
-        Beam own = localEmitter == null ? null : beam(mc.player, localEmitter.state(), camera, partialTick, true);
+        Beam own = localEmitter == null ? null
+                : beam(mc.player, localEmitter.state(), camera, partialTick, true, false);
+        Beam helmet = !TurretClient.isActive() && hasSuitLamp(mc.player)
+                ? beam(mc.player, FlashlightState.HEAD, camera, partialTick, true, true) : null;
         boolean deep = mc.level.dimension().equals(ModDimensions.THE_DEEP);
         Vec3 halo = null;
         if (deep && own == null && !TurretClient.isActive() && camera.getEntity() == mc.player
@@ -227,7 +233,7 @@ public final class FlashlightRenderer {
                 secondDistance = distance;
             }
         }
-        if (!deep && own == null && nearest == null && nearCoilgun == null) {
+        if (!deep && own == null && helmet == null && nearest == null && nearCoilgun == null) {
             return;
         }
         RenderTarget target = mc.getMainRenderTarget();
@@ -237,7 +243,9 @@ public final class FlashlightRenderer {
         try {
             scene = prepareCapture(target, scene, true);
             copyBuffers(target, scene, GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
-            Beam[] beams = {own, remoteBeam(nearest, camera, partialTick), remoteBeam(second, camera, partialTick),
+            Beam[] beams = {own == null ? helmet : own, own == null ? null : helmet,
+                    remoteBeam(nearest, camera, partialTick, false), remoteBeam(nearest, camera, partialTick, true),
+                    remoteBeam(second, camera, partialTick, false), remoteBeam(second, camera, partialTick, true),
                     nearCoilgun, farCoilgun};
             boolean deferScatter = !DeepBrightnessDebug.seaFogDisabled() && ShipWaterMaterial.refractionAvailable()
                     && UnderwaterEffects.isOpenOcean(mc.level, camera.getPosition());
@@ -295,10 +303,15 @@ public final class FlashlightRenderer {
                 && ((FlashlightState) player).barotrauma$flashlight() != FlashlightState.OFF;
     }
 
+    private static boolean hasSuitLamp(Player player) {
+        return player.isAlive() && !player.isSpectator()
+                && (((FlashlightState) player).barotrauma$flashlight() & FlashlightState.DIVING_SUIT_LAMP) != 0;
+    }
+
     private static boolean needsTerrainDepth(Minecraft mc, Camera camera) {
         if (nearCoilgun != null) return true;
         if ((camera.isDetached() || camera.getEntity() != mc.player)
-                && FlashlightItem.findEmitter(mc.player) != null) {
+                && (FlashlightItem.findEmitter(mc.player) != null || hasSuitLamp(mc.player))) {
             return true;
         }
         for (Player player : mc.level.players()) {
@@ -310,19 +323,40 @@ public final class FlashlightRenderer {
         return false;
     }
 
-    private static Beam remoteBeam(Player player, Camera camera, float partialTick) {
-        return player == null ? null : beam(player, ((FlashlightState) player).barotrauma$flashlight(),
-                camera, partialTick, false);
+    private static Beam remoteBeam(Player player, Camera camera, float partialTick, boolean suitLamp) {
+        if (player == null) return null;
+        byte state = ((FlashlightState) player).barotrauma$flashlight();
+        if (suitLamp) {
+            return hasSuitLamp(player) ? beam(player, FlashlightState.HEAD, camera, partialTick, false, true) : null;
+        }
+        return (state & 3) == 0 ? null : beam(player, state, camera, partialTick, false, false);
     }
 
-    private static Beam beam(Player player, byte state, Camera camera, float partialTick, boolean visibleVolume) {
+    private static Beam beam(Player player, byte state, Camera camera, float partialTick,
+                             boolean visibleVolume, boolean suitLamp) {
         int mount = state & 3;
         boolean firstPerson = camera.getEntity() == player && !camera.isDetached();
         Vec3 eye = firstPerson ? camera.getPosition() : player.getEyePosition(partialTick);
+        boolean submerged = (visibleVolume || suitLamp)
+                && (player.isEyeInFluid(net.minecraft.tags.FluidTags.WATER)
+                || OceanEnvironment.isSubmerged(player.level(), eye));
         Vec3 direction = player.getViewVector(partialTick);
-        Vec3 right = direction.cross(new Vec3(0.0, 1.0, 0.0)).normalize();
+        float yaw = player.getViewYRot(partialTick);
+        Vec3 right = Vec3.directionFromRotation(0.0F, yaw + 90.0F);
         Vec3 origin;
-        if (mount == FlashlightState.HEAD) {
+        if (suitLamp) {
+            if (!submerged && !((AirOceanSwimmer) player).barotrauma$isInAirOceanWater()) {
+                // HumanWalkDivingSuit and HumanRunDivingSuit pose the head at 0°.
+                // HumanCrouch dips the head by 0.2 radians while stationary.
+                boolean stationaryCrouch = player.isCrouching()
+                        && player.getDeltaMovement().horizontalDistanceSqr() < 1.0e-4;
+                float pitch = stationaryCrouch ? 0.2F * Mth.RAD_TO_DEG : 0.0F;
+                direction = Vec3.directionFromRotation(pitch, yaw);
+            }
+            // Lamp lens on the upper-left of the existing helmet, relative to the look direction.
+            Vec3 up = right.cross(direction).normalize();
+            origin = eye.add(right.scale(-0.19)).add(up.scale(0.18)).add(direction.scale(0.32));
+        } else if (mount == FlashlightState.HEAD) {
             origin = eye.add(0.0, firstPerson ? 0.08 : 0.12, 0.0)
                     .add(direction.scale(firstPerson ? 0.09 : 0.24));
         } else {
@@ -337,10 +371,8 @@ public final class FlashlightRenderer {
         boolean low = (state & FlashlightState.LOW_CHARGE) != 0;
         double phase = (player.level().getGameTime() % 200L + partialTick) / 200.0;
         float brightness = low ? (float) (0.85 + 0.15 * Math.cos(phase * Math.PI * 2.0)) : 1.0F;
-        boolean inWater = visibleVolume && (player.isEyeInFluid(net.minecraft.tags.FluidTags.WATER)
-                || OceanEnvironment.isSubmerged(player.level(), eye));
-        return new Beam(origin.subtract(camera.getPosition()), direction, brightness, inWater, !firstPerson,
-                visibleVolume, FLASHLIGHT_RANGE);
+        return new Beam(origin.subtract(camera.getPosition()), direction, brightness, visibleVolume && submerged, !firstPerson,
+                visibleVolume, suitLamp ? SUIT_LIGHT_RANGE : FLASHLIGHT_RANGE, suitLamp);
     }
 
     /** Called immediately after the sea fog pass, with the original world depth still available. */
@@ -409,6 +441,11 @@ public final class FlashlightRenderer {
         shader.setSampler("ShadowDepth", (hasTerrainDepth && beam != null && beam.externalView()
                 ? terrain : scene).getDepthTextureId());
         shader.safeGetUniform("BeamRange").set(beam == null ? FLASHLIGHT_RANGE : beam.range());
+        if (beam != null && beam.suitLamp()) {
+            shader.safeGetUniform("BeamTint").set(250F / 255F, 224F / 255F, 165F / 255F);
+        } else {
+            shader.safeGetUniform("BeamTint").set(1F, 1F, 1F);
+        }
         shader.safeGetUniform("FilledBeam").set(beam != null && beam.visibleVolume() ? 1.0F : 0.0F);
         if (beam == null) {
             shader.safeGetUniform("BeamOrigin").set(0.0F, 0.0F, 0.0F, 0.0F);

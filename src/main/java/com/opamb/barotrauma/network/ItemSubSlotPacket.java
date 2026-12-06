@@ -56,6 +56,15 @@ public record ItemSubSlotPacket(int menuIndex, @Nullable ItemStack creativeCurso
         slot.setChanged();
         com.opamb.barotrauma.equipment.BagManager.commit(player);
         menu.broadcastChanges();
+        if (slot.getItem().getItem() instanceof com.opamb.barotrauma.item.DivingSuitItem) {
+            ItemStack tank = ItemSubSlot.get(slot.getItem());
+            com.opamb.barotrauma.BarotraumaMod.LOGGER.debug(
+                    "[diving-suit] tank transfer player={} suit={} slot={} installed={} remaining={} returned={} remaining={} availableOxygen={}",
+                    player.getScoreboardName(), slot.getItem().getHoverName().getString(), message.menuIndex,
+                    tank.getHoverName().getString(), com.opamb.barotrauma.equipment.EquipmentEffects.suitOxygenRemaining(tank),
+                    result.getHoverName().getString(), com.opamb.barotrauma.equipment.EquipmentEffects.suitOxygenRemaining(result),
+                    com.opamb.barotrauma.ship.ShipBreathing.availableOxygen(player));
+        }
         return true;
     }
 }

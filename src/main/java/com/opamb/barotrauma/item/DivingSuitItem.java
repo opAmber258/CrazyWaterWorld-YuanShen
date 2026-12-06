@@ -53,6 +53,23 @@ public class DivingSuitItem extends Item implements GeoItem {
     }
 
     @Override
+    public boolean isBarVisible(ItemStack stack) {
+        return true;
+    }
+
+    @Override
+    public int getBarWidth(ItemStack stack) {
+        ItemStack tank = ItemSubSlot.get(stack);
+        int remaining = com.opamb.barotrauma.equipment.EquipmentEffects.suitOxygenRemaining(tank);
+        return Math.round(13 * remaining / (float) Math.max(1, tank.getMaxDamage()));
+    }
+
+    @Override
+    public int getBarColor(ItemStack stack) {
+        return getBarWidth(stack) < 4 ? 0xF3A34C : 0x69CDD2;
+    }
+
+    @Override
     public void appendHoverText(ItemStack stack, @Nullable Level level, List<Component> tooltip, TooltipFlag flag) {
         tooltip.add(Component.translatable("tooltip.barotrauma.equipment.slot",
                 Component.translatable("tooltip.barotrauma.equipment.slot.diving_suit"))
@@ -67,9 +84,10 @@ public class DivingSuitItem extends Item implements GeoItem {
             tooltip.add(Component.translatable("tooltip.barotrauma.equipment.no_tank")
                     .withStyle(ChatFormatting.RED));
         } else {
-            int left = Math.max(0, tank.getMaxDamage() - tank.getDamageValue());
             tooltip.add(Component.translatable("tooltip.barotrauma.equipment.tank_left",
-                    left, tank.getMaxDamage()).withStyle(ChatFormatting.GRAY));
+                    OxygenTankItem.remainingPercent(tank))
+                    .withStyle(tank.getDamageValue() >= tank.getMaxDamage()
+                            ? ChatFormatting.RED : ChatFormatting.GRAY));
         }
         ArmorModifiers.appendTooltip(tooltip, EquipmentSlotType.DIVING_SUIT);
         super.appendHoverText(stack, level, tooltip, flag);

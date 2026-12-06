@@ -35,8 +35,9 @@ public final class ModSounds {
     /** 吉他单音：长按演奏用，靠 pitch 变调。 */
     public static final RegistryObject<SoundEvent> GUITAR_NOTE = register("guitar_note");
 
-    /** 氧气瓶余量报警：原作 {@code Content/Items/WarningBeepSlow.ogg}（罐子剩余 <5% 时循环）。 */
+    /** 原作低量报警以约 0.57 秒为周期，缺氧源的快报警约 0.38 秒一拍。 */
     public static final RegistryObject<SoundEvent> LOW_OXYGEN_BEEP = register("low_oxygen_beep");
+    public static final RegistryObject<SoundEvent> EMPTY_OXYGEN_BEEP = register("empty_oxygen_beep");
 
     /** 反应堆过热/熔毁警报：原作 {@code Content/Items/AlarmBuzzerLoop.ogg}。 */
     public static final RegistryObject<SoundEvent> REACTOR_ALARM = register("reactor_alarm");

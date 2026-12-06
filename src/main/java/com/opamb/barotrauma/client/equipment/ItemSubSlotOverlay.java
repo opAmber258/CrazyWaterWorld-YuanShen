@@ -1,5 +1,8 @@
 package com.opamb.barotrauma.client.equipment;
 
+import com.opamb.barotrauma.client.gui.ItemTooltip;
+import com.opamb.barotrauma.item.DivingSuitItem;
+import com.opamb.barotrauma.item.OxygenTankItem;
 import com.opamb.barotrauma.equipment.ItemSubSlot;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -140,10 +143,17 @@ public final class ItemSubSlotOverlay {
             Font font = Minecraft.getInstance().font;
             graphics.renderItemDecorations(font, contained, x, y);
             if (menu.getCarried().isEmpty() && isOverPopup(menu, mouseX, mouseY)) {
-                graphics.renderComponentTooltip(font, List.of(contained.getHoverName(),
-                                Component.translatable("gui.barotrauma.consumable_remaining",
-                                        contained.getMaxDamage() - contained.getDamageValue(), contained.getMaxDamage())),
-                        mouseX, mouseY);
+                List<Component> lines;
+                if (stack.getItem() instanceof DivingSuitItem) {
+                    int percent = OxygenTankItem.remainingPercent(contained);
+                    lines = List.of(contained.getHoverName().copy().append(ItemTooltip.conditionText(percent,
+                            0.01F * percent)));
+                } else {
+                    lines = List.of(contained.getHoverName(),
+                            Component.translatable("gui.barotrauma.consumable_remaining",
+                                    contained.getMaxDamage() - contained.getDamageValue(), contained.getMaxDamage()));
+                }
+                graphics.renderComponentTooltip(font, lines, mouseX, mouseY);
             }
         }
     }

@@ -99,7 +99,12 @@ public final class ShipWaterStateBuilder {
         solid.addAll(state.geometry().equipment());
         Set<BlockPos> excluded = new HashSet<>(breachCells);
         excluded.addAll(doorSurfaces.keySet());
-        appendSolidHoles(boxes, boxByCell, solid, excluded, field, fullCube);
+        Set<BlockPos> boundedDoorways = new HashSet<>(doorSurfaces.keySet());
+        for (ShipGeometry.DoorLink link : state.geometry().doorLinks()) {
+            if (link.open() && link.other() == ShipGeometry.SEA_BODY) boundedDoorways.remove(link.cell());
+        }
+        boundedDoorways.removeAll(breachCells);
+        appendSolidHoles(boxes, boxByCell, solid, excluded, boundedDoorways, field, fullCube);
         // 兜底：水场里没有格子的舱室（例如连海空腔被 exteriorCells 清空、历史舱内格
         // 又没覆盖到）会一个水盒都没有。客户端找不到盒子就把人当舱外海水，出现
         // “货舱明明是干的却在游泳、还有水下滤镜”。这里给这些舱补一个干燥 bbox；
@@ -364,7 +369,7 @@ public final class ShipWaterStateBuilder {
 
     /** Give connected model gaps the water line of their own room on the same deck. */
     private static void appendSolidHoles(List<float[]> boxes, Map<BlockPos, Integer> boxByCell,
-                                         Set<BlockPos> solid, Set<BlockPos> excluded,
+                                         Set<BlockPos> solid, Set<BlockPos> excluded, Set<BlockPos> boundedDoorways,
                                          ShipFluidField field,
                                          @org.jetbrains.annotations.Nullable
                                          Predicate<BlockPos> fullCube) {
@@ -395,6 +400,10 @@ public final class ShipWaterStateBuilder {
                 connected.add(cell);
                 for (int[] direction : HORIZONTAL_NEIGHBOURS) {
                     BlockPos neighbor = cell.offset(direction[0], 0, direction[1]);
+                    if (boundedDoorways.contains(neighbor)) {
+                        // A room's furniture follows its own water line. The doorway has separate coverage.
+                        continue;
+                    }
                     if (gaps.contains(neighbor)) {
                         if (remaining.remove(neighbor)) {
                             search.add(neighbor);
