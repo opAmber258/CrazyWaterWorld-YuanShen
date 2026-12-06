@@ -220,6 +220,7 @@
   "block.barotrauma.drain_pump": "排水泵",
   "item.barotrauma.drain_pump": "排水泵",
   "key.categories.barotrauma": "潜渊症",
+  "key.barotrauma.interaction_labels": "显示互动标签",
   "key.barotrauma.hammerhead_corpse": "抓住或松开尸体",
   "campaign.barotrauma.title": "战役海图",
   "campaign.barotrauma.chart.depart": "开始",

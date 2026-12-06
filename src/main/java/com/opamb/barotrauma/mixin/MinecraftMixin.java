@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.mixin;
 
 import com.opamb.barotrauma.item.TwoHanded;
+import com.opamb.barotrauma.client.WorldLabelClient;
 import com.opamb.barotrauma.event.ShipBlockUseEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Inventory;
@@ -21,6 +22,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(Minecraft.class)
 public abstract class MinecraftMixin {
+
+    @Inject(method = "setWindowActive", at = @At("RETURN"))
+    private void barotrauma$clearWorldLabelsOnBlur(boolean focused, CallbackInfo ci) {
+        if (!focused) WorldLabelClient.lostFocus();
+    }
 
     @Inject(method = "handleKeybinds",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;startUseItem()V", ordinal = 0))

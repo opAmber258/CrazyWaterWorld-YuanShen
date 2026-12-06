@@ -54,7 +54,9 @@ public final class ModNetwork {
     // 68：造船厂交互重构——新增 ShipyardLogPacket / ShipyardRepairPacket / ShipyardInteractPacket，扩展 ShipyardEditPacket action 5–8。
     // 69：背包中按住拖动转移燃料或氧气。
     // 70：生存物品栏增加随身货箱槽位，开箱响应指定同一个宿主槽。
-    private static final String PROTOCOL = "72";
+    // 73：Alt 世界标签选择，服务端从当前玩家姿态重算距离和视线。
+    // 74：Alt 标签客户端与服务端使用同一套 Minecraft 方块/实体交互距离。
+    private static final String PROTOCOL = "74";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
@@ -65,6 +67,9 @@ public final class ModNetwork {
     }
 
     public static void register() {
+        CHANNEL.messageBuilder(WorldLabelSelectPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
+                .encoder(WorldLabelSelectPacket::encode).decoder(WorldLabelSelectPacket::decode)
+                .consumerNetworkThread(WorldLabelSelectPacket::handle).add();
         CHANNEL.messageBuilder(CampaignStatePacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(CampaignStatePacket::encode).decoder(CampaignStatePacket::decode)
                 .consumerNetworkThread(CampaignStatePacket::handle).add();
