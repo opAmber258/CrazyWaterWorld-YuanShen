@@ -14,7 +14,6 @@ import com.opamb.barotrauma.blockentity.TurretBlockEntity;
 import com.opamb.barotrauma.item.FlashlightItem;
 import com.opamb.barotrauma.item.FlashlightState;
 import com.opamb.barotrauma.ship.vs.VsClientTurret;
-import com.opamb.barotrauma.world.AirOceanSwimmer;
 import com.opamb.barotrauma.world.ModDimensions;
 import com.opamb.barotrauma.world.OceanEnvironment;
 import com.opamb.barotrauma.world.level.LevelParams;
@@ -346,14 +345,6 @@ public final class FlashlightRenderer {
         Vec3 right = Vec3.directionFromRotation(0.0F, yaw + 90.0F);
         Vec3 origin;
         if (suitLamp) {
-            if (!submerged && !((AirOceanSwimmer) player).barotrauma$isInAirOceanWater()) {
-                // HumanWalkDivingSuit and HumanRunDivingSuit pose the head at 0°.
-                // HumanCrouch dips the head by 0.2 radians while stationary.
-                boolean stationaryCrouch = player.isCrouching()
-                        && player.getDeltaMovement().horizontalDistanceSqr() < 1.0e-4;
-                float pitch = stationaryCrouch ? 0.2F * Mth.RAD_TO_DEG : 0.0F;
-                direction = Vec3.directionFromRotation(pitch, yaw);
-            }
             // Lamp lens on the upper-left of the existing helmet, relative to the look direction.
             Vec3 up = right.cross(direction).normalize();
             origin = eye.add(right.scale(-0.19)).add(up.scale(0.18)).add(direction.scale(0.32));
