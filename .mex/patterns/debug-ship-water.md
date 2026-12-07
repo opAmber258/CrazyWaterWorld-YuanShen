@@ -13,7 +13,7 @@ edges:
   - target: patterns/vs2-physical-ship.md
     condition: when the ship is a VS2 physical ship
 grounds_to: []
-last_updated: 2026-11-26
+last_updated: 2026-12-07
 mex:
   id: mx_01M6FTV7HFY90PQMFBX26T2438
   type: pattern
@@ -79,6 +79,8 @@ mex:
 - **靠泊的船顶外出现干区**时，核对镜头位置和船水包占用格。`DockingBay.isDockCapRow` 只给实际站侧中层的 3×1 舱口封盖。通道下端须存在两层对接舱口。干区查询以船水盒和站侧通道为准，船顶和长方形边角仍可属于外海。
 - 物理船的船壳方块在世界里是空气，不能用 `level.getBlockState(worldPos)` 判断破口/耐久；物理船走 `snapshot` + `VsPilot.breakSnapshotBlock`，耐久包 `ShipHullDamagePacket` 的坐标空间和 `ShipWaterStatePacket` 相同。
 
+遇到干舱看外海或贴水线时地板闪亮，先检查通海外门的场景深度遮挡与近裁剪。固定儒艮的机位、破口、小泵与逐帧对照见[水体验收](../../docs/water-visual-20261206/README.md)。
+
 ## Verify
 
 - [ ] `flood` 后日志里的 `waterUnits` 增加
@@ -90,3 +92,5 @@ mex:
 ## Debug
 
 服务端问题看 `VsPilot` 的水量同步计时和 `ShipWaterStateBuilder`；客户端问题看 `ShipWaterRenderer.onRenderStage` 和 `ClientShip` 缓存；干湿判断问题看 `OceanEnvironment.isSubmerged` 与 `VsPilot.isInsideDryZone`。
+
+外门过渡的回归位置见 [12 月 7 日 F2 复验](../../docs/water-visual-20261206/README.md)。在开门且已淹的气闸，保持眼高 −67.38 检查 X=115.51、115.49 和 115.00 两侧。同步水量和浸没状态可以全程正确，门洞与外海的绘制边界仍需逐帧核对。

@@ -89,6 +89,10 @@ final class ShipWaterFlowMesh {
                 ? new Vec3(0, 0, 1) : new Vec3(1, 0, 0);
     }
 
+    boolean continuesAt(Vec3 point) {
+        return channelStarts.contains(point);
+    }
+
     Vec3 fallLanding(Vec3 from, Vec3 to) {
         if (channelStarts.contains(to)) {
             return to;
@@ -139,6 +143,10 @@ final class ShipWaterFlowMesh {
         return join(sink, start, end, strength);
     }
 
+    static double sideRun(float strength) {
+        return 0.64D + 0.47D * strength;
+    }
+
     private int emitSideFan(ShipWaterMesh.VertexSink sink, int i) {
         double x = sideFlows[i];
         double sill = sideFlows[i + 1];
@@ -157,7 +165,7 @@ final class ShipWaterFlowMesh {
             return 0;
         }
 
-        double run = 0.64D + 0.47D * strength;
+        double run = sideRun(strength);
         float receivingSurface = pool.surfaceNear(x + dirX * run, z + dirZ * run, receiver, 0.38D);
         double landing = Float.isFinite(receivingSurface) ? receivingSurface - 0.012D : receiver + 0.032D;
         landing = Math.min(top - 0.021D, Math.max(sill - 0.97D, landing));

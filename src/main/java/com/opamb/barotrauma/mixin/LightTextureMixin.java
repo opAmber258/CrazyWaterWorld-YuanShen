@@ -7,6 +7,7 @@ import com.opamb.barotrauma.world.ModDimensions;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.dimension.DimensionType;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -42,8 +43,9 @@ public class LightTextureMixin {
         // 0.75 × 0.006 × 255 向下取整为 1。合成时会把这个底色从暗处去掉。
         // 循环无关量在 16×16 像素循环外只算一次，避免每帧 256 次 VS2 逆矩阵求逆与水盒扫描。
         Minecraft mc = Minecraft.getInstance();
-        float materialFloor = FlashlightRenderer.dimCabin(mc, mc.gameRenderer.getMainCamera())
-                ? CABIN_AMBIENT_MIX : FlashlightRenderer.retainsDarkMaterial() ? 0.006F : 0.0F;
+        float oceanFloor = FlashlightRenderer.retainsDarkMaterial() ? 0.006F : 0.0F;
+        float materialFloor = Mth.lerp(FlashlightRenderer.cabinLight(mc, mc.gameRenderer.getMainCamera()),
+                oceanFloor, CABIN_AMBIENT_MIX);
         this.barotrauma$frameMaterialFloor = Math.max(materialFloor, DeepBrightnessDebug.ambientMix());
     }
 
