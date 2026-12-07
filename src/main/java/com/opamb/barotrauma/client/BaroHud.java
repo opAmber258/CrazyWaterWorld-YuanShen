@@ -401,7 +401,13 @@ public final class BaroHud {
         }
     }
 
+    private static ClientMedicalCache.Snapshot cachedStatusSnapshot;
+    private static List<Status> cachedStatusList = List.of();
+
     private static List<Status> collectStatuses(ClientMedicalCache.Snapshot snapshot) {
+        if (snapshot == cachedStatusSnapshot) {
+            return cachedStatusList;
+        }
         Map<String, Double> strengths = new LinkedHashMap<>();
         for (String row : snapshot.rows()) {
             if (row == null || row.startsWith("t|")) {
@@ -433,6 +439,8 @@ public final class BaroHud {
         }
         result.sort(Comparator.comparingDouble(Status::drain).reversed()
                 .thenComparing(Comparator.comparingDouble(Status::strength).reversed()));
+        cachedStatusSnapshot = snapshot;
+        cachedStatusList = result;
         return result;
     }
 

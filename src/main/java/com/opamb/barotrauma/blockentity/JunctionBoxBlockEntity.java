@@ -66,6 +66,7 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
     private long nextOvervoltageLogTick;
     /** 上次确认过的归属核心；正常 tick 直接用它，核心没了才重新搜。 */
     private BlockPos cachedCorePos;
+    private int coreRetryTicks;
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
     private final DeviceConditionSmoke smoke = new DeviceConditionSmoke(DeviceConditionSmoke.Mount.JUNCTION_BOX);
@@ -99,12 +100,8 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
         // 连海空腔的 bodyLevel 是整块统一水位；两个低洼区只靠高处孔洞连通时，
         // 破口侧进水、另一侧仍干燥，必须按盒子所在列的实际水位判断。
         int body = ship.simulation().bodyOf(cell);
-        java.util.List<BlockPos> breachSources = new java.util.ArrayList<>();
-        for (ShipState.Breach breach : ship.breaches()) {
-            breachSources.add(breach.pos());
-        }
         be.submerged = ship.simulation().bodyIsWet(body)
-                && cell.getY() < ship.simulation().waterLevelAt(cell, breachSources);
+                && cell.getY() < ship.simulation().waterLevelAt(cell, java.util.List.of());
 
         long round = StarterSub.activeMaintenanceRound(server);
         if (be.graceTicks < 0L || round >= 0 && round != be.maintenanceRound) {
@@ -117,8 +114,10 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
         if (powered && !(be.beaconJunction && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, pos))) {
             if (!atOutpost && be.graceTicks > 0L) {
                 be.graceTicks--;
-                // 持久字段变了要标脏，否则区块没别的变化时宽限期会回退。
-                be.setChanged();
+                // 宽限期按 40 tick 节流标脏（归零时立刻标脏），避免 20 Hz 持续写脏区块。
+                if (be.graceTicks == 0L || be.graceTicks % 40L == 0L) {
+                    be.setChanged();
+                }
             } else if (!atOutpost) {
                 be.condition -= DECAY_POWERED / 20.0D;
             }
@@ -148,7 +147,8 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
             }
         }
         be.condition = Mth.clamp(be.condition, 0.0D, 100.0D);
-        if (Math.abs(before - be.condition) > 0.001D) {
+        if (Math.abs(before - be.condition) > 0.001D
+                && (level.getGameTime() % 20L == 0L || be.condition <= 0.0D || Math.abs(before - be.condition) >= 0.5D)) {
             be.setChanged();
         }
         ship.simulation().reportJunctionBox(cell, be.condition, be.boundBox);
@@ -236,6 +236,11 @@ public class JunctionBoxBlockEntity extends BlockEntity implements RepairTarget,
                 return state;
             }
         }
+        if (coreRetryTicks > 0) {
+            coreRetryTicks--;
+            return null;
+        }
+        coreRetryTicks = 20;
         // 两艘船靠近时，最近的核心可能属于另一艘船；必须按船体归属选。
         for (ShipCoreBlockEntity core : ShipCores.coresNear(level, pos, 64.0D)) {
             ShipState state = core.state() != null ? core.state() : core.rescan(level);

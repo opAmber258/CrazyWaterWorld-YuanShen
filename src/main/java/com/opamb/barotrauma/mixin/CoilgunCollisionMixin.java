@@ -25,16 +25,28 @@ public abstract class CoilgunCollisionMixin implements EntityGetter {
         var predicate = moving == null ? EntitySelector.CAN_BE_COLLIDED_WITH
                 : EntitySelector.NO_SPECTATORS.and(moving::canCollideWith);
         List<Entity> ordinary = getEntities(moving, query, predicate);
-        List<VoxelShape> collisions = new ArrayList<>(ordinary.size());
-        for (Entity other : ordinary) collisions.add(Shapes.create(other.getBoundingBox()));
-        if (moving instanceof CoilgunInteractionEntity
-                || moving != null && (moving.isSpectator() || moving.noPhysics)) return collisions;
+        boolean checkGuns = CoilgunInteractionEntity.hasAny((Level) (Object) this)
+                && !(moving instanceof CoilgunInteractionEntity)
+                && (moving == null || (!moving.isSpectator() && !moving.noPhysics));
+        if (!checkGuns) {
+            if (ordinary.isEmpty()) return List.of();
+            List<VoxelShape> collisions = new ArrayList<>(ordinary.size());
+            for (Entity other : ordinary) collisions.add(Shapes.create(other.getBoundingBox()));
+            return collisions;
+        }
         var guns = getEntitiesOfClass(CoilgunInteractionEntity.class, area.inflate(CoilgunHitbox.MAX_OFFSET),
                 Entity::isAlive);
-        if (guns.isEmpty()) return collisions;
+        if (guns.isEmpty()) {
+            if (ordinary.isEmpty()) return List.of();
+            List<VoxelShape> collisions = new ArrayList<>(ordinary.size());
+            for (Entity other : ordinary) collisions.add(Shapes.create(other.getBoundingBox()));
+            return collisions;
+        }
+        List<VoxelShape> collisions = new ArrayList<>(ordinary.size() + 4);
+        for (Entity other : ordinary) collisions.add(Shapes.create(other.getBoundingBox()));
         VoxelShape search = Shapes.create(query);
         for (var gun : guns) {
-            for (VoxelShape shape : gun.collisionShapes()) {
+            for (VoxelShape shape : gun.collisionShapes(query)) {
                 if (Shapes.joinIsNotEmpty(shape, search, BooleanOp.AND)) collisions.add(shape);
             }
         }

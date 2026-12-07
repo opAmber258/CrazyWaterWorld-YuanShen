@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "breached=false,variant=0": { "model": "barotrauma:block/gray_smooth_cement_wall" },
+    "breached=false,variant=1": { "model": "barotrauma:block/gray_smooth_cement_wall_vertical_1" },
+    "breached=false,variant=2": { "model": "barotrauma:block/gray_smooth_cement_wall_vertical_2" },
+    "breached=false,variant=3": { "model": "barotrauma:block/gray_smooth_cement_wall_horizontal_1" },
+    "breached=false,variant=4": { "model": "barotrauma:block/gray_smooth_cement_wall_horizontal_2" },
+    "breached=false,variant=5": { "model": "barotrauma:block/gray_smooth_cement_wall_horizontal_3" },
+    "breached=true,variant=0": { "model": "barotrauma:block/gray_smooth_cement_wall" },
+    "breached=true,variant=1": { "model": "barotrauma:block/gray_smooth_cement_wall_vertical_1" },
+    "breached=true,variant=2": { "model": "barotrauma:block/gray_smooth_cement_wall_vertical_2" },
+    "breached=true,variant=3": { "model": "barotrauma:block/gray_smooth_cement_wall_horizontal_1" },
+    "breached=true,variant=4": { "model": "barotrauma:block/gray_smooth_cement_wall_horizontal_2" },
+    "breached=true,variant=5": { "model": "barotrauma:block/gray_smooth_cement_wall_horizontal_3" }
+  }
+}

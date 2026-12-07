@@ -61,16 +61,38 @@ public final class HypoxiaVignette {
         graphics.fillGradient(0, 0, width, band, edgeAlpha << 24, 0x00000000);
         graphics.fillGradient(0, height - band, width, height, 0x00000000, edgeAlpha << 24);
 
-        // 左右按 1px 竖条画，透明度按二次曲线向内衰减。
-        for (int i = 0; i < band; i++) {
-            float t = 1.0F - i / (float) band;
-            int alpha = Math.round(EDGE_ALPHA * severity * t * t * 255.0F);
-            if (alpha <= 0) {
+        // 左右用 4 段顶点色水平渐变拟合二次衰减曲线（16 个四边形替代 300–650 条 1px 竖条）。
+        drawHorizontalQuadraticVignette(graphics, width, height, band, EDGE_ALPHA * severity);
+    }
+
+    private static void drawHorizontalQuadraticVignette(GuiGraphics graphics, int width, int height,
+                                                        int band, float maxAlpha) {
+        var matrix = graphics.pose().last().pose();
+        var consumer = graphics.bufferSource().getBuffer(net.minecraft.client.renderer.RenderType.gui());
+        int segments = 4;
+        for (int s = 0; s < segments; s++) {
+            float t0 = 1.0F - (float) s / segments;
+            float t1 = 1.0F - (float) (s + 1) / segments;
+            int a0 = Math.round(maxAlpha * t0 * t0 * 255.0F);
+            int a1 = Math.round(maxAlpha * t1 * t1 * 255.0F);
+            if (a0 <= 0 && a1 <= 0) {
                 continue;
             }
-            int color = alpha << 24;
-            graphics.fill(i, 0, i + 1, height, color);
-            graphics.fill(width - 1 - i, 0, width - i, height, color);
+            float x0 = band * (float) s / segments;
+            float x1 = band * (float) (s + 1) / segments;
+            // 左侧（外黑内透）
+            consumer.vertex(matrix, x0, 0, 0).color(0, 0, 0, a0).endVertex();
+            consumer.vertex(matrix, x0, height, 0).color(0, 0, 0, a0).endVertex();
+            consumer.vertex(matrix, x1, height, 0).color(0, 0, 0, a1).endVertex();
+            consumer.vertex(matrix, x1, 0, 0).color(0, 0, 0, a1).endVertex();
+            // 右侧（内透外黑）
+            float rx0 = width - x1;
+            float rx1 = width - x0;
+            consumer.vertex(matrix, rx0, 0, 0).color(0, 0, 0, a1).endVertex();
+            consumer.vertex(matrix, rx0, height, 0).color(0, 0, 0, a1).endVertex();
+            consumer.vertex(matrix, rx1, height, 0).color(0, 0, 0, a0).endVertex();
+            consumer.vertex(matrix, rx1, 0, 0).color(0, 0, 0, a0).endVertex();
         }
+        graphics.flush();
     }
 }

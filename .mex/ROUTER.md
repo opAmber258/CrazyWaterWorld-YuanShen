@@ -42,7 +42,7 @@ edges:
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-12-06
+last_updated: 2026-12-07
 ---
 
 # Session Bootstrap
@@ -73,15 +73,19 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 
 ## Current Project State
 
+- **全模组性能与优化缺陷全面审计及修复（2026-12-06，任务分支 `perf/optimization-audit-fixes-20261206`，协议升至 **73**）**：
+  - **新增诊断工具**：静态审计脚本 `tools/audit_optimizations.py`（7 类高发隐患自动扫描）与 JUnit 5 压测/缺陷回归套件 `OptimizationAuditBenchmarkTest`。
+  - **高危缺陷修复**：修复 `SonarBlockEntity`/`NavigationTerminalBlockEntity` `Long.MIN_VALUE` 溢出永久跳过扫描、`UnderwaterSurvival` 多人共享 `pressureAccumulator`、`ShipWaterRenderer` 视锥外未拦水流 FBO 抓帧、`ShipWaterMaterial`/`FlashlightRenderer` 未排空前置 GL 错误锁死后处理与异常泄漏 FBO、4 类机器 BE 缓存废弃 `ShipState` 引用、`HullDamageRenderer` 高帧率/暂停粒子爆炸与资源重载 Sprite 失效、`ShipyardStructureIO`/`ShipyardLibraryServer` 并发写竞态、`ShipState.waterBoxesFor` 缓存跨重载投毒、`ShipFluidField` 抽干零漂移、`DeepSeaChunkGenerator.cachedWorldSeed` 与 `ShipyardClient` 跨线程非 `volatile`，以及全部跨世界/登出/停服静态引用与集合泄漏（`UnderwaterEffects`/`CratePreviewOverlay`/`ItemSubSlotOverlay`/`ClientVesselCache`/`InstrumentItem`/`BagManager`/`MedicalEvents`/`ShipyardTestService`/`PowerPanelState`/`ItemBuoyancyEvents` 等）。
+  - **核心热路径实测收益**：`ShipState.buoyancyWaterRatio` 3×/tick `4.36 -> 0.005 ms`（**871×**）、`ShipFluidField.tick` `5.32 -> 0.30 ms`（**17.7×**）、`CoilgunHitbox.collisionShapes` `1.37 -> 0.15 ms/门`（**9.1×**，无炮塔维度 O(1) 短路）、`ShipWaterStateBuilder.build` 儒艮 `8.14 -> 1.18 ms`（**6.9×**）且大船降级 `28.39 -> 4.91 ms` 并消除 `12,640` 次无效 `fullCube` 查表、`ShipGeometry.scanShip` `23.08 -> 6.40 ms`（**3.6×**）、`RouteTerrain.column` `0.99 -> 0.38 ms/区块`（**2.6×**）、`ShipWaterMesh.update` `connects` 回调 `1,316 -> 219/帧`（**6×**）；同步将 `ShipCores` 改为按维弱引用注册表、`MineralVeins` 改为 `ChunkEvent.Load` 延迟落块（消除起航同步生成区块）、`MissionInstance` 改为无锁 `volatile RouteSnapshot`、`DeepSeaChunkGenerator` 跳过纯水域段三重写入、`HammerheadCollision` 增加段级纯空气粗筛、`LightTextureMixin` 提升 `dimCabin` 出 256 循环、`ItemEntityRendererMixin` 缓存模型 `minZ`、`VesselPalettePacket` 调色板去重与上限校验（协议 73）、`TurretBlockEntity`/`PowerPanelState`/水面包脏检查与维度收敛。
 - **造船厂交互重构与全面审查加固（2026-12-05，任务分支 `feat/shipyard-interact-polish-20261205`，协议升至 **68**）**：在协议 67 基础上合入造船厂全新入口与交互体系（`ShipyardTitleMenu` / `ShipyardLaunchOverlay` / `ShipyardTransitionOverlay` / `ShipyardInteractPacket` / `ShipyardCampaignLauncher`）、诊断修复预览与执行（`ShipyardRepairService` / `ShipyardRepairPacket`）、结构日志与分步回滚（`ShipyardLogPacket` / `ShipyardEditPacket` action 5–8）、多方块属性面板（`ShipyardBlockPropertyScreen`）、教程演示与动画（`ShipyardManualDemo` / `ShipyardAnim` / `ShipyardBuiltins` / `ShipyardMetrics` / `ShipyardTestScenario`）及区块票据管理（`ShipyardChunkTickets`）；同步完成三轮深层审查全部 P1/P2/P3 修复（主控 BE 快照无损旋转、批次/异步保存代次隔离、10 分钟过期写锁、防刷掉落与预算节流、单格修复与空气覆盖安全校验等）。详见 [docs/SHIPYARD.md](../docs/SHIPYARD.md) 与 [docs/MULTI_HARNESS.md](../docs/MULTI_HARNESS.md)。
 - **基础交互 6.2（儒艮箱架已实机复测）**。箱子货架右键优先取命中层，空层取最近的有箱层。双手持栏被占用时箱子留原层。儒艮生存样本已验证取箱、打开取出有损耗的工具、放回和再取。柜子继续使用 Minecraft 槽位操作。双手栏采用方案 A。E 背包空光标右键直接开箱，使用按下时的原版槽位命中。协议 68 修复物理船同一按键收到原版和模组两次货架交互，以及世界高度误判货架层号；出航存档副本通过第 1、4 层取放和邻架落地箱拾取。见 [基础交互盘点](../docs/ROUND_6_2_INTERACTIONS.md)。
 - **工具耗材 6.3**。耗尽保留罐；每秒喷射扣 1 点，即使对空。儒艮生存副本已验证具名罐保存重登和完整更换，切割机空氧气瓶可取回。生存 E 背包按住拖动可合成同种半满罐，供给罐回原位。焊枪及切割机的占用耗材格单击交换整罐，旧罐回光标。原作 1.15.34.1／27058199，模组协议 69。见 [工具耗材验收](../docs/ROUND_6_3_TOOL_CONSUMABLES.md)。
 - **物品提示与随身箱**。物品提示显示名称、说明、耐久和适用箱包的文字汇总。生存 E 背包的随身箱默认在左侧显示真实槽位，可拖动标题栏，右键可复位。被面板部分盖住的格只裁剪重叠部分。耐久合成支持箱内拖放和箱子／快捷栏之间的双向拖放。生存抱箱对空气右键打开 E 背包，协议 70。原作 1.15.34.1／27058199。见 [随身箱实装](../docs/ITEM_TOOLTIPS.md#当前交互物品栏左侧的随身箱)。
 - **扳手维修与损坏泵冒烟 6.4**。协议 71。儒艮小型泵生存客户端走通提示、丢掉最后一把扳手、拾回续修和修满。人工快捷验收确认小型泵和压载泵均从 1% 修到 100%，小型泵三次中断都从原值继续。泵在 15–50% 发普通烟、0–15% 发浓烟，端点包含。客户端烟团宽高放大至 1.6 倍，玩家已确认调整后的烟效。原作 1.15.34.1／27058199 的配置、实机证据及待验证项见 [第 6.4 轮验收](../docs/ROUND_6_4_WRENCH_REPAIR.md)。
 - **机械损坏冒烟补齐**。协议 72。共 14 种现有设备按原作各自阈值与粒子类别配置。引擎在 80% 开始发黑烟，反应堆在 50% 发黑烟，电气设备在 50% 发细烟和另外一类灰烟，制造机等沿用 15% 和 50% 两个端点。制氧机接入外力扣耐久。原作带供电和耐久的潜水装备架在当前模组仍是普通储物容器。见 [机械覆盖与人工复验](../docs/ROUND_6_4_WRENCH_REPAIR.md#现有机械的冒烟覆盖)。
-- **世界互动标签 6.5**。协议 74。按住左 Alt 释放鼠标并显示带连线的物件名称。距离按用户批准的 Minecraft 规则，生存默认方块 4.5 格、实体 3 格。服务端用同一规则重算点击目标的距离与遮挡。原作参考 1.15.34.1／27058199。见 [原作依据和人工验收流程](../docs/ROUND_6_5_WORLD_INTERACTION_LABELS.md)。
-- **潜水服取用与归架 6.6**。协议 75。新儒艮气闸旁提供一套潜水服及备用氧气。用 `2H` 携带、`DS` 穿戴，单击占用的 O₂ 子格换瓶。供氧与报警读取实际内瓶，耗尽留瓶。生存客户端快捷复验确认具名瓶换出后回光标，断电归架余量不变，恢复供电后同一只内瓶增加余量。原作参考 1.15.34.1／27058199。见 [潜水服验收步骤](../docs/ROUND_6_6_DIVING_SUIT.md#人工验收)。
-- **双手占用与潜水服反馈 6.7**。协议 76。抱箱时选中快捷格仍保存原工具，实际主手由 `2H` 占用。柜前空隙跟随舱水位，关闭门和舱内门不再被算成船壳破口。O₂ 子格按实际瓶容量显示向下取整的百分比。本轮继续验收头灯，舱内正常站立、行走和疾跑时光束水平向前，游泳时随视线俯仰。按原作贴图前沿校正为 3.8 格，更新后实机距离待复测。新潜水服模型尚未推送。见 [第 6.7 轮实测与复测步骤](../docs/ROUND_6_7_DIVING_EQUIPMENT.md)。
+- **世界互动标签 6.5**。协议 75。按住左 Alt 释放鼠标并显示带连线的物件名称。距离按用户批准的 Minecraft 规则，生存默认方块 4.5 格、实体 3 格。服务端用同一规则重算点击目标的距离与遮挡。原作参考 1.15.34.1／27058199。见 [原作依据和人工验收流程](../docs/ROUND_6_5_WORLD_INTERACTION_LABELS.md)。
+- **潜水服取用与归架 6.6**。协议 76。新儒艮气闸旁提供一套潜水服及备用氧气。用 `2H` 携带、`DS` 穿戴，单击占用的 O₂ 子格换瓶。供氧与报警读取实际内瓶，耗尽留瓶。生存客户端快捷复验确认具名瓶换出后回光标，断电归架余量不变，恢复供电后同一只内瓶增加余量。原作参考 1.15.34.1／27058199。见 [潜水服验收步骤](../docs/ROUND_6_6_DIVING_SUIT.md#人工验收)。
+- **双手占用与潜水服反馈 6.7**。协议 77。抱箱时选中快捷格仍保存原工具，实际主手由 `2H` 占用。柜前空隙跟随舱水位，关闭门和舱内门不再被算成船壳破口。O₂ 子格按实际瓶容量显示向下取整的百分比。本轮继续验收头灯，舱内正常站立、行走和疾跑时光束水平向前，游泳时随视线俯仰。按原作贴图前沿校正为 3.8 格，更新后实机距离待复测。新潜水服模型尚未推送。见 [第 6.7 轮实测与复测步骤](../docs/ROUND_6_7_DIVING_EQUIPMENT.md)。
 
 - **寒冷深穴边境（第 6 轮，已实测单人快捷到站后付费及跨界加载）**。协议 67，联盟与分离派均在本派声望达到 20 或船员银行支付 2,000 后开放本站锁边。第一条跨界边直接加载山脊群系的冷区过渡预设。见 [边境机制](../docs/ROUND_6_BORDER.md) 与 [整章连续性](../docs/COLD_CAVERNS_CHAPTER_ACCEPTANCE.md)。
 
@@ -103,6 +107,7 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
   - **服务端安全与试航加固**：按 `masterPos` 精确解析多方块归属（修复单格拆除误删相邻批量多方块），两阶段删除修复多方块撤销；大面积清场走 `PlotClearTask`（8192 格/tick + `PLOT_GENERATION` 代次取消）；试航改为 `PendingLaunch` 两阶段发射、登出/停服自动停泊清理、重登滞留自动送回船厂，`/barotrauma ship vs dock` 在试航维联动 `ShipyardTestService.stop`；`/barotrauma shipyard leave|plot|status` 对非 OP 玩家开放。
   - **去怪与去雨**：`shipyard.json` 群系改 `minecraft:the_void`；`ShipyardChunkGenerator.getMobsAt` 返回空；`ShipyardManager` 拦截并清理非训练人偶/NPC 的 `Mob`；`LevelFluidGuardMixin` 在造船厂/试航维度恒定无天气。
   - **验证状态**：新增 `ShipyardValidatorTest` 与 `ShipyardShapesTest` 边界用例，全量 L1 单测与 `build -x test` 通过。详情见 `docs/SHIPYARD.md`。
+- **水泥墙（2026-12-04）**：四款水泥墙使用加权放置差分、装甲板耐久和混凝土破坏音效。白平滑水泥墙沿用旧注册 ID `smooth_cement_wall`，灰色平滑款使用 `gray_smooth_cement_wall`。见 [装饰墙方块约定](../docs/DECOR_WALL_BLOCKS.md)。
 - **独立造船厂系统（2026-11-27，任务分支 `feat/shipyard-20261126`）**：
   新增独立编辑维度 `barotrauma:shipyard` 与试航海水维度 `barotrauma:shipyard_test`（`ModDimensions`、`ShipyardChunkGenerator`），每玩家独立地块（`ShipyardSavedData`、`ShipyardPlot`、`ShipyardManager`、`ShipyardCommand`）。客户端编辑器 `ShipyardEditorScreen`（`640×360` `ScaledScreen` 悬浮 HUD）提供 12 种建模/连线工具（单块/`Alt` 连绘、填充、方壳、椭球艇壳、舱壁、直线、替换、框删、复制、剪切、旋转翻转微调粘贴、编辑器内连线绑定）、舱室预制件、分类方块库、Y 轴剖面（`ShipyardSliceMixin`）、舱室分区 3D 着色、多方块虚影与朝向箭头、问题优先校验卡（含压载%/发电负载/引擎预算与点击定位）、Gizmo 轴向视角。服务端支持原子撤销/重做、镜像对称、大船防抖校验（16 tick）、跨存档船库 `ShipLibrary`（`SCHEMA=2` 记录 `ownerUuid`/`ownerName`/`verified`）及试航分批清场（`>16384` 格每 tick 8192 格），`ModNetwork.PROTOCOL` 升至 **49**。详情见 `docs/SHIPYARD.md`。
 - **舱内微光、儒艮供电与玩家界面复核（2026-11-26）**：舱内中性光图混合调整至 0.105（名义 20/255）。儒艮引擎 600 kW、堆 3000 kW，导航终端含两颗 5 kW 背光。电池按可用输出并联分担，最后 1 kW·min 按余量降充电速率。电池面板显示实际有功流量和断线，配电箱面板区分本地电压与全船读数。已装配物理船允许从单台引擎直接设置正反推力，舵台接管会清掉本机设定；水泵有独立启停。协议 **41–42**。玩家界面按机电仪表、物资与战役服务、人体诊断重新布局，维修段保留在设备面板下方。详细证据见 [PLAN.md](../PLAN.md)。

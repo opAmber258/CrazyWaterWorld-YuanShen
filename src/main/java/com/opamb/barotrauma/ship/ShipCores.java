@@ -1,5 +1,6 @@
 package com.opamb.barotrauma.ship;
 
+import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.blockentity.ShipCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
@@ -7,29 +8,78 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * 船核心的查找 / 重扫辅助。
  */
+@Mod.EventBusSubscriber(modid = BarotraumaMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class ShipCores {
 
+    /** 按维度跟踪已加载的船核心，避免每 tick 扫描 25–81 个区块的全部 BlockEntity。 */
+    private static final Map<Level, Set<ShipCoreBlockEntity>> LOADED_CORES =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
     private ShipCores() {
+    }
+
+    public static void register(Level level, ShipCoreBlockEntity core) {
+        if (level == null || core == null) {
+            return;
+        }
+        synchronized (LOADED_CORES) {
+            LOADED_CORES.computeIfAbsent(level, k -> Collections.newSetFromMap(new IdentityHashMap<>()))
+                    .add(core);
+        }
+    }
+
+    public static void unregister(Level level, ShipCoreBlockEntity core) {
+        if (level == null || core == null) {
+            return;
+        }
+        synchronized (LOADED_CORES) {
+            Set<ShipCoreBlockEntity> set = LOADED_CORES.get(level);
+            if (set != null) {
+                set.remove(core);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLevelLoad(LevelEvent.Load event) {
+        if (event.getLevel() instanceof Level level) {
+            synchronized (LOADED_CORES) {
+                LOADED_CORES.computeIfAbsent(level, k -> Collections.newSetFromMap(new IdentityHashMap<>()));
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof Level level) {
+            synchronized (LOADED_CORES) {
+                LOADED_CORES.remove(level);
+            }
+        }
     }
 
     /** 让 {@code center} 附近的船核心重新扫描（开合门、破口之后用）。 */
     public static int rescanNear(Level level, BlockPos center, int radius) {
         int scanned = 0;
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-radius, -radius, -radius),
-                center.offset(radius, radius, radius))) {
-            BlockEntity be = level.getBlockEntity(pos);
-            if (be instanceof ShipCoreBlockEntity core) {
-                core.rescan(level);
-                scanned++;
-            }
+        for (ShipCoreBlockEntity core : coresNear(level, center, radius)) {
+            core.rescan(level);
+            scanned++;
         }
         return scanned;
     }
@@ -85,9 +135,33 @@ public final class ShipCores {
      * 一次几分钟区块的遍历就够了。</p>
      */
     public static List<ShipCoreBlockEntity> coresNear(Level level, BlockPos center, double maxDistance) {
+        double limit = maxDistance * maxDistance;
+        Set<ShipCoreBlockEntity> tracked;
+        synchronized (LOADED_CORES) {
+            tracked = LOADED_CORES.get(level);
+            if (tracked != null) {
+                if (tracked.isEmpty()) {
+                    return List.of();
+                }
+                List<ShipCoreBlockEntity> cores = new ArrayList<>(Math.min(4, tracked.size()));
+                var it = tracked.iterator();
+                while (it.hasNext()) {
+                    ShipCoreBlockEntity core = it.next();
+                    if (core.isRemoved() || core.getLevel() != level) {
+                        it.remove();
+                        continue;
+                    }
+                    BlockPos pos = core.getBlockPos();
+                    if (pos.distSqr(center) <= limit && level.hasChunkAt(pos)) {
+                        cores.add(core);
+                    }
+                }
+                return cores;
+            }
+        }
+        // 回退路径：未走标准 LevelEvent.Load 的测试环境仍按区块 BE 表查。
         int chunkRadius = Math.max(1, (int) Math.ceil(maxDistance / 16.0D));
         ChunkPos origin = new ChunkPos(center);
-        double limit = maxDistance * maxDistance;
         List<ShipCoreBlockEntity> cores = new ArrayList<>();
         for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
             for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {

@@ -54,6 +54,12 @@ public final class CratePreviewOverlay {
     private CratePreviewOverlay() {
     }
 
+    public static void clearPinned() {
+        pinnedMenu = null;
+        pinnedScreen = null;
+        reset();
+    }
+
     /**
      * @param dir    弹窗展开方向：{@code -1} 向上、{@code 1} 向下（原作
      *               {@code VisualSlot.SubInventoryDir}：槽位在屏幕下半边就向上弹）。

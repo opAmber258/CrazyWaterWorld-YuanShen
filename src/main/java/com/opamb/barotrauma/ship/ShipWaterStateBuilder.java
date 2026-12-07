@@ -76,17 +76,17 @@ public final class ShipWaterStateBuilder {
         }
         int bodyCount = compartments.size() + pockets.size();
         List<float[]> boxes = new ArrayList<>();
-        Map<BlockPos, Integer> boxByCell = new HashMap<>();
+        Map<BlockPos, Integer> boxByCell = new HashMap<>(Math.max(16, field.cellCount() * 2));
         int[] bodyFirstBox = new int[bodyCount];
         java.util.Arrays.fill(bodyFirstBox, -1);
         Map<BlockPos, Float> doorSurfaces = doorSurfaces(state.geometry(), field);
         for (int body = 0; body < bodyCount; body++) {
-            List<BlockPos> cells = field.cellsOfBody(body);
-            if (cells.isEmpty()) {
+            int[][] cols = field.bodyColumns(body);
+            if (cols.length == 0) {
                 continue;
             }
             bodyFirstBox[body] = boxes.size();
-            appendBodyColumns(boxes, boxByCell, cells, field, doorSurfaces);
+            appendPrecomputedBodyColumns(boxes, boxByCell, cols, field, doorSurfaces);
         }
         // 破口/渗漏格不能补洞：破口格的 1×1 水片由客户端单独画，补洞会和水片
         // 在同一面叠成一块更深的"格子"。先收集出来排除掉。
@@ -94,55 +94,61 @@ public final class ShipWaterStateBuilder {
         for (ShipState.Breach breach : state.breaches()) {
             breachCells.add(breach.pos());
         }
-        // 柜子等较浅的设备按整格参与分舱，保留设备旁空隙的干湿覆盖。
-        Set<BlockPos> solid = new HashSet<>(state.geometry().hull());
-        solid.addAll(state.geometry().equipment());
-        Set<BlockPos> excluded = new HashSet<>(breachCells);
-        excluded.addAll(doorSurfaces.keySet());
-        Set<BlockPos> boundedDoorways = new HashSet<>(doorSurfaces.keySet());
-        for (ShipGeometry.DoorLink link : state.geometry().doorLinks()) {
-            if (link.open() && link.other() == ShipGeometry.SEA_BODY) boundedDoorways.remove(link.cell());
+        // 大船主体列盒本身已超过 MAX_TOTAL_BOXES 时，细盒会被立即丢弃改走降级层盒：
+        // 直接跳过 appendSolidHoles 与 appendMissingDryCoverage，避免白白执行上万次 getBlockState。
+        if (boxes.size() <= MAX_TOTAL_BOXES) {
+            Set<BlockPos> excluded = new HashSet<>(breachCells);
+            excluded.addAll(doorSurfaces.keySet());
+            // 柜子等较浅的设备按整格参与分舱，保留设备旁空隙的干湿覆盖。
+            // 连海且开着的门格单独有覆盖，不参与设备缺口的同舱判定。
+            Set<BlockPos> boundedDoorways = new HashSet<>(doorSurfaces.keySet());
+            for (ShipGeometry.DoorLink link : state.geometry().doorLinks()) {
+                if (link.open() && link.other() == ShipGeometry.SEA_BODY) boundedDoorways.remove(link.cell());
+            }
+            boundedDoorways.removeAll(breachCells);
+            appendSolidHoles(boxes, boxByCell, state.geometry().hull(), state.geometry().equipment(),
+                    excluded, boundedDoorways, field, fullCube);
+            // 兜底：水场里没有格子的舱室（例如连海空腔被 exteriorCells 清空、历史舱内格
+            // 又没覆盖到）会一个水盒都没有。客户端找不到盒子就把人当舱外海水，出现
+            // “货舱明明是干的却在游泳、还有水下滤镜”。这里给这些舱补一个干燥 bbox；
+            // 有水的舱不受影响（湿盒仍然优先判 wet）。
+            appendMissingDryCoverage(boxes, boxByCell, state, compartments, pockets, field, doorSurfaces);
         }
-        boundedDoorways.removeAll(breachCells);
-        appendSolidHoles(boxes, boxByCell, solid, excluded, boundedDoorways, field, fullCube);
-        // 兜底：水场里没有格子的舱室（例如连海空腔被 exteriorCells 清空、历史舱内格
-        // 又没覆盖到）会一个水盒都没有。客户端找不到盒子就把人当舱外海水，出现
-        // “货舱明明是干的却在游泳、还有水下滤镜”。这里给这些舱补一个干燥 bbox；
-        // 有水的舱不受影响（湿盒仍然优先判 wet）。
-        appendMissingDryCoverage(boxes, boxByCell, state, compartments, pockets, field, doorSurfaces);
         if (boxes.size() > MAX_TOTAL_BOXES) {
-            // 先按“舱 + 层”拆包围盒：整舱一个包围盒在 L 形舱/相邻舱时会把别舱的
-            // 干格也盖成湿的（客户端 dryAt 只看盒子覆盖）。按层拆能消掉跨层误覆盖；
-            // 层内仍是包围盒，极端凹形几何仍可能覆盖，但不会把整艘船的楼层混在一起。
+            // 先按“舱 + 层”拆包围盒：直接复用 ShipFluidField 预排好的 Y 层表，零排序、零 TreeMap。
             List<float[]> layerBoxes = new ArrayList<>();
-            Map<BlockPos, Integer> layerBoxByCell = new HashMap<>();
+            Map<BlockPos, Integer> layerBoxByCell = new HashMap<>(Math.max(16, field.cellCount() * 2));
             java.util.Arrays.fill(bodyFirstBox, -1);
             for (int body = 0; body < bodyCount; body++) {
-                List<BlockPos> cells = field.cellsOfBody(body);
-                if (cells.isEmpty()) {
+                int layers = field.bodyLayerCount(body);
+                if (layers == 0) {
                     continue;
                 }
-                TreeMap<Integer, List<BlockPos>> byLayer = new TreeMap<>();
-                for (BlockPos cell : cells) {
-                    byLayer.computeIfAbsent(cell.getY(), key -> new ArrayList<>()).add(cell);
-                }
+                int[] byY = field.bodyCellsByY(body);
                 double level = field.bodyLevel(body);
-                for (List<BlockPos> layer : byLayer.values()) {
-                    int[] bounds = boundsOf(layer);
-                    if (bounds == null) {
-                        continue;
+                for (int l = 0; l < layers; l++) {
+                    int st = field.bodyLayerStart(body, l);
+                    int end = st + field.bodyLayerLength(body, l);
+                    int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+                    int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+                    for (int k = st; k < end; k++) {
+                        int idx = byY[k];
+                        int cx = field.xAt(idx), cy = field.yAt(idx), cz = field.zAt(idx);
+                        if (cx < minX) minX = cx;
+                        if (cy < minY) minY = cy;
+                        if (cz < minZ) minZ = cz;
+                        if (cx > maxX) maxX = cx;
+                        if (cy > maxY) maxY = cy;
+                        if (cz > maxZ) maxZ = cz;
                     }
                     if (bodyFirstBox[body] < 0) {
                         bodyFirstBox[body] = layerBoxes.size();
                     }
-                    // 本层水面 = 全舱水面夹在本层底面和顶面之间。
-                    float top = quantize((float) Math.min(bounds[4] + 1.0D,
-                            Math.max(bounds[1], level)));
+                    float top = quantize((float) Math.min(maxY + 1.0D, Math.max(minY, level)));
                     int index = layerBoxes.size();
-                    layerBoxes.add(new float[]{bounds[0], bounds[1], bounds[2],
-                            bounds[3], bounds[4], bounds[5], top});
-                    for (BlockPos cell : layer) {
-                        layerBoxByCell.put(cell, index);
+                    layerBoxes.add(new float[]{minX, minY, minZ, maxX, maxY, maxZ, top});
+                    for (int k = st; k < end; k++) {
+                        layerBoxByCell.put(field.posAt(byY[k]), index);
                     }
                 }
             }
@@ -152,20 +158,26 @@ public final class ShipWaterStateBuilder {
                 boxes.addAll(layerBoxes);
                 boxByCell.putAll(layerBoxByCell);
             } else {
-                // 层盒还是太多：退回每舱一个包围盒（覆盖凹角，但不会把包撑爆）。
+                // 层盒还是太多：退回每舱一个包围盒（零排序，直接扫 bodyCellsByY）。
                 java.util.Arrays.fill(bodyFirstBox, -1);
                 for (int body = 0; body < bodyCount; body++) {
-                    List<BlockPos> cells = field.cellsOfBody(body);
-                    if (cells.isEmpty()) {
+                    int[] byY = field.bodyCellsByY(body);
+                    if (byY.length == 0) {
                         continue;
                     }
-                    int[] bounds = boundsOf(cells);
-                    if (bounds == null) {
-                        continue;
+                    int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+                    int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+                    for (int idx : byY) {
+                        int cx = field.xAt(idx), cy = field.yAt(idx), cz = field.zAt(idx);
+                        if (cx < minX) minX = cx;
+                        if (cy < minY) minY = cy;
+                        if (cz < minZ) minZ = cz;
+                        if (cx > maxX) maxX = cx;
+                        if (cy > maxY) maxY = cy;
+                        if (cz > maxZ) maxZ = cz;
                     }
                     bodyFirstBox[body] = boxes.size();
-                    boxes.add(new float[]{bounds[0], bounds[1], bounds[2],
-                            bounds[3], bounds[4], bounds[5],
+                    boxes.add(new float[]{minX, minY, minZ, maxX, maxY, maxZ,
                             quantize((float) field.bodyLevel(body))});
                 }
             }
@@ -255,6 +267,66 @@ public final class ShipWaterStateBuilder {
         }
         return rows;
     }
+    /** 使用 ShipFluidField 预排好的列结构直接生成连续 Y 段水盒（零排序、零 TreeMap、数组直读水量）。 */
+    private static void appendPrecomputedBodyColumns(List<float[]> boxes, Map<BlockPos, Integer> boxByCell,
+                                                     int[][] columns, ShipFluidField field,
+                                                     Map<BlockPos, Float> doorSurfaces) {
+        boolean hasDoors = !doorSurfaces.isEmpty();
+        for (int[] column : columns) {
+            int len = column.length;
+            if (len == 0) {
+                continue;
+            }
+            int x = field.xAt(column[0]);
+            int z = field.zAt(column[0]);
+            int i = 0;
+            while (i < len) {
+                int runFrom = i;
+                int runStart = field.yAt(column[i]);
+                int runEnd = runStart;
+                double units = field.waterAt(column[i++]);
+                while (i < len && field.yAt(column[i]) == runEnd + 1) {
+                    runEnd = field.yAt(column[i]);
+                    units += field.waterAt(column[i]);
+                    i++;
+                }
+                float surface = (float) Math.min(runEnd + 1,
+                        runStart + units / ShipFluidField.UNITS_PER_BLOCK);
+                if (units > MIN_VISIBLE_UNITS && surface < runStart + MIN_VISIBLE_SURFACE) {
+                    surface = runStart + MIN_VISIBLE_SURFACE;
+                }
+                surface = quantize(surface);
+                int segment = runFrom;
+                if (hasDoors) {
+                    for (int k = runFrom; k < i; k++) {
+                        Float gateTop = doorSurfaces.get(field.posAt(column[k]));
+                        if (gateTop != null) {
+                            appendPrecomputedRun(boxes, boxByCell, column, field, segment, k, x, z, surface);
+                            appendPrecomputedRun(boxes, boxByCell, column, field, k, k + 1, x, z, gateTop);
+                            segment = k + 1;
+                        }
+                    }
+                }
+                appendPrecomputedRun(boxes, boxByCell, column, field, segment, i, x, z, surface);
+            }
+        }
+    }
+
+    private static void appendPrecomputedRun(List<float[]> boxes, Map<BlockPos, Integer> boxByCell,
+                                             int[] column, ShipFluidField field,
+                                             int start, int end, int x, int z, float surface) {
+        if (start == end) {
+            return;
+        }
+        int floor = field.yAt(column[start]);
+        int ceiling = field.yAt(column[end - 1]) + 1;
+        int boxIndex = boxes.size();
+        boxes.add(new float[]{x, floor, z, x, ceiling - 1, z, Math.max(floor, Math.min(ceiling, surface))});
+        for (int i = start; i < end; i++) {
+            boxByCell.put(field.posAt(column[i]), boxIndex);
+        }
+    }
+
     /**
      * 每列按连续 Y 段发盒；段内水量求和后换算成水面。
      *
@@ -369,19 +441,18 @@ public final class ShipWaterStateBuilder {
 
     /** Give connected model gaps the water line of their own room on the same deck. */
     private static void appendSolidHoles(List<float[]> boxes, Map<BlockPos, Integer> boxByCell,
-                                         Set<BlockPos> solid, Set<BlockPos> excluded, Set<BlockPos> boundedDoorways,
+                                         Set<BlockPos> hull, Set<BlockPos> equipment, Set<BlockPos> excluded,
+                                         Set<BlockPos> boundedDoorways,
                                          ShipFluidField field,
                                          @org.jetbrains.annotations.Nullable
                                          Predicate<BlockPos> fullCube) {
         Set<BlockPos> remaining = new HashSet<>();
-        for (BlockPos cell : solid) {
-            if (excluded.contains(cell) || field.bodyOf(cell) >= 0 || boxByCell.containsKey(cell)) {
-                continue;
-            }
-            boolean partial = fullCube != null ? !fullCube.test(cell) : touchesBody(cell, field);
-            if (partial) {
-                remaining.add(cell);
-            }
+        collectPartialSolid(hull, excluded, boxByCell, field, fullCube, remaining);
+        if (!equipment.isEmpty()) {
+            collectPartialSolid(equipment, excluded, boxByCell, field, fullCube, remaining);
+        }
+        if (remaining.isEmpty()) {
+            return;
         }
         TreeMap<Long, TreeMap<Integer, Double>> columns = new TreeMap<>();
         Set<BlockPos> gaps = Set.copyOf(remaining);
@@ -416,7 +487,7 @@ public final class ShipWaterStateBuilder {
                         if (box != null) {
                             surface = Math.max(surface, Math.min(cell.getY() + 1.0D, boxes.get(box)[6]));
                         }
-                    } else if (!solid.contains(neighbor) || excluded.contains(neighbor)) {
+                    } else if ((!hull.contains(neighbor) && !equipment.contains(neighbor)) || excluded.contains(neighbor)) {
                         // 破口格虽然也在 solid 里，但它本身就是开口：贴着破口的设备缺口
                         // 应该算“无界”，不能因为破口格被当墙就补出一个水盒。
                         bounded = false;
@@ -455,6 +526,21 @@ public final class ShipWaterStateBuilder {
             }
             if (runStart != null) {
                 emitHole(boxes, x, z, runStart, runEnd, runSurface);
+            }
+        }
+    }
+
+    private static void collectPartialSolid(Set<BlockPos> source, Set<BlockPos> excluded,
+                                            Map<BlockPos, Integer> boxByCell, ShipFluidField field,
+                                            @org.jetbrains.annotations.Nullable Predicate<BlockPos> fullCube,
+                                            Set<BlockPos> out) {
+        for (BlockPos cell : source) {
+            if (excluded.contains(cell) || field.bodyOf(cell) >= 0 || boxByCell.containsKey(cell)) {
+                continue;
+            }
+            boolean partial = fullCube != null ? !fullCube.test(cell) : touchesBody(cell, field);
+            if (partial) {
+                out.add(cell);
             }
         }
     }

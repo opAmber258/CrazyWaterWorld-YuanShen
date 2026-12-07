@@ -84,6 +84,36 @@ public final class CoilgunHitbox {
             for (AABB box : BARREL) shapes.add(barrel.voxelize(box.move(0, 0, -recoil)));
             return shapes;
         }
+
+        /** 近似相等判断：吸收物理船微幅抖动，避免每 tick 重建 8 个体素碰撞箱。 */
+        public boolean approxEquals(@Nullable Pose other) {
+            if (other == null) return false;
+            return Math.abs(recoil - other.recoil) < 0.25D
+                    && carriage.approxEquals(other.carriage)
+                    && barrel.approxEquals(other.barrel);
+        }
+
+        /** 整门炮全部部件的世界空间粗包围盒，用于碰撞查询 O(1) 预筛。 */
+        public AABB bounds() {
+            double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+            double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+            for (AABB box : CARRIAGE) {
+                AABB b = carriage.worldAabb(box);
+                minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY); minZ = Math.min(minZ, b.minZ);
+                maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY); maxZ = Math.max(maxZ, b.maxZ);
+            }
+            for (AABB box : GUN) {
+                AABB b = barrel.worldAabb(box);
+                minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY); minZ = Math.min(minZ, b.minZ);
+                maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY); maxZ = Math.max(maxZ, b.maxZ);
+            }
+            for (AABB box : BARREL) {
+                AABB b = barrel.worldAabb(box.move(0, 0, -recoil));
+                minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY); minZ = Math.min(minZ, b.minZ);
+                maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY); maxZ = Math.max(maxZ, b.maxZ);
+            }
+            return new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+        }
     }
 
     private static final class CollisionShape extends ArrayVoxelShape {
@@ -106,6 +136,32 @@ public final class CoilgunHitbox {
             return origin.add(right.scale(delta.x)).add(up.scale(delta.y)).add(forward.scale(delta.z));
         }
 
+        boolean approxEquals(Frame other) {
+            return origin.distanceToSqr(other.origin) < 4.0E-4D
+                    && right.distanceToSqr(other.right) < 1.0E-4D
+                    && up.distanceToSqr(other.up) < 1.0E-4D
+                    && forward.distanceToSqr(other.forward) < 1.0E-4D;
+        }
+
+        AABB worldAabb(AABB box) {
+            Vec3 center = toWorld(box.getCenter());
+            Vec3 halfX = right.scale(box.getXsize() / 32);
+            Vec3 halfY = up.scale(box.getYsize() / 32);
+            Vec3 halfZ = forward.scale(box.getZsize() / 32);
+            double rx = Math.abs(halfX.x) + Math.abs(halfY.x) + Math.abs(halfZ.x);
+            double ry = Math.abs(halfX.y) + Math.abs(halfY.y) + Math.abs(halfZ.y);
+            double rz = Math.abs(halfX.z) + Math.abs(halfY.z) + Math.abs(halfZ.z);
+            return new AABB(center.x - rx, center.y - ry, center.z - rz,
+                    center.x + rx, center.y + ry, center.z + rz);
+        }
+
+        private static boolean isAxisAligned(Vec3 v) {
+            int nonZero = (Math.abs(v.x) > 1.0E-5D ? 1 : 0)
+                    + (Math.abs(v.y) > 1.0E-5D ? 1 : 0)
+                    + (Math.abs(v.z) > 1.0E-5D ? 1 : 0);
+            return nonZero <= 1;
+        }
+
         VoxelShape voxelize(AABB box) {
             Vec3 center = toWorld(box.getCenter());
             Vec3 halfX = right.scale(box.getXsize() / 32);
@@ -114,24 +170,50 @@ public final class CoilgunHitbox {
             double rx = Math.abs(halfX.x) + Math.abs(halfY.x) + Math.abs(halfZ.x);
             double ry = Math.abs(halfX.y) + Math.abs(halfY.y) + Math.abs(halfZ.y);
             double rz = Math.abs(halfX.z) + Math.abs(halfY.z) + Math.abs(halfZ.z);
+            // 轴对齐姿态直接生成单 AABB VoxelShape（O(1) 零体素扫描）。
+            if (isAxisAligned(right) && isAxisAligned(up) && isAxisAligned(forward)) {
+                return net.minecraft.world.phys.shapes.Shapes.create(
+                        center.x - rx, center.y - ry, center.z - rz,
+                        center.x + rx, center.y + ry, center.z + rz);
+            }
             double[] xs = grid(center.x, rx);
             double[] ys = grid(center.y, ry);
             double[] zs = grid(center.z, rz);
-            BitSetDiscreteVoxelShape voxels = new BitSetDiscreteVoxelShape(xs.length - 1, ys.length - 1,
-                    zs.length - 1);
+            int nx = xs.length - 1;
+            int ny = ys.length - 1;
+            int nz = zs.length - 1;
+            BitSetDiscreteVoxelShape voxels = new BitSetDiscreteVoxelShape(nx, ny, nz);
             double scaleX = 16 / right.lengthSqr();
             double scaleY = 16 / up.lengthSqr();
             double scaleZ = 16 / forward.lengthSqr();
-            for (int x = 0; x + 1 < xs.length; x++) {
-                double dx = midpoint(xs, x) - origin.x;
-                for (int y = 0; y + 1 < ys.length; y++) {
-                    double dy = midpoint(ys, y) - origin.y;
-                    for (int z = 0; z + 1 < zs.length; z++) {
-                        double dz = midpoint(zs, z) - origin.z;
-                        double mx = pivot.x + scaleX * (dx * right.x + dy * right.y + dz * right.z);
-                        double my = pivot.y + scaleY * (dx * up.x + dy * up.y + dz * up.z);
-                        double mz = pivot.z + scaleZ * (dx * forward.x + dy * forward.y + dz * forward.z);
-                        if (box.contains(mx, my, mz)) voxels.fill(x, y, z);
+            double rxx = right.x * scaleX, rxy = right.y * scaleX, rxz = right.z * scaleX;
+            double ux = up.x * scaleY, uy = up.y * scaleY, uz = up.z * scaleY;
+            double fx = forward.x * scaleZ, fy = forward.y * scaleZ, fz = forward.z * scaleZ;
+            double minMx = box.minX, maxMx = box.maxX;
+            double minMy = box.minY, maxMy = box.maxY;
+            double minMz = box.minZ, maxMz = box.maxZ;
+            double px = pivot.x, py = pivot.y, pz = pivot.z;
+            double ox = origin.x, oy = origin.y, oz = origin.z;
+            double[] zMid = new double[nz];
+            for (int z = 0; z < nz; z++) zMid[z] = midpoint(zs, z) - oz;
+            for (int x = 0; x < nx; x++) {
+                double dx = midpoint(xs, x) - ox;
+                double baseMx = px + dx * rxx;
+                double baseMy = py + dx * ux;
+                double baseMz = pz + dx * fx;
+                for (int y = 0; y < ny; y++) {
+                    double dy = midpoint(ys, y) - oy;
+                    double xyMx = baseMx + dy * rxy;
+                    double xyMy = baseMy + dy * uy;
+                    double xyMz = baseMz + dy * fy;
+                    for (int z = 0; z < nz; z++) {
+                        double dz = zMid[z];
+                        double mx = xyMx + dz * rxz;
+                        if (mx < minMx || mx >= maxMx) continue;
+                        double my = xyMy + dz * uz;
+                        if (my < minMy || my >= maxMy) continue;
+                        double mz = xyMz + dz * fz;
+                        if (mz >= minMz && mz < maxMz) voxels.fill(x, y, z);
                     }
                 }
             }
@@ -139,7 +221,8 @@ public final class CoilgunHitbox {
         }
 
         private static double[] grid(double center, double radius) {
-            int steps = Math.max(1, (int) Math.ceil(radius * 16));
+            // 1/8 格体素分辨率：较 1/16 格减少 8 倍体素遍历，仍足够精确覆盖玩家/实体碰撞与单测采样。
+            int steps = Math.max(1, (int) Math.ceil(radius * 8));
             double[] values = new double[steps + 1];
             for (int i = 0; i <= steps; i++) values[i] = center - radius + 2 * radius * i / steps;
             return values;

@@ -16,30 +16,90 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.level.ChunkEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Queue;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static com.opamb.barotrauma.world.MineralType.Zone.ABYSS;
 import static com.opamb.barotrauma.world.MineralType.Zone.CAVE;
 import static com.opamb.barotrauma.world.MineralType.Zone.PASSAGE;
 
 /** Places the campaign round's resources on the exposed faces of the generated terrain. */
+@Mod.EventBusSubscriber(modid = BarotraumaMod.MOD_ID)
 public final class MineralVeins {
     private static final int DOCK_CLEARANCE = 32;
     private static final int MAX_SURFACE_CHOICES = 24;
     private static final double[] ADDITIONAL_CLUSTER_WEIGHTS = {0, 5, 2.5, 1, 0};
 
+    /** 延迟到区块真正加载后再落块的待刷新区块队列，避免起航时在主线程同步生成整条航线的未加载区块。 */
+    private static final Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, Queue<Long>> READY_CHUNKS =
+            new ConcurrentHashMap<>();
+
     private MineralVeins() {}
+
+    @SubscribeEvent
+    public static void onChunkLoad(ChunkEvent.Load event) {
+        if (!(event.getLevel() instanceof ServerLevel server)
+                || !ModDimensions.THE_DEEP.equals(server.dimension())) {
+            return;
+        }
+        ChunkPos chunkPos = event.getChunk().getPos();
+        long key = chunkPos.toLong();
+        Deposits deposits = Deposits.get(server);
+        if (deposits.hasPendingChunk(key)) {
+            READY_CHUNKS.computeIfAbsent(server.dimension(), k -> new ConcurrentLinkedQueue<>()).add(key);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLevelTick(TickEvent.LevelTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || !(event.level instanceof ServerLevel server)) {
+            return;
+        }
+        Queue<Long> queue = READY_CHUNKS.get(server.dimension());
+        if (queue == null || queue.isEmpty()) {
+            return;
+        }
+        Deposits deposits = Deposits.get(server);
+        int budget = 16;
+        while (budget-- > 0) {
+            Long chunkKey = queue.poll();
+            if (chunkKey == null) {
+                break;
+            }
+            int cx = ChunkPos.getX(chunkKey);
+            int cz = ChunkPos.getZ(chunkKey);
+            if (!server.hasChunk(cx, cz)) {
+                continue;
+            }
+            deposits.flushChunk(server, chunkKey);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        READY_CHUNKS.clear();
+    }
 
     public record Objective(MineralType mineral, Vec3 position) {}
 
@@ -69,7 +129,7 @@ public final class MineralVeins {
         Set<Integer> ids = mining.stream().map(m -> m.id).collect(java.util.stream.Collectors.toSet());
         return clusters.stream().filter(cluster -> ids.contains(cluster.missionId()))
                 .filter(cluster -> cluster.blocks().stream().anyMatch(pos -> {
-                    if (!level.hasChunkAt(pos)) return true;
+                    if (!level.hasChunkAt(pos) || deposits.isPendingPlacement(pos)) return true;
                     var block = level.getBlockState(pos);
                     return block.is(ModBlocks.MINERAL_DEPOSIT.get()) && block.getValue(MineralDepositBlock.TYPE) == cluster.mineral();
                 }))
@@ -110,7 +170,7 @@ public final class MineralVeins {
         Deposits deposits = Deposits.get(level);
         String connection = Integer.toString(route.anchorX());
         deposits.clearRoute(level, connection);
-        Generation generation = new Generation(level, route, start, terrain, terrainSeed);
+        Generation generation = new Generation(level, route, start, terrain, terrainSeed, deposits);
         generation.placeAmbient(path);
         Set<BlockPos> missionPositions = new LinkedHashSet<>(generation.placed);
         generation.placeMissions(path, booked);
@@ -119,6 +179,7 @@ public final class MineralVeins {
         deposits.put(connection, generation.placed);
         deposits.put("mission:" + connection, missionOnly);
         deposits.putClusters(connection, generation.missionClusters);
+        deposits.syncPending();
         BarotraumaMod.LOGGER.info("[mining] 航线 {} 放置 {} 个矿物标本", route.anchorX(), generation.placed.size());
     }
 
@@ -162,20 +223,42 @@ public final class MineralVeins {
         final DockingBay.Site start;
         final RouteTerrain terrain;
         final long terrainSeed;
+        final Deposits deposits;
         final LevelParams.Content config;
         final Random random;
         final Set<BlockPos> placed = new LinkedHashSet<>();
         final List<MissionCluster> missionClusters = new ArrayList<>();
+        final Map<Long, RouteTerrain.Column> columnCache = new HashMap<>();
 
         Generation(ServerLevel level, MissionInstance.RouteLevel route, DockingBay.Site start,
-                   RouteTerrain terrain, long terrainSeed) {
+                   RouteTerrain terrain, long terrainSeed, Deposits deposits) {
             this.level = level;
             this.route = route;
             this.start = start;
             this.terrain = terrain;
             this.terrainSeed = terrainSeed;
+            this.deposits = deposits;
             this.config = route.type().params().content();
             this.random = new Random(route.seed());
+        }
+
+        private RouteTerrain.Column columnAt(int x, int z) {
+            long key = (((long) x) << 32) | (z & 0xFFFFFFFFL);
+            if (columnCache.containsKey(key)) {
+                return columnCache.get(key);
+            }
+            RouteTerrain.Column col = terrain.column(terrainSeed, x, z, true);
+            columnCache.put(key, col);
+            return col;
+        }
+
+        private boolean predictedAir(BlockPos pos) {
+            RouteTerrain.Column col = columnAt(pos.getX(), pos.getZ());
+            if (col == null) {
+                return false;
+            }
+            int y = pos.getY();
+            return y > col.floor() && y < col.ceiling() && !col.hasRockAt(y);
         }
 
         void placeAmbient(RoutePath path) {
@@ -359,7 +442,7 @@ public final class MineralVeins {
                     int x = center.getX() + dx * step;
                     int z = center.getZ() + dz * step;
                     if (nearDock(x, z)) continue;
-                    RouteTerrain.Column col = terrain.column(terrainSeed, x, z, true);
+                    RouteTerrain.Column col = columnAt(x, z);
                     if (col == null || col.ceiling() - col.floor() < 3) continue;
                     faces.add(new Surface(new BlockPos(x, col.floor() + 1, z), Direction.UP));
                     if (point.zone() == ABYSS) continue;
@@ -406,13 +489,24 @@ public final class MineralVeins {
 
         boolean available(Surface face) {
             BlockPos air = face.air();
-            if (placed.contains(air) || nearDock(air.getX(), air.getZ()) || level.isOutsideBuildHeight(air)) {
+            BlockPos rockPos = face.rock();
+            if (placed.contains(air) || nearDock(air.getX(), air.getZ())
+                    || level.isOutsideBuildHeight(air) || level.isOutsideBuildHeight(rockPos)) {
                 return false;
             }
-            if (!level.getBlockState(air).isAir()) return false;
-            BlockState rock = level.getBlockState(face.rock());
-            return rock.is(Blocks.STONE) || rock.is(Blocks.DEEPSLATE)
-                    || rock.is(Blocks.TUFF) || rock.is(Blocks.PACKED_ICE);
+            // 未加载区块用确定性地形数学公式判定，绝不在起航时主线程同步生成整条航线区块。
+            boolean airOpen = level.hasChunkAt(air)
+                    ? level.getBlockState(air).isAir()
+                    : predictedAir(air);
+            if (!airOpen) {
+                return false;
+            }
+            if (level.hasChunkAt(rockPos)) {
+                BlockState rock = level.getBlockState(rockPos);
+                return rock.is(Blocks.STONE) || rock.is(Blocks.DEEPSLATE)
+                        || rock.is(Blocks.TUFF) || rock.is(Blocks.PACKED_ICE);
+            }
+            return !predictedAir(rockPos);
         }
 
         int place(List<Surface> edge, MineralType mineral, int limit) {
@@ -421,8 +515,15 @@ public final class MineralVeins {
             int placedCount = 0;
             for (Surface face : edge) {
                 if (placedCount >= limit) break;
-                if (level.setBlock(face.air(), state, 3)) {
-                    placed.add(face.air());
+                BlockPos air = face.air();
+                if (level.hasChunkAt(air)) {
+                    if (level.setBlock(air, state, 3)) {
+                        placed.add(air);
+                        placedCount++;
+                    }
+                } else {
+                    deposits.queuePlacement(air, mineral);
+                    placed.add(air);
                     placedCount++;
                 }
             }
@@ -492,7 +593,12 @@ public final class MineralVeins {
     }
 
     static final class Deposits extends SavedData {
+        private static final String KEY_PENDING_PLACE = "pending_place";
+        private static final String KEY_PENDING_REMOVE = "pending_remove";
+
         private final CompoundTag routes;
+        private final Map<Long, Map<BlockPos, MineralType>> pendingPlaceByChunk = new HashMap<>();
+        private final Map<Long, Set<BlockPos>> pendingRemoveByChunk = new HashMap<>();
 
         Deposits() {
             this(new CompoundTag());
@@ -500,6 +606,205 @@ public final class MineralVeins {
 
         Deposits(CompoundTag saved) {
             routes = saved.copy();
+            rebuildPendingIndex();
+        }
+
+        private void rebuildPendingIndex() {
+            pendingPlaceByChunk.clear();
+            pendingRemoveByChunk.clear();
+            ListTag placeList = routes.getList(KEY_PENDING_PLACE, Tag.TAG_COMPOUND);
+            for (int i = 0; i < placeList.size(); i++) {
+                CompoundTag tag = placeList.getCompound(i);
+                BlockPos pos = BlockPos.of(tag.getLong("pos"));
+                MineralType mineral = MineralType.byItemId("barotrauma:" + tag.getString("mineral"));
+                if (mineral != null) {
+                    long ck = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
+                    pendingPlaceByChunk.computeIfAbsent(ck, k -> new HashMap<>()).put(pos, mineral);
+                }
+            }
+            for (long packed : routes.getLongArray(KEY_PENDING_REMOVE)) {
+                BlockPos pos = BlockPos.of(packed);
+                long ck = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
+                pendingRemoveByChunk.computeIfAbsent(ck, k -> new LinkedHashSet<>()).add(pos);
+            }
+        }
+
+        private void syncPendingToTag() {
+            ListTag placeList = new ListTag();
+            for (Map<BlockPos, MineralType> entries : pendingPlaceByChunk.values()) {
+                for (Map.Entry<BlockPos, MineralType> entry : entries.entrySet()) {
+                    CompoundTag tag = new CompoundTag();
+                    tag.putLong("pos", entry.getKey().asLong());
+                    tag.putString("mineral", entry.getValue().getSerializedName());
+                    placeList.add(tag);
+                }
+            }
+            if (placeList.isEmpty()) {
+                routes.remove(KEY_PENDING_PLACE);
+            } else {
+                routes.put(KEY_PENDING_PLACE, placeList);
+            }
+            int removeCount = 0;
+            for (Set<BlockPos> set : pendingRemoveByChunk.values()) {
+                removeCount += set.size();
+            }
+            if (removeCount == 0) {
+                routes.remove(KEY_PENDING_REMOVE);
+            } else {
+                long[] arr = new long[removeCount];
+                int idx = 0;
+                for (Set<BlockPos> set : pendingRemoveByChunk.values()) {
+                    for (BlockPos pos : set) {
+                        arr[idx++] = pos.asLong();
+                    }
+                }
+                routes.putLongArray(KEY_PENDING_REMOVE, arr);
+            }
+            setDirty();
+        }
+
+        void queuePlacement(BlockPos pos, MineralType mineral) {
+            BlockPos immutable = pos.immutable();
+            long ck = ChunkPos.asLong(immutable.getX() >> 4, immutable.getZ() >> 4);
+            // 保留同一位置的待删除记录：flushChunk 会先移除旧矿床再落新矿种，避免旧矿占格导致新矿丢失。
+            pendingPlaceByChunk.computeIfAbsent(ck, k -> new HashMap<>()).put(immutable, mineral);
+        }
+
+        void syncPending() {
+            syncPendingToTag();
+        }
+
+        boolean hasPendingChunk(long chunkKey) {
+            return pendingPlaceByChunk.containsKey(chunkKey) || pendingRemoveByChunk.containsKey(chunkKey);
+        }
+
+        boolean isPendingPlacement(BlockPos pos) {
+            long ck = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
+            Map<BlockPos, MineralType> entries = pendingPlaceByChunk.get(ck);
+            return entries != null && entries.containsKey(pos);
+        }
+
+        void flushChunk(ServerLevel level, long chunkKey) {
+            boolean changed = false;
+            Set<BlockPos> removes = pendingRemoveByChunk.remove(chunkKey);
+            if (removes != null) {
+                changed = true;
+                for (BlockPos pos : removes) {
+                    if (level.hasChunkAt(pos) && level.getBlockState(pos).is(ModBlocks.MINERAL_DEPOSIT.get())) {
+                        level.removeBlock(pos, false);
+                    }
+                }
+            }
+            Map<BlockPos, MineralType> placements = pendingPlaceByChunk.remove(chunkKey);
+            if (placements != null) {
+                changed = true;
+                for (Map.Entry<BlockPos, MineralType> entry : placements.entrySet()) {
+                    BlockPos pos = entry.getKey();
+                    if (!level.hasChunkAt(pos)) {
+                        continue;
+                    }
+                    BlockPos target = pos;
+                    if (!level.getBlockState(pos).isAir()) {
+                        // 预测格已被玩家方块占用：绝不覆盖玩家建筑，在邻近有效暴露岩面补放并同步更新任务簇坐标。
+                        target = findFallbackSurface(level, pos);
+                        if (target == null) {
+                            continue;
+                        }
+                    }
+                    BlockState state = ModBlocks.MINERAL_DEPOSIT.get().defaultBlockState()
+                            .setValue(MineralDepositBlock.TYPE, entry.getValue());
+                    if (level.setBlock(target, state, 3) && !target.equals(pos)) {
+                        relocateRecordedPos(pos, target);
+                    }
+                }
+            }
+            if (changed) {
+                syncPendingToTag();
+            }
+        }
+
+        private static BlockPos findFallbackSurface(ServerLevel level, BlockPos origin) {
+            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+            BlockPos.MutableBlockPos neighbor = new BlockPos.MutableBlockPos();
+            Direction[] dirs = Direction.values();
+            for (int r = 1; r <= 6; r++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    for (int dy = -r; dy <= r; dy++) {
+                        for (int dz = -r; dz <= r; dz++) {
+                            if (Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))) != r) {
+                                continue;
+                            }
+                            int x = origin.getX() + dx;
+                            int y = origin.getY() + dy;
+                            int z = origin.getZ() + dz;
+                            cursor.set(x, y, z);
+                            if (level.isOutsideBuildHeight(cursor) || !level.hasChunkAt(cursor)) {
+                                continue;
+                            }
+                            if (!level.getBlockState(cursor).isAir()) {
+                                continue;
+                            }
+                            for (Direction dir : dirs) {
+                                neighbor.setWithOffset(cursor, dir);
+                                if (!level.hasChunkAt(neighbor)) {
+                                    continue;
+                                }
+                                BlockState rock = level.getBlockState(neighbor);
+                                if (rock.is(Blocks.STONE) || rock.is(Blocks.DEEPSLATE)
+                                        || rock.is(Blocks.TUFF) || rock.is(Blocks.PACKED_ICE)) {
+                                    return cursor.immutable();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        private void relocateRecordedPos(BlockPos oldPos, BlockPos newPos) {
+            long oldPacked = oldPos.asLong();
+            long newPacked = newPos.asLong();
+            boolean dirty = false;
+            for (String key : routes.getAllKeys()) {
+                if (KEY_PENDING_PLACE.equals(key) || KEY_PENDING_REMOVE.equals(key)) {
+                    continue;
+                }
+                if (key.startsWith("clusters:") && routes.contains(key, Tag.TAG_LIST)) {
+                    ListTag list = routes.getList(key, Tag.TAG_COMPOUND);
+                    for (int i = 0; i < list.size(); i++) {
+                        CompoundTag tag = list.getCompound(i);
+                        long[] arr = tag.getLongArray("blocks");
+                        boolean replaced = false;
+                        for (int j = 0; j < arr.length; j++) {
+                            if (arr[j] == oldPacked) {
+                                arr[j] = newPacked;
+                                replaced = true;
+                            }
+                        }
+                        if (replaced) {
+                            tag.putLongArray("blocks", arr);
+                            dirty = true;
+                        }
+                    }
+                } else if (routes.contains(key, Tag.TAG_LONG_ARRAY)) {
+                    long[] arr = routes.getLongArray(key);
+                    boolean replaced = false;
+                    for (int j = 0; j < arr.length; j++) {
+                        if (arr[j] == oldPacked) {
+                            arr[j] = newPacked;
+                            replaced = true;
+                        }
+                    }
+                    if (replaced) {
+                        routes.putLongArray(key, arr);
+                        dirty = true;
+                    }
+                }
+            }
+            if (dirty) {
+                setDirty();
+            }
         }
 
         static Deposits get(ServerLevel level) {
@@ -549,10 +854,26 @@ public final class MineralVeins {
         }
 
         void clearRoute(ServerLevel level, String key) {
+            boolean pendingChanged = false;
             for (BlockPos pos : positions(key)) {
-                if (level.getBlockState(pos).is(ModBlocks.MINERAL_DEPOSIT.get())) {
-                    level.removeBlock(pos, false);
+                long ck = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
+                Map<BlockPos, MineralType> queued = pendingPlaceByChunk.get(ck);
+                if (queued != null && queued.remove(pos) != null) {
+                    if (queued.isEmpty()) pendingPlaceByChunk.remove(ck);
+                    pendingChanged = true;
+                    continue;
                 }
+                if (level.hasChunkAt(pos)) {
+                    if (level.getBlockState(pos).is(ModBlocks.MINERAL_DEPOSIT.get())) {
+                        level.removeBlock(pos, false);
+                    }
+                } else {
+                    pendingRemoveByChunk.computeIfAbsent(ck, k -> new LinkedHashSet<>()).add(pos);
+                    pendingChanged = true;
+                }
+            }
+            if (pendingChanged) {
+                syncPendingToTag();
             }
         }
 

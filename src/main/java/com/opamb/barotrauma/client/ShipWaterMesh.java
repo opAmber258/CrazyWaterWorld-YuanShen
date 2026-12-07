@@ -16,6 +16,8 @@ final class ShipWaterMesh {
     private static final float MAX_WAVE = 0.065F;
     private static final float WAVE_STEP = 1.0F / 60.0F;
     private static final float IMPULSE_INTERVAL = 0.14F;
+    /** 边连通性在同高度格段内每 6 帧刷新一次，避免高帧率下每帧对全船湿列反复查方块状态。 */
+    private static final int EDGE_CHECK_INTERVAL = 6;
 
     // 角点从西北开始，沿顶面外法线方向排序。边顺序为东、南、西、北。
     private static final int[] CORNER_X = {0, 0, 1, 1};
@@ -90,6 +92,10 @@ final class ShipWaterMesh {
     private static final class Span {
         final Span[] links = new Span[4];
         final Corner[] corners = {new Corner(), new Corner(), new Corner(), new Corner()};
+        final int[] cachedLowBucket = {Integer.MIN_VALUE, Integer.MIN_VALUE};
+        final int[] cachedHighBucket = {Integer.MIN_VALUE, Integer.MIN_VALUE};
+        final int[] cachedCheckFrame = {-100, -100};
+        final boolean[] cachedOpen = new boolean[2];
         float bottom;
         float top;
         float ceiling;
@@ -175,8 +181,8 @@ final class ShipWaterMesh {
             }
         }
         for (Column column : columns.values()) {
-            link(column, 0, opening);
-            link(column, 1, opening);
+            link(column, 0, opening, frame, dt > 0.0F);
+            link(column, 1, opening, frame, dt > 0.0F);
         }
         waveTime += dt;
         while (waveTime >= WAVE_STEP) {
@@ -265,7 +271,7 @@ final class ShipWaterMesh {
         return ((long) x << 32) | (z & 0xffffffffL);
     }
 
-    private static void link(Column column, int edge, Opening opening) {
+    private static void link(Column column, int edge, Opening opening, int frame, boolean allowCache) {
         Column neighbor = column.neighbors[edge];
         if (neighbor == null) {
             return;
@@ -279,11 +285,27 @@ final class ShipWaterMesh {
                 float high = Math.max(a.top, b.top);
                 if (b.links[opposite] == null && high - low <= JOIN_HEIGHT
                         && low > Math.max(a.bottom, b.bottom) + EPSILON
-                        && high <= Math.min(a.ceiling, b.ceiling)
-                        && opening.connects(column.x, column.z, neighbor.x, neighbor.z, low, high)) {
-                    a.links[edge] = b;
-                    b.links[opposite] = a;
-                    break;
+                        && high <= Math.min(a.ceiling, b.ceiling)) {
+                    int lowBucket = (int) Math.floor(low - 1.0E-4F);
+                    int highBucket = (int) Math.floor(high - 1.0E-4F);
+                    boolean open;
+                    if (allowCache
+                            && a.cachedLowBucket[edge] == lowBucket
+                            && a.cachedHighBucket[edge] == highBucket
+                            && frame - a.cachedCheckFrame[edge] < EDGE_CHECK_INTERVAL) {
+                        open = a.cachedOpen[edge];
+                    } else {
+                        open = opening.connects(column.x, column.z, neighbor.x, neighbor.z, low, high);
+                        a.cachedLowBucket[edge] = lowBucket;
+                        a.cachedHighBucket[edge] = highBucket;
+                        a.cachedCheckFrame[edge] = frame;
+                        a.cachedOpen[edge] = open;
+                    }
+                    if (open) {
+                        a.links[edge] = b;
+                        b.links[opposite] = a;
+                        break;
+                    }
                 }
             }
         }

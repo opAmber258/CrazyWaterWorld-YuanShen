@@ -46,6 +46,13 @@ public final class UnderwaterEffects {
     }
 
     @SubscribeEvent
+    public static void onLogout(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        particleLevel = null;
+        lastSubmerged = false;
+        lastEntryBubbles = 0L;
+    }
+
+    @SubscribeEvent
     public static void onFogColor(ViewportEvent.ComputeFogColor event) {
         if (DeepBrightnessDebug.hidesWaterAndFog()) {
             return;

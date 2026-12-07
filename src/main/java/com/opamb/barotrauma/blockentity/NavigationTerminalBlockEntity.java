@@ -43,7 +43,7 @@ public class NavigationTerminalBlockEntity extends ShipCoreBlockEntity implement
     public static void clientTick(Level level, BlockPos pos, BlockState state,
                                   NavigationTerminalBlockEntity be) {
         long now = level.getGameTime();
-        if (now - be.lastScan < SCAN_INTERVAL) {
+        if (be.lastScan != Long.MIN_VALUE && now - be.lastScan < SCAN_INTERVAL) {
             return;
         }
         be.lastScan = now;

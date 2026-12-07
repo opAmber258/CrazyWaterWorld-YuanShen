@@ -399,10 +399,26 @@ public final class TurretClient {
         return new CameraAngles(aimYaw + shipYaw, aimPitch);
     }
 
+    private static long cachedCoilgunImpactTick = Long.MIN_VALUE;
+    private static float cachedCoilgunImpactYaw = Float.NaN;
+    private static float cachedCoilgunImpactPitch = Float.NaN;
+    private static Vec3 cachedCoilgunImpact;
+
+    private static long cachedPredictedImpactTick = Long.MIN_VALUE;
+    private static float cachedPredictedImpactYaw = Float.NaN;
+    private static float cachedPredictedImpactPitch = Float.NaN;
+    private static ImpactPrediction cachedPredictedImpact;
+
     @Nullable
     public static Vec3 coilgunImpact() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || activePos == null) return null;
+        long tick = mc.level.getGameTime();
+        if (tick == cachedCoilgunImpactTick
+                && actualYaw == cachedCoilgunImpactYaw
+                && actualPitch == cachedCoilgunImpactPitch) {
+            return cachedCoilgunImpact;
+        }
         Vec3 muzzle = TurretBlockEntity.muzzlePosition(mc.level.getBlockState(activePos), activePos,
                 actualYaw, actualPitch);
         Vec3 origin = VsClientTurret.toWorld(mc.level, activePos, muzzle);
@@ -410,12 +426,17 @@ public final class TurretClient {
         Vec3 end = origin.add(direction.scale(CoilgunBolt.RANGE));
         var hit = mc.level.clip(new ClipContext(origin, end, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, mc.player));
+        Vec3 result = hit.getLocation();
         if (hit.getType() == HitResult.Type.BLOCK) {
             Vec3 raw = hit.getLocation();
             Vec3 world = VsClientTurret.toWorld(mc.level, hit.getBlockPos(), raw);
-            if (world.distanceToSqr(origin) < raw.distanceToSqr(origin)) return world;
+            if (world.distanceToSqr(origin) < raw.distanceToSqr(origin)) result = world;
         }
-        return hit.getLocation();
+        cachedCoilgunImpactTick = tick;
+        cachedCoilgunImpactYaw = actualYaw;
+        cachedCoilgunImpactPitch = actualPitch;
+        cachedCoilgunImpact = result;
+        return result;
     }
 
     private static float clampAimYaw(float yaw) {
@@ -1248,12 +1269,27 @@ public final class TurretClient {
         if (!active) {
             return null;
         }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return null;
+        }
+        long tick = mc.level.getGameTime();
+        if (tick == cachedPredictedImpactTick
+                && aimYaw == cachedPredictedImpactYaw
+                && aimPitch == cachedPredictedImpactPitch) {
+            return cachedPredictedImpact;
+        }
         Vec3 direction = aimDirection();
         Vec3 origin = turretMuzzle(direction);
         if (origin == null) {
             return null;
         }
-        return raycastImpact(origin, direction);
+        ImpactPrediction result = raycastImpact(origin, direction);
+        cachedPredictedImpactTick = tick;
+        cachedPredictedImpactYaw = aimYaw;
+        cachedPredictedImpactPitch = aimPitch;
+        cachedPredictedImpact = result;
+        return result;
     }
 
     /** 从给定起点沿方向做射线：最近实体优先，其次方块；都没中则取最大射程端点。 */
@@ -1481,6 +1517,10 @@ public final class TurretClient {
         deactivate(false);
         awaitingExit.clear();
         blockHeldUse = false;
+        cachedCoilgunImpactTick = Long.MIN_VALUE;
+        cachedCoilgunImpact = null;
+        cachedPredictedImpactTick = Long.MIN_VALUE;
+        cachedPredictedImpact = null;
     }
 
     /** 瞄准缩放：FOV 按 aimBlend 平滑收拢，松开右键再平滑恢复。 */

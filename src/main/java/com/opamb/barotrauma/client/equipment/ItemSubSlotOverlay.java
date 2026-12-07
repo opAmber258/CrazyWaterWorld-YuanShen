@@ -59,6 +59,12 @@ public final class ItemSubSlotOverlay {
     private ItemSubSlotOverlay() {
     }
 
+    public static void clearPinned() {
+        pinnedMenu = null;
+        pinnedScreen = null;
+        reset();
+    }
+
     public static void render(GuiGraphics graphics, AbstractContainerMenu menu, int left, int top,
                               int mouseX, int mouseY) {
         long now = Util.getMillis();

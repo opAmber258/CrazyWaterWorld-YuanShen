@@ -27,6 +27,8 @@ public abstract class ShaderUniformMixin {
     /** -2 = 还没查过；-1 = 该 shader 没有 Kaleido uniform；其它 = location。 */
     @Unique
     private int barotrauma$kaleidoLocation = -2;
+    @Unique
+    private float barotrauma$lastKaleido = Float.NaN;
 
     @Inject(method = "apply", at = @At("TAIL"))
     private void barotrauma$setKaleido(CallbackInfo ci) {
@@ -39,7 +41,11 @@ public abstract class ShaderUniformMixin {
             barotrauma$kaleidoLocation = GL20.glGetUniformLocation(program, "Kaleido");
         }
         if (barotrauma$kaleidoLocation != -1) {
-            GL20.glUniform1f(barotrauma$kaleidoLocation, CthulhuGazeClient.kaleidoAmount());
+            float value = CthulhuGazeClient.kaleidoAmount();
+            if (value != barotrauma$lastKaleido) {
+                barotrauma$lastKaleido = value;
+                GL20.glUniform1f(barotrauma$kaleidoLocation, value);
+            }
         }
     }
 }

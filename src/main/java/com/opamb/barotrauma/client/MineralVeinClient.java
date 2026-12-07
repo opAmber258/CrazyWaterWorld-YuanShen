@@ -83,7 +83,7 @@ public final class MineralVeinClient {
         }
         long now = gameTime();
         if (now != Long.MIN_VALUE && lastUpdate != Long.MIN_VALUE
-                && now - lastUpdate > 6L) {
+                && (now < lastUpdate || now - lastUpdate > 6L)) {
             current = null;
             progress = 0.0F;
             lastUpdate = Long.MIN_VALUE;

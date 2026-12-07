@@ -55,15 +55,17 @@ public final class ShipyardGhostRenderer {
 
     @SubscribeEvent
     public static void onRenderStage(RenderLevelStageEvent event) {
+        boolean inEditor = ShipyardClient.editorActive();
+        boolean inFirstPerson = ShipyardClient.firstPersonActive();
+        if (!inEditor && !inFirstPerson) {
+            return;
+        }
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS
                 || event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             ShipyardClient.setCameraMatrices(new Matrix4f(event.getPoseStack().last().pose()),
                     new Matrix4f(event.getProjectionMatrix()), event.getCamera().getPosition());
         }
-        boolean inEditor = ShipyardClient.editorActive();
-        boolean inFirstPerson = ShipyardClient.firstPersonActive();
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS
-                || (!inEditor && !inFirstPerson)) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -252,10 +254,14 @@ public final class ShipyardGhostRenderer {
 
         VertexConsumer diagLines = buffers.getBuffer(RenderType.lines());
         for (BlockPos pos : disconnected) {
-            drawWireCube(pose, diagLines, camera, pos, 0.015D, 1.0F, 0.22F, 0.22F, 0.90F);
+            if (camera.distanceToSqr(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) <= maxDistSq) {
+                drawWireCube(pose, diagLines, camera, pos, 0.015D, 1.0F, 0.22F, 0.22F, 0.90F);
+            }
         }
         for (BlockPos pos : leaks) {
-            drawWireCube(pose, diagLines, camera, pos, -0.02D, 1.0F, 0.85F, 0.20F, 0.75F);
+            if (camera.distanceToSqr(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) <= maxDistSq) {
+                drawWireCube(pose, diagLines, camera, pos, -0.02D, 1.0F, 0.85F, 0.20F, 0.75F);
+            }
         }
         buffers.endBatch(RenderType.lines());
     }
@@ -296,13 +302,20 @@ public final class ShipyardGhostRenderer {
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableCull();
+        double maxDistSq = 128.0D * 128.0D;
         for (BlockPos p : ballast) {
+            if (camera.distanceToSqr(p.getX() + 0.5D, p.getY() + 0.5D, p.getZ() + 0.5D) > maxDistSq) {
+                continue;
+            }
             drawBox(vertices, matrix, camera,
                     p.getX() + 0.04F, p.getY() + 0.04F, p.getZ() + 0.04F,
                     p.getX() + 0.96F, p.getY() + 0.75F, p.getZ() + 0.96F,
                     0.20F, 0.62F, 1.00F, 0.42F);
         }
         for (BlockPos p : dry) {
+            if (camera.distanceToSqr(p.getX() + 0.5D, p.getY() + 0.5D, p.getZ() + 0.5D) > maxDistSq) {
+                continue;
+            }
             drawBox(vertices, matrix, camera,
                     p.getX() + 0.06F, p.getY() + 0.04F, p.getZ() + 0.06F,
                     p.getX() + 0.94F, p.getY() + 0.65F, p.getZ() + 0.94F,
@@ -383,19 +396,35 @@ public final class ShipyardGhostRenderer {
                         wired.add(link.from());
                     }
                 }
-                int scanned = 0;
-                for (BlockPos p : BlockPos.betweenClosed(status.minPos(), status.maxPos())) {
-                    if (++scanned > 16_384) {
-                        break;
-                    }
-                    if (!mc.level.hasChunkAt(p)) {
-                        continue;
-                    }
-                    if (mc.level.getBlockEntity(p) instanceof com.opamb.barotrauma.ship.PowerConsumer
-                            && !wired.contains(p)) {
-                        CACHED_UNWIRED_CONSUMERS.add(p.immutable());
-                        if (CACHED_UNWIRED_CONSUMERS.size() >= 48) {
-                            break;
+                BlockPos min = status.minPos();
+                BlockPos max = status.maxPos();
+                int minCx = min.getX() >> 4;
+                int maxCx = max.getX() >> 4;
+                int minCz = min.getZ() >> 4;
+                int maxCz = max.getZ() >> 4;
+                outer:
+                for (int cx = minCx; cx <= maxCx; cx++) {
+                    for (int cz = minCz; cz <= maxCz; cz++) {
+                        if (!mc.level.hasChunk(cx, cz)) {
+                            continue;
+                        }
+                        var chunk = mc.level.getChunk(cx, cz);
+                        for (var be : chunk.getBlockEntities().values()) {
+                            if (!(be instanceof com.opamb.barotrauma.ship.PowerConsumer)) {
+                                continue;
+                            }
+                            BlockPos p = be.getBlockPos();
+                            if (p.getX() < min.getX() || p.getX() > max.getX()
+                                    || p.getY() < min.getY() || p.getY() > max.getY()
+                                    || p.getZ() < min.getZ() || p.getZ() > max.getZ()) {
+                                continue;
+                            }
+                            if (!wired.contains(p)) {
+                                CACHED_UNWIRED_CONSUMERS.add(p.immutable());
+                                if (CACHED_UNWIRED_CONSUMERS.size() >= 48) {
+                                    break outer;
+                                }
+                            }
                         }
                     }
                 }

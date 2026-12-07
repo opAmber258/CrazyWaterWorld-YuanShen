@@ -372,7 +372,12 @@ public final class ShipWaterRenderer {
     }
 
     static ClientShip findClientShip(ClientLevel level, long shipId) {
-        for (Ship candidate : org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(level).getAllShips()) {
+        var world = org.valkyrienskies.mod.common.VSGameUtilsKt.getShipObjectWorld(level);
+        ClientShip loaded = world.getLoadedShips().getById(shipId);
+        if (loaded != null) {
+            return loaded;
+        }
+        for (Ship candidate : world.getAllShips()) {
             if (candidate.getId() == shipId && candidate instanceof ClientShip client) {
                 return client;
             }
@@ -433,9 +438,12 @@ public final class ShipWaterRenderer {
         boolean eyeWet = wetColumns > 0 && cameraInWater(level, toCamera, packetToShipyard, cameraPos);
         boolean eyeInSea = !eyeWet && UnderwaterEffects.isOpenOcean(level, cameraPos);
         boolean drawPool = wetColumns > 0 && (poolInView || eyeWet);
-        ShipWaterFlowMesh flows = new ShipWaterFlowMesh(waterMesh, data.streams(), sideFlows, seconds,
-                mouth -> hatchLongAxis(level, packetToShipyard, mouth));
-        ShipWaterMaterial.Result surface = drawPool || flows.hasPaths() || eyeInSea
+        // 船和流路全在视锥外时，跳过构建 ShipWaterFlowMesh，避免仍然触发全屏 FBO 抓帧并用过期 waterMesh 渲染水流。
+        ShipWaterFlowMesh flows = flowsVisible && (data.streams().length > 0 || sideFlows.length > 0)
+                ? new ShipWaterFlowMesh(waterMesh, data.streams(), sideFlows, seconds,
+                        mouth -> hatchLongAxis(level, packetToShipyard, mouth))
+                : null;
+        ShipWaterMaterial.Result surface = drawPool || (flows != null && flows.hasPaths()) || eyeInSea
                 ? ShipWaterMaterial.draw(drawPool ? waterMesh : null, flows, LEVEL_VIEW, LEVEL_PROJECTION,
                         toCamera, boxes[0], boxes[1], boxes[2], seconds, cameraPos, eyeWet, eyeInSea)
                 : new ShipWaterMaterial.Result(0, 0, false);

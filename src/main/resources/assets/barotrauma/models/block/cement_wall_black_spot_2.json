@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:block/cube_all",
   "textures": {
-    "all": "barotrauma:block/smooth_cement_wall_horizontal_1"
+    "all": "barotrauma:block/cement_wall_black_spot_2"
   }
 }

@@ -24,9 +24,9 @@
 - `ClientSetup.onRegisterKeyMappings` 接入标准改键。`WorldLabelClient` 保存原本是否抓住鼠标，按住时调用原版释放。点击、悬停使用同一次绘制的矩形。放手时丢弃标签，按原状态交回鼠标。菜单存在时使用原版菜单鼠标，按住键切入菜单后须先松手再重新触发标签。失焦清掉标签，切回时等旧按键释放。 `TurretMouseMixin` 在释放时清理待处理鼠标增量与平滑残量。
 - 用户批准 Alt 扫描使用 Minecraft 的交互距离。 `WorldInteractionTargets` 读取 Forge `IForgePlayer.getBlockReach()` 和 `getEntityReach()`，生存默认方块 **4.5 格**、实体 **3 格**，以眼睛到实际命中面或掉落物命中盒外沿测距。客户端按同一个属性范围扫描已加载区块与实体。阻挡由世界碰撞体决定，含关门和船壳。船坞中物件按物理船的姿态换算，渲染用当前插值姿态，服务端用权威姿态。
 - `WorldLabelLayout` 从屏幕上的实体投影向外分配独立可点击矩形。Minecraft 字体、半透明底、白或青文字及线条构成标签，悬停时另外画青色物件轮廓。同种仍分别存在的落地实体也有独立点击区，原作同坐标的例外在 Minecraft 中用实际合并的掉落堆呈现。保留世界梯子的运动攀爬入口。无对应玩法的遥控、连接柜共享命中等例外保持范围外。原作的穿墙特例不扩大三维标签权限。
-- `WorldLabelSelectPacket` 发送标签目标标识。服务端重新检查玩家可操作状态、已加载位置、方块类型、可见性和距离，并取当前的真实命中面。开柜、开设备、箱架取放复用对应方块的 `use`，落地拾取复用 `ItemPickupEvents.pickup`。隔墙或超距的请求由服务端拒绝。当前协议 **74**。
+- `WorldLabelSelectPacket` 发送标签目标标识。服务端重新检查玩家可操作状态、已加载位置、方块类型、可见性和距离，并取当前的真实命中面。开柜、开设备、箱架取放复用对应方块的 `use`，落地拾取复用 `ItemPickupEvents.pickup`。隔墙或超距的请求由服务端拒绝。当前协议 **75**。
 
-## 协议 73 生存客户端历史实测
+## 协议 74 生存客户端历史实测
 
 2026-12-06，改距离前用约 1.23 格的旧规则，在停泊儒艮存档副本以 1280 × 720、GUI 缩放 3 实测。测试探针负责定位、布置两个掉落实体、加临时灯，并以扫描码绑定模拟持续按住，驱动 Minecraft 的移动指针、鼠标按键和容器入口。另在同一生存客户端用 Windows 原生左 Alt 快按确认默认键进入及退出。日志记录测试角色在 `(-13.45,-76,-5.5)`，使用实际中型钢柜 `(-15,-76,-6)`。没有写入原战役存档。
 
@@ -37,11 +37,11 @@
 | 在世界直接放手；暂停时放手；模拟窗口失焦／回焦 | 世界回收鼠标并清掉标签。暂停菜单继续有鼠标，关闭后抓回。失焦清掉标签，未释放旧按键时回焦不重开，松手后能回收。 |
 | 独立无遮挡距离样本和隔墙样本 | 超过触及边界约 0.04 格的扳手无标签，墙后金属箱无标签，近处可见螺丝刀有标签。服务端拒绝两条直接选择请求，原物仍在世界。移除墙后同一个金属箱出现，远处扳手仍无标签。 |
 
-协议 73 在独立副本复跑 21 项快捷断言，全部通过。复跑另覆盖按住期间隐藏 HUD，标签退出并交回视角控制。
+协议 74 在独立副本复跑 21 项快捷断言，全部通过。复跑另覆盖按住期间隐藏 HUD，标签退出并交回视角控制。
 
 [密集标签及实际悬停](../build/world-label-client/screenshots/02-dugong-hover-driver.png) · [松键后操作柜子槽位](../build/world-label-client/screenshots/03b-cabinet-after-release.png) · [关柜恢复第一人称](../build/world-label-client/screenshots/04-cabinet-return.png) · [墙在／距离不足](../build/world-label-client/screenshots/05-occlusion-and-range.png) · [移墙后的同场景](../build/world-label-client/screenshots/06-visible-after-wall-removed.png) · [客户端与集成服务端实测记录](../build/world-label-client-evidence.log)
 
-## 协议 74 距离复验
+## 协议 75 距离复验
 
 生存客户端使用原有儒艮存档副本复跑密集标签、指定工具拾取、钢柜开关和鼠标交接。另在独立平台布置边界目标。测试探针布置位置和按住时长，实际点击走客户端鼠标入口、标签请求及集成服务端处理。
 
@@ -55,9 +55,9 @@
 
 ## 自动测试
 
-JDK 17 执行 `./gradlew build --offline`。561 项 JUnit 通过，其中 4 项本轮用例覆盖密集标签的独立点击区域、GUI 边缘、眼睛到方块外沿，以及拾取地面物品时的高度差。发布用 JAR 包含世界标签与协议类。快捷场景探针和测试存档保留在本地构建目录。 [协议 74 构建日志](../build/world-label-reach-build.log)
+JDK 17 执行 `./gradlew build --offline`。561 项 JUnit 通过，其中 4 项本轮用例覆盖密集标签的独立点击区域、GUI 边缘、眼睛到方块外沿，以及拾取地面物品时的高度差。发布用 JAR 包含世界标签与协议类。快捷场景探针和测试存档保留在本地构建目录。 [协议 75 构建日志](../build/world-label-reach-build.log)
 
-协议 73 的 Forge 专用服 GameTest 共 39 项，29 项通过、10 项失败。用开工基线 `b9a6881` 的原始代码与资源复跑，失败用例完全一致，为锤头煞 8 项、靠泊 1 项、尸体与护甲持久化 1 项。 [协议 73 专用服](../build/world-label-gametest.log) · [基线专用服](../build/world-label-gametest-baseline.log)
+协议 74 的 Forge 专用服 GameTest 共 39 项，29 项通过、10 项失败。用开工基线 `b9a6881` 的原始代码与资源复跑，失败用例完全一致，为锤头煞 8 项、靠泊 1 项、尸体与护甲持久化 1 项。 [协议 74 专用服](../build/world-label-gametest.log) · [基线专用服](../build/world-label-gametest-baseline.log)
 
 ## 待人工验收
 

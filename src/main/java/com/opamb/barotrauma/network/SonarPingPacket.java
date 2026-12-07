@@ -31,6 +31,24 @@ import java.util.function.Supplier;
 public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode,
                               float aimX, float aimY, float aimZ, long lastPulse, int settingsRevision) {
 
+    /** 船壳点云弱引用缓存：ShipGeometry 不变且锚点不变时直接复用，避免每次轮询重算 4096 格。 */
+    private record CachedHullPoints(BlockPos origin, int[] points) {}
+    private static final java.util.Map<Set<BlockPos>, CachedHullPoints> HULL_POINTS_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    private static int[] cachedHullPoints(Set<BlockPos> hull, BlockPos origin) {
+        if (hull == null || origin == null) {
+            return new int[0];
+        }
+        CachedHullPoints cached = HULL_POINTS_CACHE.get(hull);
+        if (cached != null && cached.origin().equals(origin)) {
+            return cached.points();
+        }
+        int[] computed = SonarScan.hullPoints(hull, origin);
+        HULL_POINTS_CACHE.put(hull, new CachedHullPoints(origin.immutable(), computed));
+        return computed;
+    }
+
     public void encode(FriendlyByteBuf buf) {
         buf.writeBlockPos(sonarPos);
         buf.writeVarInt(menuId);
@@ -143,7 +161,7 @@ public record SonarPingPacket(BlockPos sonarPos, int menuId, int range, int mode
                 headingZ = ship == null ? 0 : ship.throttleZ();
             }
 
-            ModNetwork.sendToPlayer(player, new SonarDataPacket(cycle.range(), SonarScan.hullPoints(hull, hullOrigin),
+            ModNetwork.sendToPlayer(player, new SonarDataPacket(cycle.range(), cachedHullPoints(hull, hullOrigin),
                     power,
                     headingX,
                     headingZ,

@@ -325,31 +325,37 @@ public final class RoutePath {
      * <p>测试"侧隧道端点是否接在父网络上"时必须排除自己：把 branch 本身算进去，
      * 端点到自己永远是 0，断言恒真；侧隧道也可能挂在另一条侧隧道上，不能只测主航道。</p>
      */
+    /** 到侧隧道（排除主航道）的最近水平距离，供已知主航道距离的调用方避免重复扫描主航道。 */
+    public double distanceToBranches(double x, double z) {
+        return distanceToNetworkExcluding(x, z, main);
+    }
+
     public double distanceToNetworkExcluding(double x, double z, @Nullable Tunnel exclude) {
-        double best = Double.MAX_VALUE;
+        double bestSq = Double.MAX_VALUE;
         for (Tunnel tunnel : tunnels) {
             if (tunnel == exclude) {
                 continue;
             }
             Point[] points = tunnel.points();
             for (int i = 0; i < points.length - 1; i++) {
-                double distance = distanceToSegment(x, z,
+                double distSq = distanceSqToSegment(x, z,
                         points[i].x(), points[i].z(), points[i + 1].x(), points[i + 1].z());
-                if (distance < best) {
-                    best = distance;
+                if (distSq < bestSq) {
+                    bestSq = distSq;
                 }
             }
         }
-        return best;
+        return bestSq == Double.MAX_VALUE ? Double.MAX_VALUE : Math.sqrt(bestSq);
     }
 
     /** 主航道最近点：水平距离、该处航道高度、沿线进度。 */
     public Nearest nearest(double x, double z) {
         Point[] points = main.points();
-        double bestDistance = Double.MAX_VALUE;
+        double bestDistSq = Double.MAX_VALUE;
         double bestY = 0.0D;
         double bestAlong = 0.0D;
-        for (int i = 0; i < points.length - 1; i++) {
+        int segCount = points.length - 1;
+        for (int i = 0; i < segCount; i++) {
             Point a = points[i];
             Point b = points[i + 1];
             double sdx = b.x() - a.x();
@@ -358,16 +364,17 @@ public final class RoutePath {
             double t = lenSq < 1.0E-9D ? 0.0D
                     : ((x - a.x()) * sdx + (z - a.z()) * sdz) / lenSq;
             t = Math.max(0.0D, Math.min(1.0D, t));
-            double px = a.x() + sdx * t;
-            double pz = a.z() + sdz * t;
-            double distance = Math.hypot(x - px, z - pz);
-            if (distance < bestDistance) {
-                bestDistance = distance;
+            double dx = x - (a.x() + sdx * t);
+            double dz = z - (a.z() + sdz * t);
+            double distSq = dx * dx + dz * dz;
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
                 bestY = a.y() + (b.y() - a.y()) * t;
-                bestAlong = (i + t) / (points.length - 1);
+                bestAlong = (i + t) / segCount;
             }
         }
-        return new Nearest(bestDistance, bestY, bestAlong);
+        return new Nearest(bestDistSq == Double.MAX_VALUE ? Double.MAX_VALUE : Math.sqrt(bestDistSq),
+                bestY, bestAlong);
     }
 
     /**
@@ -378,53 +385,49 @@ public final class RoutePath {
         double bottom = Double.POSITIVE_INFINITY;
         boolean any = false;
         double rough = roughness(roughnessSeed, x, z);
+        double roughW = 1.0D + rough;
+        double roughH = 1.0D + rough * 0.8D;
         for (Tunnel tunnel : tunnels) {
             Point[] points = tunnel.points();
             for (int i = 0; i < points.length - 1; i++) {
-                double[] union = ellipseAt(x, z, points[i], points[i + 1], rough);
-                if (union != null) {
-                    top = Math.max(top, union[0]);
-                    bottom = Math.min(bottom, union[1]);
-                    any = true;
+                Point a = points[i];
+                Point b = points[i + 1];
+                double sdx = b.x() - a.x();
+                double sdz = b.z() - a.z();
+                double lenSq = sdx * sdx + sdz * sdz;
+                double t = lenSq < 1.0E-9D ? 0.0D
+                        : ((x - a.x()) * sdx + (z - a.z()) * sdz) / lenSq;
+                t = Math.max(0.0D, Math.min(1.0D, t));
+                double dx = x - (a.x() + sdx * t);
+                double dz = z - (a.z() + sdz * t);
+                double distSq = dx * dx + dz * dz;
+                double hw = (a.halfWidth() + (b.halfWidth() - a.halfWidth()) * t) * roughW;
+                if (hw <= 0.0D || distSq >= hw * hw) {
+                    continue;
                 }
+                double hh = (a.halfHeight() + (b.halfHeight() - a.halfHeight()) * t) * roughH;
+                double half = hh * Math.sqrt(1.0D - distSq / (hw * hw));
+                double y = a.y() + (b.y() - a.y()) * t;
+                if (y + half > top) top = y + half;
+                if (y - half < bottom) bottom = y - half;
+                any = true;
             }
         }
         for (Chamber chamber : chambers) {
             double dx = x - chamber.x();
             double dz = z - chamber.z();
-            double distance = Math.hypot(dx, dz);
-            double hw = chamber.halfWidth() * (1.0D + rough);
-            double hh = chamber.halfHeight() * (1.0D + rough);
-            if (hw <= 0.0D || distance >= hw) {
+            double distSq = dx * dx + dz * dz;
+            double hw = chamber.halfWidth() * roughW;
+            double hh = chamber.halfHeight() * roughW;
+            if (hw <= 0.0D || distSq >= hw * hw) {
                 continue;
             }
-            double half = hh * Math.sqrt(1.0D - (distance / hw) * (distance / hw));
-            top = Math.max(top, chamber.y() + half);
-            bottom = Math.min(bottom, chamber.y() - half);
+            double half = hh * Math.sqrt(1.0D - distSq / (hw * hw));
+            if (chamber.y() + half > top) top = chamber.y() + half;
+            if (chamber.y() - half < bottom) bottom = chamber.y() - half;
             any = true;
         }
         return any ? new Open(top, bottom) : null;
-    }
-
-    /** 一段椭圆洞窟在 (x,z) 列上的 [top,bottom]；不在这一段里返回 null。 */
-    private static double[] ellipseAt(double x, double z, Point a, Point b, double rough) {
-        double sdx = b.x() - a.x();
-        double sdz = b.z() - a.z();
-        double lenSq = sdx * sdx + sdz * sdz;
-        double t = lenSq < 1.0E-9D ? 0.0D
-                : ((x - a.x()) * sdx + (z - a.z()) * sdz) / lenSq;
-        t = Math.max(0.0D, Math.min(1.0D, t));
-        double px = a.x() + sdx * t;
-        double pz = a.z() + sdz * t;
-        double distance = Math.hypot(x - px, z - pz);
-        double hw = (a.halfWidth() + (b.halfWidth() - a.halfWidth()) * t) * (1.0D + rough);
-        double hh = (a.halfHeight() + (b.halfHeight() - a.halfHeight()) * t) * (1.0D + rough * 0.8D);
-        if (hw <= 0.0D || distance >= hw) {
-            return null;
-        }
-        double half = hh * Math.sqrt(1.0D - (distance / hw) * (distance / hw));
-        double y = a.y() + (b.y() - a.y()) * t;
-        return new double[]{y + half, y - half};
     }
 
     /** (x,z) 是否落在侧隧道或洞室里（不含主航道本身）。 */
@@ -498,16 +501,24 @@ public final class RoutePath {
         return min + (int) Math.floorMod(LevelSelector.mix(seed, salt), (long) (max - min + 1));
     }
 
-    private static double distanceToSegment(double px, double pz,
-                                            double ax, double az, double bx, double bz) {
+    private static double distanceSqToSegment(double px, double pz,
+                                              double ax, double az, double bx, double bz) {
         double dx = bx - ax;
         double dz = bz - az;
         double lengthSq = dx * dx + dz * dz;
         if (lengthSq <= 1.0E-6D) {
-            return Math.hypot(px - ax, pz - az);
+            double rx = px - ax, rz = pz - az;
+            return rx * rx + rz * rz;
         }
         double t = ((px - ax) * dx + (pz - az) * dz) / lengthSq;
         t = Math.max(0.0D, Math.min(1.0D, t));
-        return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+        double rx = px - (ax + dx * t);
+        double rz = pz - (az + dz * t);
+        return rx * rx + rz * rz;
+    }
+
+    private static double distanceToSegment(double px, double pz,
+                                            double ax, double az, double bx, double bz) {
+        return Math.sqrt(distanceSqToSegment(px, pz, ax, az, bx, bz));
     }
 }

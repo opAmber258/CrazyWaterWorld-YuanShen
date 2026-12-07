@@ -75,6 +75,14 @@ public final class ShipyardStructureIO {
         return ok;
     }
 
+    /** 按蓝图 ID 的并发文件锁，消除后台 saveAsync 与主线程 load/delete/rename/duplicate 的文件竞态。 */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Object> ID_LOCKS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static Object lockFor(String id) {
+        return ID_LOCKS.computeIfAbsent(id == null ? "" : id, k -> new Object());
+    }
+
     private static final java.util.concurrent.ExecutorService IO_EXECUTOR =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "barotrauma-shipyard-io");
@@ -124,20 +132,59 @@ public final class ShipyardStructureIO {
     private static boolean writeTagAndMeta(String id, String name, int sizeX, int sizeY, int sizeZ,
                                            CompoundTag tag, TagCounts counts,
                                            String ownerUuid, String ownerName, boolean verified) {
-        try {
+        synchronized (lockFor(id)) {
             Path dir = ShipLibrary.directory(id);
-            Files.createDirectories(dir);
+            Path target = ShipLibrary.structurePath(id);
             Path temp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
-            NbtIo.writeCompressed(tag, temp.toFile());
-            Files.move(temp, ShipLibrary.structurePath(id),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            ShipLibrary.Entry entry = new ShipLibrary.Entry(id, name, sizeX, sizeY, sizeZ,
-                    counts.shipBlocks(), counts.devices(), System.currentTimeMillis(), dir,
-                    ownerUuid == null ? "" : ownerUuid, ownerName == null ? "" : ownerName, verified);
-            return ShipLibrary.writeMeta(dir, entry);
-        } catch (IOException | RuntimeException ignored) {
-            return false;
+            Path backup = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".bak");
+            boolean hadOriginal = false;
+            boolean movedNewStructure = false;
+            try {
+                Files.createDirectories(dir);
+                NbtIo.writeCompressed(tag, temp.toFile());
+                if (Files.exists(target)) {
+                    Files.copy(target, backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    hadOriginal = true;
+                }
+                ShipLibrary.moveReplace(temp, target);
+                movedNewStructure = true;
+                ShipLibrary.Entry entry = new ShipLibrary.Entry(id, name, sizeX, sizeY, sizeZ,
+                        counts.shipBlocks(), counts.devices(), System.currentTimeMillis(), dir,
+                        ownerUuid == null ? "" : ownerUuid, ownerName == null ? "" : ownerName, verified);
+                boolean metaOk = ShipLibrary.writeMeta(dir, entry);
+                if (!metaOk) {
+                    rollbackStructure(target, backup, hadOriginal);
+                    return false;
+                }
+                if (hadOriginal) {
+                    Files.deleteIfExists(backup);
+                }
+                return true;
+            } catch (IOException | RuntimeException ignored) {
+                if (movedNewStructure) {
+                    rollbackStructure(target, backup, hadOriginal);
+                } else {
+                    try {
+                        Files.deleteIfExists(temp);
+                        if (hadOriginal) {
+                            Files.deleteIfExists(backup);
+                        }
+                    } catch (IOException ignoredCleanup) {
+                    }
+                }
+                return false;
+            }
+        }
+    }
+
+    private static void rollbackStructure(Path target, Path backup, boolean hadOriginal) {
+        try {
+            if (hadOriginal && Files.exists(backup)) {
+                ShipLibrary.moveReplace(backup, target);
+            } else {
+                Files.deleteIfExists(target);
+            }
+        } catch (IOException ignored) {
         }
     }
 

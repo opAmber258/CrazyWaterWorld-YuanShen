@@ -20,6 +20,13 @@ import net.minecraft.resources.ResourceLocation;
  */
 public class NpcRenderer extends MobRenderer<NpcEntity, PlayerModel<NpcEntity>> {
 
+    private static final ResourceLocation STEVE_SKIN =
+            new ResourceLocation("minecraft", "textures/entity/player/wide/steve.png");
+    private static final ResourceLocation ALEX_SKIN =
+            new ResourceLocation("minecraft", "textures/entity/player/slim/alex.png");
+    private static final java.util.Map<String, ResourceLocation> CUSTOM_SKINS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private final PlayerModel<NpcEntity> classic;
     private final PlayerModel<NpcEntity> slim;
 
@@ -40,12 +47,12 @@ public class NpcRenderer extends MobRenderer<NpcEntity, PlayerModel<NpcEntity>> 
     public ResourceLocation getTextureLocation(NpcEntity entity) {
         String skin = entity.skin();
         if (NpcEntity.DEFAULT_SKIN.equals(skin)) {
-            return new ResourceLocation("minecraft", "textures/entity/player/wide/steve.png");
+            return STEVE_SKIN;
         }
         if ("alex".equals(skin)) {
-            return new ResourceLocation("minecraft", "textures/entity/player/slim/alex.png");
+            return ALEX_SKIN;
         }
-        return new ResourceLocation(BarotraumaMod.MOD_ID,
-                "textures/entity/npc/" + skin + ".png");
+        return CUSTOM_SKINS.computeIfAbsent(skin,
+                s -> new ResourceLocation(BarotraumaMod.MOD_ID, "textures/entity/npc/" + s + ".png"));
     }
 }
