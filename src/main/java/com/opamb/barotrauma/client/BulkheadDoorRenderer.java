@@ -36,6 +36,7 @@ public class BulkheadDoorRenderer implements BlockEntityRenderer<BulkheadDoorBlo
     @Override
     public void render(BulkheadDoorBlockEntity animatable, float partialTick, PoseStack poseStack,
                        MultiBufferSource bufferSource, int packedLight, int packedOverlay) {
+        ShipWaterMaterial.collectSeaDoor(animatable, poseStack.last().pose());
         geo.render(animatable, partialTick, poseStack, bufferSource,
                 BlockLightSampler.neighborLight(animatable, packedLight), packedOverlay);
     }

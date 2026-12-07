@@ -6,7 +6,6 @@ import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleProvider;
 import net.minecraft.client.particle.ParticleRenderType;
 import net.minecraft.client.particle.SpriteSet;
-import net.minecraft.client.particle.TextureSheetParticle;
 import net.minecraft.core.particles.ParticleGroup;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.world.phys.Vec3;
@@ -14,20 +13,14 @@ import net.minecraft.world.phys.Vec3;
 import java.util.Optional;
 
 /** Entrained air in the receiving water. Lifetime and count follow the particle engine. */
-public final class ShipBubbleParticle extends TextureSheetParticle {
+public final class ShipBubbleParticle extends ShipFlowParticle {
     private static final Optional<ParticleGroup> GROUP = Optional.of(new ParticleGroup(160));
-    private static Vec3 shipCarry = Vec3.ZERO;
-
-    /** The active ship's displacement per client tick. */
-    public static void setShipCarry(double vxPerSecond, double vyPerSecond, double vzPerSecond) {
-        shipCarry = new Vec3(vxPerSecond / 20.0D, vyPerSecond / 20.0D, vzPerSecond / 20.0D);
-    }
-
     private ShipBubbleParticle(ClientLevel level, double x, double y, double z,
                                double vx, double vy, double vz) {
         super(level, x, y, z);
         setSize(0.065F, 0.065F);
-        quadSize = 0.065F + random.nextFloat() * 0.055F;
+        quadSize = 0.08F + random.nextFloat() * 0.09F;
+        oRoll = roll = (random.nextFloat() - 0.5F) * 1.6F;
         var color = UnderwaterEffects.waterLight(y);
         setColor(0.67F + color.red(), 0.75F + color.green(), 0.77F + color.blue());
         setAlpha(0.76F);
@@ -40,20 +33,22 @@ public final class ShipBubbleParticle extends TextureSheetParticle {
 
     @Override
     public void tick() {
-        xo = x;
-        yo = y;
-        zo = z;
+        beginMotion();
         yd += 0.004D;
-        move(xd + shipCarry.x, yd + shipCarry.y, zd + shipCarry.z);
+        move(xd, yd, zd);
         xd *= 0.92D;
         yd *= 0.92D;
         zd *= 0.92D;
-        if (++age >= lifetime || ((age + lifetime) & 3) == 0
-                && !OceanEnvironment.isOceanWaterAt(level, new Vec3(x, y, z))) {
+        if (++age >= lifetime || !OceanEnvironment.isOceanWaterAt(level, new Vec3(x, y + quadSize * 0.55F, z))) {
             remove();
-        } else if (lifetime - age < 10) {
-            setAlpha((lifetime - age) * 0.076F);
+        } else {
+            setAlpha(0.78F * Math.min(1F, age / 2F) * (1F - (float) age / lifetime));
         }
+    }
+
+    @Override
+    public float getQuadSize(float partialTick) {
+        return quadSize * (0.8F + 0.4F * (age + partialTick) / lifetime);
     }
 
     @Override

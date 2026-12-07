@@ -268,6 +268,22 @@ class ShipWaterStateBuilderTest {
     }
 
     @Test
+    void sideDoorFrameUsesSharedWaterDepthWithoutADoorLink() {
+        BlockPos door = BlockPos.ZERO;
+        var room = new ShipGeometry.Compartment(Set.of(door, door.north(), door.south()), 0);
+        var geometry = new ShipGeometry.Result(List.of(room), List.of(), 0, 3,
+                new ShipGeometry.Bounds(0, 0, -1, 0, 0, 1), Set.of(door), List.of(), Set.of(),
+                Map.of(door, Direction.Axis.Z));
+        ShipState state = new ShipState(geometry, MachineCount.EMPTY);
+        state.simulation().flood(0, 150.0D);
+
+        var packet = ShipWaterStateBuilder.build(state, 1L, false, 0, 0, 0);
+        assertEquals(Boolean.FALSE, ShipWaterBoxes.dryAt(packet.boxes(), 0.5, 0.25, 0.5));
+        assertEquals(Boolean.TRUE, ShipWaterBoxes.dryAt(packet.boxes(), 0.5, 0.75, 0.5));
+        assertEquals(0, packet.sideFlows().length);
+    }
+
+    @Test
     @DisplayName("水平舱口只有开着且实际连接上下的水柱时才显示积水")
     void hatchRequiresOpenAndSubmergedOnBothDecks() {
         BlockPos hatch = BlockPos.ZERO.above();

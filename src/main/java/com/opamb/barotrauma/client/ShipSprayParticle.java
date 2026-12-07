@@ -1,17 +1,18 @@
 package com.opamb.barotrauma.client;
 
+import com.opamb.barotrauma.world.OceanEnvironment;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleProvider;
 import net.minecraft.client.particle.ParticleRenderType;
 import net.minecraft.client.particle.SpriteSet;
-import net.minecraft.client.particle.TextureSheetParticle;
 import net.minecraft.core.particles.SimpleParticleType;
 
 /**
  * Short-lived falling droplets leaving an opening or splashing off a receiving surface.
  */
-public final class ShipSprayParticle extends TextureSheetParticle {
+public final class ShipSprayParticle extends ShipFlowParticle {
 
     private ShipSprayParticle(ClientLevel level, double x, double y, double z,
                               double vx, double vy, double vz) {
@@ -29,12 +30,10 @@ public final class ShipSprayParticle extends TextureSheetParticle {
 
     @Override
     public void tick() {
-        this.xo = this.x;
-        this.yo = this.y;
-        this.zo = this.z;
+        beginMotion();
         this.yd -= 0.05D;
         this.move(this.xd, this.yd, this.zd);
-        if (onGround || this.lifetime-- <= 0) {
+        if (onGround || OceanEnvironment.isOceanWaterAt(level, new Vec3(x, y, z)) || this.lifetime-- <= 0) {
             this.remove();
         } else if (this.lifetime < 5) {
             setAlpha(0.16F * this.lifetime);

@@ -249,8 +249,8 @@ public final class FlashlightRenderer {
                     remoteBeam(second, camera, partialTick, false), remoteBeam(second, camera, partialTick, true),
                     nearCoilgun, farCoilgun};
             boolean deferScatter = !DeepBrightnessDebug.seaFogDisabled() && ShipWaterMaterial.refractionAvailable()
-                    && UnderwaterEffects.isOpenOcean(mc.level, camera.getPosition());
-            draw(beams, halo, hasTerrainDepth, deep, dimCabin(mc, camera), deferScatter, false);
+                    && (UnderwaterEffects.isOpenOcean(mc.level, camera.getPosition()) || ShipWaterMaterial.hasSeaDoors());
+            draw(beams, halo, hasTerrainDepth, deep, cabinLight(mc, camera), deferScatter, false);
             if (deferScatter) {
                 for (Beam beam : beams) {
                     if (beam != null && beam.scatterInWater()) {
@@ -295,8 +295,9 @@ public final class FlashlightRenderer {
                 ClipContext.Fluid.NONE, mc.player)).getType() == HitResult.Type.MISS;
     }
 
-    public static boolean dimCabin(Minecraft mc, Camera camera) {
-        return mc.level != null && OceanEnvironment.isInsideShipCompartment(mc.level, camera.getPosition());
+    public static float cabinLight(Minecraft mc, Camera camera) {
+        return mc.level != null && OceanEnvironment.isInsideShipCompartment(mc.level, camera.getPosition())
+                ? ShipWaterMaterial.doorCabinLight() : 0.0F;
     }
 
     private static boolean isRemoteEmitter(Player player, Player local) {
@@ -382,20 +383,20 @@ public final class FlashlightRenderer {
         oceanBeams = null;
         if (beams == null) return;
         try {
-            draw(beams, null, false, false, false, false, true);
+            draw(beams, null, false, false, 0.0F, false, true);
         } finally {
             // ShipWaterMaterial draws both sides of the remaining water geometry.
             RenderSystem.disableCull();
         }
     }
 
-    private static void draw(Beam[] beams, Vec3 halo, boolean hasTerrainDepth, boolean deep, boolean cabin,
+    private static void draw(Beam[] beams, Vec3 halo, boolean hasTerrainDepth, boolean deep, float cabin,
                              boolean deferScatter, boolean scatterOnly) {
         ShaderInstance previousShader = RenderSystem.getShader();
         INVERSE_PROJECTION.set(PROJECTION).invert();
         shader.safeGetUniform("InverseProjection").set(INVERSE_PROJECTION);
         shader.safeGetUniform("SceneProjection").set(PROJECTION);
-        shader.safeGetUniform("KeepDimScene").set(cabin ? 1.0F : 0.0F);
+        shader.safeGetUniform("KeepDimScene").set(cabin);
         shader.safeGetUniform("DeepScene").set(deep ? 1.0F : 0.0F);
         shader.safeGetUniform("ScatterPass").set(scatterOnly ? 1.0F : deferScatter ? -1.0F : 0.0F);
         shader.setSampler("SceneColor", scene.getColorTextureId());

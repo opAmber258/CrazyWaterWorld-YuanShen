@@ -9,7 +9,16 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.opamb.barotrauma.BarotraumaMod;
-import com.opamb.barotrauma.world.ModDimensions;
+import com.opamb.barotrauma.world.OceanEnvironment;
+import com.opamb.barotrauma.block.BulkheadDoorBlock;
+import com.opamb.barotrauma.blockentity.BulkheadDoorBlockEntity;
+import com.opamb.barotrauma.ship.vs.VsClientTurret;
+import com.opamb.barotrauma.ship.vs.VsBlockHit;
+import net.minecraft.util.Mth;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.Direction;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -50,6 +59,81 @@ final class ShipWaterMaterial {
     record Result(int poolTriangles, int flowTriangles, boolean refracted) {
     }
 
+    private record SeaDoor(Matrix4f pose, Direction outward, float planeOffset) {}
+    private static final List<SeaDoor> seaDoors = new ArrayList<>();
+
+    private static float doorCabinLight = 1.0F;
+
+    static float doorCabinLight() {
+        return doorCabinLight;
+    }
+
+    static void beginFrame() {
+        seaDoors.clear();
+        doorCabinLight = 1.0F;
+    }
+
+    static boolean hasSeaDoors() {
+        return !seaDoors.isEmpty();
+    }
+
+    // The block renderer supplies the actual render pose, including moving ships.
+    static void collectSeaDoor(BulkheadDoorBlockEntity door, Matrix4f pose) {
+        if (!(door.getLevel() instanceof ClientLevel level) || DeepBrightnessDebug.seaFogDisabled()
+                || !OceanEnvironment.isOceanDimension(level)) return;
+        var pos = door.getBlockPos();
+        Vec3 center = Vec3.atCenterOf(pos).add(0, 0.5, 0);
+        Direction facing = door.getBlockState().getValue(BulkheadDoorBlock.FACING);
+        Vec3 normal = Vec3.atLowerCornerOf(facing.getNormal());
+        Vec3 eye = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        Vec3 localEye = VsBlockHit.interactionPoint(level, pos, eye, false).subtract(center);
+        double side = localEye.dot(normal);
+        // The ocean query takes over at the outer edge of the door cell.
+        // Keep the outward face visible throughout the cell, even past its centre.
+        for (int sign = 1; sign >= -1; sign -= 2) {
+            if (side * sign >= 0.5) continue;
+            Vec3 offset = normal.scale(sign);
+            Vec3 inside = VsClientTurret.toWorld(level, pos, center.subtract(offset));
+            Vec3 outside = VsClientTurret.toWorld(level, pos, center.add(offset));
+            if (ShipWaterRenderer.dryAt(level, inside) != null && UnderwaterEffects.isOpenOcean(level, outside)) {
+                double outwardDistance = side * sign;
+                // Normally the interface sits directly behind the panel. As the eye crosses
+                // the panel keep it ahead of the eye until the open ocean takes over.
+                float plane = (float) Mth.clamp(outwardDistance + 0.05, 0.065, 0.5);
+                seaDoors.add(new SeaDoor(new Matrix4f(pose), sign == 1 ? facing : facing.getOpposite(), plane));
+                if (door.getBlockState().getValue(BulkheadDoorBlock.OPEN)
+                        && Math.abs(localEye.y) < 1 && Math.abs(localEye.dot(new Vec3(normal.z, 0, -normal.x))) < 0.5) {
+                    doorCabinLight = Math.min(doorCabinLight, (float) Mth.clamp(0.5 - outwardDistance, 0, 1));
+                }
+                return;
+            }
+        }
+    }
+
+    // The frame and sliding panel have already written their opaque depth.
+    private static void drawSeaDoors() {
+        shader.safeGetUniform("VolumeFill").set(0.25F);
+        RenderSystem.depthMask(false);
+        try {
+            BUFFER.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+            for (SeaDoor door : seaDoors) {
+                Direction axis = door.outward();
+                float x = 0.5F + axis.getStepX() * door.planeOffset();
+                float z = 0.5F + axis.getStepZ() * door.planeOffset();
+                float dx = axis.getStepZ() * 0.5F;
+                float dz = -axis.getStepX() * 0.5F;
+                BUFFER.vertex(door.pose(), x - dx, 0, z - dz).uv(0, 0).endVertex();
+                BUFFER.vertex(door.pose(), x + dx, 0, z + dz).uv(0, 0).endVertex();
+                BUFFER.vertex(door.pose(), x + dx, 2, z + dz).uv(0, 0).endVertex();
+                BUFFER.vertex(door.pose(), x - dx, 2, z - dz).uv(0, 0).endVertex();
+            }
+            BufferUploader.drawWithShader(BUFFER.end());
+        } finally {
+            RenderSystem.depthMask(true);
+            shader.safeGetUniform("VolumeFill").set(0.0F);
+        }
+    }
+
     static void register(RegisterShadersEvent event) {
         if (!REFRACTION) {
             return;
@@ -83,7 +167,8 @@ final class ShipWaterMaterial {
         boolean hasGeometry = pool != null || flows != null && flows.hasPaths();
         boolean seaFog = eyeInSea && !DeepBrightnessDebug.seaFogDisabled();
         if (eyeInSea && !seaFog) logSeaFilter(SeaFilter.DEBUG_DISABLED);
-        if (!hasGeometry && !seaFog) {
+        boolean throughDoor = !eyeInSea && hasSeaDoors();
+        if (!hasGeometry && !seaFog && !throughDoor) {
             return new Result(0, 0, false);
         }
         RenderTarget target = Minecraft.getInstance().getMainRenderTarget();
@@ -114,11 +199,11 @@ final class ShipWaterMaterial {
             shader.safeGetUniform("VolumeFill").set(0.0F);
             shader.safeGetUniform("WaterLight").set(light.red(), light.green(), light.blue());
             shader.safeGetUniform("SeaEye").set(seaFog ? 1.0F : 0.0F);
-            shader.safeGetUniform("SeaBounds").set((float) (ModDimensions.WATER_TOP_Y - eye.y),
-                    (float) (eye.y - ModDimensions.WATER_BOTTOM_Y));
+            shader.safeGetUniform("SeaBounds").set((float) (OceanEnvironment.waterTopY(Minecraft.getInstance().level) - eye.y),
+                    (float) (eye.y - OceanEnvironment.waterBottomY(Minecraft.getInstance().level)));
             shader.safeGetUniform("SeaRange").set(seaView.near(), seaView.far());
             shader.safeGetUniform("LitSeaRange").set(litSeaView.near(), litSeaView.far());
-            if (seaFog) {
+            if (seaFog || throughDoor) {
                 shader.safeGetUniform("SeaWavePhase").set((float) ((eye.x * 0.13 + time * 0.7) % (2 * Math.PI)),
                         (float) ((eye.z * 0.13 + eye.y * 0.16 - time * 0.5) % (2 * Math.PI)));
             }
@@ -136,8 +221,15 @@ final class ShipWaterMaterial {
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LESS);
         RenderSystem.depthMask(refract);
-        boolean clampDepth = refract && eyeWet;
+        boolean clampDepth = refract && (pool != null || throughDoor) && !GL11.glIsEnabled(GL32.GL_DEPTH_CLAMP);
         try {
+            if (refract && throughDoor) {
+                if (clampDepth) GL11.glEnable(GL32.GL_DEPTH_CLAMP);
+                drawSeaDoors();
+                if (clampDepth) GL11.glDisable(GL32.GL_DEPTH_CLAMP);
+                FlashlightRenderer.drawOceanScatter();
+                if (hasGeometry) copyScene(target, GL11.GL_COLOR_BUFFER_BIT);
+            }
             if (refract && seaFog) {
                 fillSubmergedScene(2.0F);
                 FlashlightRenderer.drawOceanScatter();
@@ -160,19 +252,25 @@ final class ShipWaterMaterial {
                     }
                 }
                 fillSubmergedScene(1.0F);
-                // 离眼睛不到一个近裁剪面的水线仍可覆盖上方的干燥画面。
-                if (clampDepth) {
-                    GL11.glEnable(GL32.GL_DEPTH_CLAMP);
-                }
                 shader.safeGetUniform("EyeWet").set(1.0F);
             }
+            // Both approaches to the waterline can put the visible surface inside the near plane.
+            if (clampDepth) GL11.glEnable(GL32.GL_DEPTH_CLAMP);
             BUFFER.begin(VertexFormat.Mode.TRIANGLES,
                     refract ? DefaultVertexFormat.POSITION_TEX : DefaultVertexFormat.POSITION_COLOR);
             int poolTriangles = pool == null ? 0 : pool.emit(sink);
-            if (flows != null && (!refract || !eyeWet)) {
-                flowTriangles = flows.emit(sink);
-            }
             BufferUploader.drawWithShader(BUFFER.end());
+            if (flows != null && flows.hasPaths() && (!refract || !eyeWet)) {
+                // A falling sheet refracts the already shaded pool visible behind it.
+                // Keep the opaque scene depth for refraction and the pool depth for occlusion.
+                if (refract && poolTriangles > 0) {
+                    copyScene(target, GL11.GL_COLOR_BUFFER_BIT);
+                }
+                BUFFER.begin(VertexFormat.Mode.TRIANGLES,
+                        refract ? DefaultVertexFormat.POSITION_TEX : DefaultVertexFormat.POSITION_COLOR);
+                flowTriangles = flows.emit(sink);
+                BufferUploader.drawWithShader(BUFFER.end());
+            }
             return new Result(poolTriangles, flowTriangles, refract);
         } finally {
             if (clampDepth) {

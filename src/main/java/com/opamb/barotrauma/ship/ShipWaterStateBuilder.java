@@ -400,7 +400,16 @@ public final class ShipWaterStateBuilder {
     /** A doorway contains a standing water surface only where both sides already touch water. */
     private static Map<BlockPos, Float> doorSurfaces(ShipGeometry.Result geometry, ShipFluidField field) {
         Map<BlockPos, Float> surfaces = new HashMap<>();
-        geometry.doorwayAxes().keySet().forEach(cell -> surfaces.put(cell, (float) cell.getY()));
+        geometry.doorwayAxes().forEach((cell, axis) -> {
+            float top = cell.getY();
+            // The water beside a thin vertical panel occupies the frame even if there
+            // is no cross-body DoorLink (including rooms joined by another route).
+            if (axis.isHorizontal()) {
+                Direction side = Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE);
+                top = quantize((float) (cell.getY() + sharedWaterDepth(field, cell, side, false)));
+            }
+            surfaces.put(cell, top);
+        });
         for (ShipGeometry.DoorLink link : geometry.doorLinks()) {
             BlockPos gate = link.cell();
             surfaces.putIfAbsent(gate, (float) gate.getY());

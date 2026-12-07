@@ -15,7 +15,7 @@ public final class ModParticles {
             DeferredRegister.create(ForgeRegistries.PARTICLE_TYPES, BarotraumaMod.MOD_ID);
 
     /**
-     * 破口气泡。行为照抄原版 BubbleParticle（上浮 + 阻尼），但尺寸放大到能看清；
+     * 破口水流卷入的气泡；沿水流离开破口并上浮淡出。
      * 贴图由 {@code assets/barotrauma/particles/ship_bubble.json} 指定。
      */
     public static final RegistryObject<SimpleParticleType> SHIP_BUBBLE =
@@ -24,6 +24,9 @@ public final class ModParticles {
     /** 空气舱破口喷出的细水珠（喷淋头效果）。 */
     public static final RegistryObject<SimpleParticleType> SHIP_SPRAY =
             PARTICLES.register("ship_spray", () -> new SimpleParticleType(false));
+
+    public static final RegistryObject<SimpleParticleType> SHIP_SPLASH =
+            PARTICLES.register("ship_splash", () -> new SimpleParticleType(false));
 
     public static final RegistryObject<SimpleParticleType> MARINE_SNOW =
             PARTICLES.register("marine_snow", () -> new SimpleParticleType(false));
@@ -58,7 +61,7 @@ public final class ModParticles {
     public static final RegistryObject<SimpleParticleType> TURRET_BUBBLE =
             PARTICLES.register("turret_bubble", () -> new SimpleParticleType(false));
 
-    /** 地波扬起的海底泥沙：贴图复用 {@code ship_bubble}，粒子内做土黄色调。 */
+    /** 地波扬起的海底泥沙，保留原有纹理与土黄色调。 */
     public static final RegistryObject<SimpleParticleType> TURRET_SEDIMENT =
             PARTICLES.register("turret_sediment", () -> new SimpleParticleType(false));
 

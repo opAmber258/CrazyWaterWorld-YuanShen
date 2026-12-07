@@ -81,14 +81,23 @@ void main() {
     vec2 uv = gl_FragCoord.xy / size;
     bool stream = surface.x < 0.0;
     vec3 hit = scenePosition(uv);
-    if (VolumeFill > 1.5) {
-        float waterDistance = seaDistance(hit);
+    if (VolumeFill > 1.5 || (VolumeFill > 0.0 && VolumeFill < 0.5)) {
+        float entry = VolumeFill < 0.5 ? length(viewPosition) : 0.0;
+        float waterDistance = max(0.0, seaDistance(hit) - entry);
+        if (waterDistance <= 0.001) discard;
         if (waterDistance >= LitSeaRange.y) {
             fragColor = vec4(seaHaze(hit) * mix(vec3(1.0), seaTint, 0.5), 1.0);
             return;
         }
         vec2 sampleUV = seaSample(uv, size, hit, waterDistance);
-        fragColor = vec4(seaColor(texture(SceneColor, sampleUV).rgb, hit, waterDistance), 1.0);
+        vec3 sea = seaColor(texture(SceneColor, sampleUV).rgb, hit, waterDistance);
+        if (entry > 0.0) {
+            // Preserve local highlights while red light drops out first over the submerged path.
+            float path = min(waterDistance, 18.0);
+            vec3 transmission = exp(-vec3(0.115, 0.045, 0.022) * path);
+            sea = mix(sea, mix(seaHaze(hit), sea, transmission), smoothstep(0.0, 1.0, entry));
+        }
+        fragColor = vec4(sea, 1.0);
         return;
     }
     if (VolumeFill > 0.5) {

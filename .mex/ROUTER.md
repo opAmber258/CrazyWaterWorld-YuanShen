@@ -73,7 +73,8 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 
 ## Current Project State
 
-- **儒艮舱水结算（2026-12-07，协议 77）**。破口按实际海侧状态进水，舱门压差和满舱溢流共用门格预算，泵按本步电网结算。逐舱水量变更标脏，破口气泡读取同步的实际强度。沿用 #117 的分层水量缓存与水包按需发送。见 [舱水验收](../docs/ROUND_SHIP_WATER_FLOW_20261207.md)。
+- **舱水结算（2026-12-07，协议 78）**。破口按实际海侧状态进水，舱门压差和满舱溢流共用门格预算，泵按本步电网结算。逐舱水量变更标脏，破口气泡读取同步的实际强度。沿用 #117 的分层水量缓存与水包按需发送。见 [舱水验收](../docs/ROUND_SHIP_WATER_FLOW_20261207.md)。
+- **舱内水效与补洞（2026-12-07）**。通海外门沿开口平面合成海色，舱水快照以 100 ms 过渡，水花按落水路径和接收水面生成。焊枪按命中方块的船体归属修理。见 [水色与门洞](../docs/water-visual-20261206/README.md) 和 [水花与气泡](../docs/water-particles-20261207/README.md)。
 
 - **全模组性能与优化缺陷全面审计及修复（2026-12-06，任务分支 `perf/optimization-audit-fixes-20261206`，协议升至 **73**）**：
   - **新增诊断工具**：静态审计脚本 `tools/audit_optimizations.py`（7 类高发隐患自动扫描）与 JUnit 5 压测/缺陷回归套件 `OptimizationAuditBenchmarkTest`。

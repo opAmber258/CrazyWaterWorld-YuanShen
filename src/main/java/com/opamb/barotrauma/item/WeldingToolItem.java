@@ -119,9 +119,7 @@ public class WeldingToolItem extends Item {
             return;
         }
         if (player.tickCount % 2 == 0) {
-            if (VsState.active()) {
-                VsState.tryRepair((ServerLevel) level, (ServerPlayer) player, REPAIR_PER_APPLICATION);
-            } else {
+            if (!VsState.tryRepair((ServerLevel) level, (ServerPlayer) player, REPAIR_PER_APPLICATION)) {
                 repairWorldBlock((ServerLevel) level, player);
             }
         }
@@ -136,9 +134,9 @@ public class WeldingToolItem extends Item {
         }
     }
 
-    /** 方块船：瞄准的方块 → 最近的船核心 → 修耐久。 */
+    /** 方块船：按命中的船壳格找到所属核心并修理。 */
     private boolean repairWorldBlock(ServerLevel level, Player player) {
-        HitResult hit = player.pick(REACH, 0.0F, false);
+        HitResult hit = player.pick(REACH, 1.0F, false);
         if (!(hit instanceof BlockHitResult blockHit) || hit.getType() != HitResult.Type.BLOCK) {
             return false;
         }
@@ -146,7 +144,7 @@ public class WeldingToolItem extends Item {
         if (!ModShipBlocks.isRepairableHull(level.getBlockState(pos))) {
             return false;
         }
-        ShipCoreBlockEntity core = ShipCores.nearestCore(level, pos, 64.0D);
+        ShipCoreBlockEntity core = ShipCores.coreOwning(level, pos, 64.0D);
         if (core == null || core.state() == null) {
             return false;
         }

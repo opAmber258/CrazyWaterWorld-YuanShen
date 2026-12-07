@@ -59,7 +59,8 @@ public final class ModNetwork {
     // 75：Alt 标签客户端与服务端使用同一套 Minecraft 方块/实体交互距离。
     // 76：潜水服架取用与归架。
     // 77：潜水装备供氧、头灯与双手持物反馈。
-    private static final String PROTOCOL = "77";
+    // 78：舱水同步包携带每处破口的实际流量强度。
+    private static final String PROTOCOL = "78";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

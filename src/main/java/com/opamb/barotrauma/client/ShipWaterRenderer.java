@@ -120,6 +120,9 @@ public final class ShipWaterRenderer {
     private static long frameSequence;
     /** 客户端平滑后的水面高度，服务端以 10 Hz 同步。 */
     private static float[] smoothedBoxes = new float[0];
+    private static float[] previousLevels = new float[0];
+    private static float[] lastTarget;
+    private static float transition;
     private static long smoothedShipId = Long.MIN_VALUE;
     private static boolean smoothedPhysical;
 
@@ -249,6 +252,7 @@ public final class ShipWaterRenderer {
     @SubscribeEvent
     public static void onRenderStage(RenderLevelStageEvent event) {
         Minecraft mc = Minecraft.getInstance();
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) ShipWaterMaterial.beginFrame();
         boolean ocean = mc.level != null
                 && OceanEnvironment.isOceanDimension(mc.level);
         if (mc.level == null || (!ocean && (!RENDER_WATER || snapshotLevel != mc.level))) {
@@ -353,7 +357,9 @@ public final class ShipWaterRenderer {
         capturedLevel = renderedLevel = null;
         particleLevel = null;
         openingParticleTick = Long.MIN_VALUE;
-        ShipBubbleParticle.setShipCarry(0, 0, 0);
+        previousPlayerFoot = null;
+        previousPlayerLevel = null;
+        lastTarget = null;
         capturedCamera = null;
         if (RenderSystem.isOnRenderThread()) {
             ShipWaterMaterial.release();
@@ -412,8 +418,10 @@ public final class ShipWaterRenderer {
                                         float seconds, ClientShip ship, Vec3 cameraPos) {
         if (boxes.length < BOX_STRIDE) {
             boolean sea = UnderwaterEffects.isOpenOcean(level, cameraPos);
-            var ocean = sea ? ShipWaterMaterial.draw(null, null, LEVEL_VIEW, LEVEL_PROJECTION, null,
-                    0, 0, 0, seconds, cameraPos, false, true) : new ShipWaterMaterial.Result(0, 0, false);
+            var ocean = sea || ShipWaterMaterial.hasSeaDoors()
+                    ? ShipWaterMaterial.draw(null, null, LEVEL_VIEW, LEVEL_PROJECTION, null,
+                            0, 0, 0, seconds, cameraPos, false, sea)
+                    : new ShipWaterMaterial.Result(0, 0, false);
             return new WaterStats(0, 0, 0, ocean.refracted(), false, sea);
         }
         WaterPlacement placement = waterPlacement(data, ship == null ? null : ship.getRenderTransform(), cameraPos);
@@ -444,6 +452,7 @@ public final class ShipWaterRenderer {
                         mouth -> hatchLongAxis(level, packetToShipyard, mouth))
                 : null;
         ShipWaterMaterial.Result surface = drawPool || (flows != null && flows.hasPaths()) || eyeInSea
+                || ShipWaterMaterial.hasSeaDoors()
                 ? ShipWaterMaterial.draw(drawPool ? waterMesh : null, flows, LEVEL_VIEW, LEVEL_PROJECTION,
                         toCamera, boxes[0], boxes[1], boxes[2], seconds, cameraPos, eyeWet, eyeInSea)
                 : new ShipWaterMaterial.Result(0, 0, false);
@@ -734,13 +743,8 @@ public final class ShipWaterRenderer {
         var source = renderSource(level, eye);
         ShipWaterStatePacket data = source.packet();
         ClientShip ship = source.ship();
-        Vector3dc velocity = ship == null ? null : ship.getVelocity();
-        if (velocity == null) {
-            ShipBubbleParticle.setShipCarry(0, 0, 0);
-        } else {
-            ShipBubbleParticle.setShipCarry(velocity.x(), velocity.y(), velocity.z());
-        }
-        if ((tick & 1L) != 0L || data.boxes().length < BOX_STRIDE || (data.physical() && ship == null)) {
+        if (data.boxes().length < BOX_STRIDE || (data.physical() && ship == null)) {
+            previousPlayerFoot = null;
             return;
         }
         int budget = switch (game.options.particles().get()) {
@@ -752,16 +756,55 @@ public final class ShipWaterRenderer {
             return;
         }
         WaterPlacement placement = waterPlacement(data, ship == null ? null : ship.getTransform(), eye);
+        budget = playerSurfaceCrossing(game, level, data, placement, eye, budget);
+        if ((tick & 1L) != 0L) return;
         budget = spawnStreamSplashes(level, placement, eye, data.streams(), budget);
         float[] sideFlows = sideFlowsAtOpenings(level, placement.offset(), data.sideFlows());
         budget = spawnSideFlowParticles(level, placement.toCamera(), eye, sideFlows, budget);
         spawnBreachBubbles(level, placement.toCamera(), eye, data.breaches(), data.boxes(), data.breachStrengths(), budget);
     }
 
+    static ClientShip particleShip(ClientLevel level, Vec3 at) {
+        return renderSource(level, at).ship();
+    }
+
+    private static Vec3 previousPlayerFoot;
+    private static long previousPlayerShip;
+    private static ClientLevel previousPlayerLevel;
+
+    private static int playerSurfaceCrossing(Minecraft game, ClientLevel level, ShipWaterStatePacket data,
+                                              WaterPlacement placement, Vec3 eye, int budget) {
+        Vec3 foot = game.player.position().subtract(eye);
+        var p = new Matrix4d(placement.toCamera()).invert()
+                .transformPosition(new Vector3d(foot.x, foot.y, foot.z));
+        Vec3 now = new Vec3(p.x, p.y, p.z);
+        Vec3 old = previousPlayerFoot;
+        previousPlayerFoot = now;
+        boolean same = previousPlayerLevel == level && previousPlayerShip == data.shipId();
+        previousPlayerLevel = level;
+        previousPlayerShip = data.shipId();
+        if (!same || old == null || old.distanceToSqr(now) > 4 || Math.abs(old.y - now.y) < 0.15D) return budget;
+        float surface = waterMesh.surfaceNear(now.x, now.z, now.y, Math.abs(old.y - now.y) + 0.03D);
+        if (!Float.isFinite(surface) || (old.y < surface) == (now.y < surface)) return budget;
+        double speed = Math.min(0.8D, Math.abs(old.y - now.y));
+        Vec3 contact = new Vec3(now.x, surface, now.z);
+        int count = Math.min(budget, 1 + (int)(speed * 4));
+        for (int i = 0; i < count; i++) {
+            Vec3 motion = new Vec3((level.random.nextDouble() - 0.5D) * speed * 0.2D,
+                    0.035D + speed * 0.11D, (level.random.nextDouble() - 0.5D) * speed * 0.2D);
+            budget -= spawnOpeningParticle(level, placement.toCamera(), eye, ModParticles.SHIP_SPLASH.get(), contact, motion);
+        }
+        if (budget > 0) budget -= spawnOpeningParticle(level, placement.toCamera(), eye,
+                ModParticles.SHIP_BUBBLE.get(), contact.add(0, -0.12D, 0), now.subtract(old).scale(0.18D));
+        return budget;
+    }
+
     /** 返回剩余预算：三类开口粒子共用同一份配额，附近同时开口也不会超发。 */
     private static int spawnStreamSplashes(ClientLevel level, WaterPlacement placement, Vec3 camera,
                                            float[] flows, int budget) {
         var random = level.random;
+        ShipWaterFlowMesh paths = new ShipWaterFlowMesh(waterMesh, flows, EMPTY_BOXES, (float) waveSeconds,
+                point -> hatchLongAxis(level, placement.offset(), point));
         for (int i = 0; i < flows.length && budget > 0; i += ShipWaterStatePacket.STREAM_STRIDE) {
             double drop = flows[i + 1] - flows[i + 4];
             if (drop < 0.16D) {
@@ -785,14 +828,21 @@ public final class ShipWaterRenderer {
                 budget -= spawnOpeningParticle(level, placement.toCamera(), camera,
                         ModParticles.SHIP_SPRAY.get(), at, velocity);
             }
-            if (budget > 0 && drop >= 0.38D && (strength >= 0.1F || random.nextFloat() < strength * 4.0F)) {
+            if (budget > 0 && !paths.continuesAt(end) && (strength >= 0.1F || random.nextFloat() < strength * 4.0F)) {
                 double edge = random.nextDouble() * 2.0D - 1.0D;
-                Vec3 at = end.add(across.scale(edge * width)).add(0, 0.081D, 0);
+                Vec3 at = paths.fallLanding(from, end).add(across.scale(edge * width * 0.65D));
+                float surface = waterMesh.surfaceNear(at.x, at.z, at.y, 0.55D);
+                if (!Float.isFinite(surface) || surface >= from.y - 0.04D) continue;
+                at = new Vec3(at.x, surface, at.z);
                 Vec3 velocity = across.scale(edge * (0.075D + strength * 0.10D))
                         .add(normal.scale((random.nextDouble() - 0.5D) * 0.25D))
                         .add(0, 0.115D + random.nextDouble() * (0.06D + strength * 0.16D), 0);
                 budget -= spawnOpeningParticle(level, placement.toCamera(), camera,
-                        ModParticles.SHIP_SPRAY.get(), at, velocity);
+                        ModParticles.SHIP_SPLASH.get(), at, velocity.scale(0.40D));
+                if (budget > 0 && strength >= 0.22F && random.nextFloat() < strength) {
+                    budget -= spawnOpeningParticle(level, placement.toCamera(), camera, ModParticles.SHIP_BUBBLE.get(),
+                            at.add(0, -0.13D, 0), velocity.scale(0.13D).add(0, -0.05D, 0));
+                }
             }
         }
         return budget;
@@ -810,8 +860,20 @@ public final class ShipWaterRenderer {
             float top = flows[i + 5];
             float surface = flows[i + 6];
             float strength = flows[i + 7];
+            double run = ShipWaterFlowMesh.sideRun(strength);
+            double impactX = flows[i] + dirX * run;
+            double impactZ = flows[i + 2] + dirZ * run;
+            float pool = waterMesh.surfaceNear(impactX, impactZ, surface, 0.38D);
+            if (Float.isFinite(pool)) surface = pool;
             float exposedDepth = top - Math.max(sill, surface);
             boolean exposed = exposedDepth > 0.025F;
+            if (exposed && Float.isFinite(pool) && pool >= sill - 0.97F && strength >= 0.10F && exposedDepth > 0.06F) {
+                double edge = (random.nextDouble() - 0.5D) * (0.24D + 0.30D * strength);
+                Vec3 contact = new Vec3(impactX - dirZ * edge, pool, impactZ + dirX * edge);
+                double lift = Math.min(1D, exposedDepth * 2D) * (0.035D + strength * 0.055D);
+                Vec3 jet = new Vec3(dirX * 0.025D - dirZ * edge * 0.22D, lift, dirZ * 0.025D + dirX * edge * 0.22D);
+                budget -= spawnOpeningParticle(level, toCamera, camera, ModParticles.SHIP_SPLASH.get(), contact, jet);
+            }
             int count = Math.min(budget, 1 + (int) (strength * (exposed ? 4.0F : 2.0F)));
             for (int c = 0; c < count; c++) {
                 double speed = 0.075D + strength * 0.19D + random.nextDouble() * 0.08D;
@@ -925,34 +987,28 @@ public final class ShipWaterRenderer {
         }
         if (smoothedBoxes.length != source.length || otherShip) {
             smoothedBoxes = source.clone();
+            previousLevels = new float[source.length / BOX_STRIDE];
+            lastTarget = null;
             smoothedShipId = data.shipId();
             smoothedPhysical = data.physical();
             return smoothedBoxes;
         }
-        // 指数趋近：时间常数约 100ms，和 10 Hz 的同步步长对齐，水面连续而不是台阶。
-        float alpha = 1.0F - (float) Math.exp(-dt * 10.0F);
-        for (int i = 0; i + 6 < smoothedBoxes.length; i += 7) {
-            boolean sameBox = smoothedBoxes[i] == source[i]
-                    && smoothedBoxes[i + 1] == source[i + 1]
-                    && smoothedBoxes[i + 2] == source[i + 2]
-                    && smoothedBoxes[i + 3] == source[i + 3]
-                    && smoothedBoxes[i + 4] == source[i + 4]
-                    && smoothedBoxes[i + 5] == source[i + 5];
-            smoothedBoxes[i] = source[i];
-            smoothedBoxes[i + 1] = source[i + 1];
-            smoothedBoxes[i + 2] = source[i + 2];
-            smoothedBoxes[i + 3] = source[i + 3];
-            smoothedBoxes[i + 4] = source[i + 4];
-            smoothedBoxes[i + 5] = source[i + 5];
-            float target = source[i + 6];
-            float current = smoothedBoxes[i + 6];
-            if (!sameBox || target <= source[i + 1] || Math.abs(target - current) > 4.0F) {
-                // 重扫/瞬移：直接对齐，避免水面慢慢爬过一大段。
-                current = target;
-            } else {
-                current += (target - current) * alpha;
+        // Advance once per snapshot, including the last step down to a dry deck.
+        if (source != lastTarget) {
+            transition = 0;
+            for (int i = 0; i < source.length; i += BOX_STRIDE) {
+                boolean same = Arrays.equals(smoothedBoxes, i, i + 6, source, i, i + 6);
+                float from = smoothedBoxes[i + 6];
+                float to = source[i + 6];
+                previousLevels[i / BOX_STRIDE] = same && Math.abs(from - to) <= 4 ? from : to;
             }
-            smoothedBoxes[i + 6] = current;
+            System.arraycopy(source, 0, smoothedBoxes, 0, source.length);
+            lastTarget = source;
+        }
+        transition = Math.min(1, transition + dt * 10);
+        for (int i = 6; i < source.length; i += BOX_STRIDE) {
+            float from = previousLevels[i / BOX_STRIDE];
+            smoothedBoxes[i] = transition == 1 ? source[i] : from + (source[i] - from) * transition;
         }
         return smoothedBoxes;
     }
