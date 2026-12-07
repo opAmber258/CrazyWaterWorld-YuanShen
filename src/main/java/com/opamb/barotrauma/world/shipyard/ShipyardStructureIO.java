@@ -133,26 +133,58 @@ public final class ShipyardStructureIO {
                                            CompoundTag tag, TagCounts counts,
                                            String ownerUuid, String ownerName, boolean verified) {
         synchronized (lockFor(id)) {
+            Path dir = ShipLibrary.directory(id);
+            Path target = ShipLibrary.structurePath(id);
+            Path temp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
+            Path backup = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".bak");
+            boolean hadOriginal = false;
+            boolean movedNewStructure = false;
             try {
-                Path dir = ShipLibrary.directory(id);
                 Files.createDirectories(dir);
-                Path temp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
                 NbtIo.writeCompressed(tag, temp.toFile());
-                try {
-                    Files.move(temp, ShipLibrary.structurePath(id),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-                } catch (java.nio.file.AtomicMoveNotSupportedException fallback) {
-                    Files.move(temp, ShipLibrary.structurePath(id),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                if (Files.exists(target)) {
+                    Files.copy(target, backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    hadOriginal = true;
                 }
+                ShipLibrary.moveReplace(temp, target);
+                movedNewStructure = true;
                 ShipLibrary.Entry entry = new ShipLibrary.Entry(id, name, sizeX, sizeY, sizeZ,
                         counts.shipBlocks(), counts.devices(), System.currentTimeMillis(), dir,
                         ownerUuid == null ? "" : ownerUuid, ownerName == null ? "" : ownerName, verified);
-                return ShipLibrary.writeMeta(dir, entry);
+                boolean metaOk = ShipLibrary.writeMeta(dir, entry);
+                if (!metaOk) {
+                    rollbackStructure(target, backup, hadOriginal);
+                    return false;
+                }
+                if (hadOriginal) {
+                    Files.deleteIfExists(backup);
+                }
+                return true;
             } catch (IOException | RuntimeException ignored) {
+                if (movedNewStructure) {
+                    rollbackStructure(target, backup, hadOriginal);
+                } else {
+                    try {
+                        Files.deleteIfExists(temp);
+                        if (hadOriginal) {
+                            Files.deleteIfExists(backup);
+                        }
+                    } catch (IOException ignoredCleanup) {
+                    }
+                }
                 return false;
             }
+        }
+    }
+
+    private static void rollbackStructure(Path target, Path backup, boolean hadOriginal) {
+        try {
+            if (hadOriginal && Files.exists(backup)) {
+                ShipLibrary.moveReplace(backup, target);
+            } else {
+                Files.deleteIfExists(target);
+            }
+        } catch (IOException ignored) {
         }
     }
 

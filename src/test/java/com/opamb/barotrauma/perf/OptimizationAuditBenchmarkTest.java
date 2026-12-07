@@ -446,6 +446,32 @@ class OptimizationAuditBenchmarkTest {
             assertEquals(DeepSeaNoise.noise3(987654321L, x, 0.0D, z),
                     DeepSeaNoise.noise2(987654321L, x, z), 1.0E-15D);
         }
+
+        // Fix F: ShipState.replaceGeometry() 拆分连海空腔时 knownInterior.size() 不变也不得越界
+        BlockPos p0 = new BlockPos(0, 0, 0);
+        BlockPos p1 = new BlockPos(2, 0, 0);
+        var sealedBoth = new ShipGeometry.Result(
+                List.of(new ShipGeometry.Compartment(Set.of(p0, p1), 0)),
+                List.of(), 4, 2, new ShipGeometry.Bounds(0, 0, 0, 2, 0, 0),
+                Set.of(new BlockPos(1, 0, 0)), List.of(), Set.of());
+        ShipState splitState = new ShipState(sealedBoth, MachineCount.EMPTY);
+        // 1) 先变为 1 个包含 p0、p1 的连海空腔，并预热缓存（长度 = 1）
+        var onePocket = new ShipGeometry.Result(
+                List.of(),
+                List.of(new ShipGeometry.Compartment(Set.of(p0, p1), 0)),
+                4, 0, new ShipGeometry.Bounds(0, 0, 0, 2, 0, 0),
+                Set.of(new BlockPos(1, 0, 0)), List.of(), Set.of());
+        splitState.replaceGeometry(onePocket);
+        assertEquals(0.0D, splitState.buoyancyWaterRatio(), 1.0E-9D);
+        // 2) 再拆为 2 个连海空腔，knownInterior.size() 仍为 2，buoyancyWaterRatio() 必须正常重算而非越界
+        var twoPockets = new ShipGeometry.Result(
+                List.of(),
+                List.of(new ShipGeometry.Compartment(Set.of(p0), 0),
+                        new ShipGeometry.Compartment(Set.of(p1), 1)),
+                4, 0, new ShipGeometry.Bounds(0, 0, 0, 2, 0, 0),
+                Set.of(new BlockPos(1, 0, 0)), List.of(), Set.of());
+        splitState.replaceGeometry(twoPockets);
+        assertEquals(0.0D, splitState.buoyancyWaterRatio(), 1.0E-9D);
     }
 
     // ------------------------------------------------------------------

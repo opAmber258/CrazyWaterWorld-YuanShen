@@ -280,11 +280,19 @@ public final class ShipyardServer {
 
         int step(int limit) {
             int count = 0;
+            int newChunkLoads = 0;
+            final int maxChunkLoadsPerTick = 4;
             int minBuildY = level.getMinBuildHeight();
             BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
             Set<BlockPos> tracked = SCAFFOLDS.get(plot.index);
-            // 按区块 → 区段顺序遍历并跳过 hasOnlyAir() 空区段，避免单 tick 同步加载 32+ 区块与空扫全地块。
+            // 按区块 → 区段顺序遍历并跳过 hasOnlyAir() 空区段；对未加载外围区块单独限制每 tick 同步加载数，避免单 tick 集中卡顿。
             while (!done && count < limit) {
+                if (!level.hasChunk(cx, cz)) {
+                    if (newChunkLoads >= maxChunkLoadsPerTick) {
+                        break;
+                    }
+                    newChunkLoads++;
+                }
                 var chunk = level.getChunk(cx, cz);
                 var sections = chunk.getSections();
                 while (secIdx <= maxSec && count < limit) {

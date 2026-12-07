@@ -304,12 +304,14 @@ public final class ShipyardManager {
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         // 撤销历史是会话级的；登录进另一个存档后旧坐标不能继续生效。
-        WAS_SPECTATOR.remove(event.getEntity().getUUID());
         ShipyardServer.clearPlayer(event.getEntity().getUUID());
         ShipyardTestService.cancelPendingLaunch(event.getEntity().getUUID());
         if (event.getEntity() instanceof ServerPlayer sp) {
-            // 登出前撤销船厂临时飞行权限，避免 mayfly 写入玩家 NBT 泄漏到主世界。
+            // 登出前撤销船厂临时飞行权限并恢复观察者模式（内部负责清理 WAS_SPECTATOR），
+            // 避免提前删除记录导致观察者模式无法恢复或 mayfly 写入玩家 NBT 泄漏到主世界。
             restoreNormalFlight(sp);
+        } else {
+            WAS_SPECTATOR.remove(event.getEntity().getUUID());
         }
         MinecraftServer server = event.getEntity().getServer();
         ServerLevel shipyard = server == null ? null : server.getLevel(ModDimensions.SHIPYARD);

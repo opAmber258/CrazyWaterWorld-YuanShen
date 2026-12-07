@@ -78,8 +78,8 @@ public final class TurretRenderer implements BlockEntityRenderer<TurretBlockEnti
         float barrelAlpha = groupAlpha(spec, pivotWorld, camera, yaw, pitch,
                 model.barrel(), true);
         boolean needCutout = turntableAlpha >= 0.99F || barrelAlpha >= 0.99F;
-        boolean needTranslucent = (turntableAlpha > 0.02F && turntableAlpha < 0.99F)
-                || (barrelAlpha > 0.02F && barrelAlpha < 0.99F);
+        boolean needTranslucent = (turntableAlpha > 0.01F && turntableAlpha < 0.99F)
+                || (barrelAlpha > 0.01F && barrelAlpha < 0.99F);
         VertexConsumer cutout = needCutout ? buffer.getBuffer(RenderType.entityCutoutNoCull(atlas)) : null;
         VertexConsumer translucent = needTranslucent ? buffer.getBuffer(RenderType.entityTranslucent(atlas)) : null;
 

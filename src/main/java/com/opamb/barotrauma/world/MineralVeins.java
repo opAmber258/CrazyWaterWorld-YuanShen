@@ -666,11 +666,7 @@ public final class MineralVeins {
         void queuePlacement(BlockPos pos, MineralType mineral) {
             BlockPos immutable = pos.immutable();
             long ck = ChunkPos.asLong(immutable.getX() >> 4, immutable.getZ() >> 4);
-            Set<BlockPos> removes = pendingRemoveByChunk.get(ck);
-            if (removes != null) {
-                removes.remove(immutable);
-                if (removes.isEmpty()) pendingRemoveByChunk.remove(ck);
-            }
+            // 保留同一位置的待删除记录：flushChunk 会先移除旧矿床再落新矿种，避免旧矿占格导致新矿丢失。
             pendingPlaceByChunk.computeIfAbsent(ck, k -> new HashMap<>()).put(immutable, mineral);
         }
 
@@ -704,16 +700,110 @@ public final class MineralVeins {
                 changed = true;
                 for (Map.Entry<BlockPos, MineralType> entry : placements.entrySet()) {
                     BlockPos pos = entry.getKey();
-                    if (!level.hasChunkAt(pos) || !level.getBlockState(pos).isAir()) {
+                    if (!level.hasChunkAt(pos)) {
                         continue;
+                    }
+                    BlockPos target = pos;
+                    if (!level.getBlockState(pos).isAir()) {
+                        // 预测格已被玩家方块占用：绝不覆盖玩家建筑，在邻近有效暴露岩面补放并同步更新任务簇坐标。
+                        target = findFallbackSurface(level, pos);
+                        if (target == null) {
+                            continue;
+                        }
                     }
                     BlockState state = ModBlocks.MINERAL_DEPOSIT.get().defaultBlockState()
                             .setValue(MineralDepositBlock.TYPE, entry.getValue());
-                    level.setBlock(pos, state, 3);
+                    if (level.setBlock(target, state, 3) && !target.equals(pos)) {
+                        relocateRecordedPos(pos, target);
+                    }
                 }
             }
             if (changed) {
                 syncPendingToTag();
+            }
+        }
+
+        private static BlockPos findFallbackSurface(ServerLevel level, BlockPos origin) {
+            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+            BlockPos.MutableBlockPos neighbor = new BlockPos.MutableBlockPos();
+            Direction[] dirs = Direction.values();
+            for (int r = 1; r <= 6; r++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    for (int dy = -r; dy <= r; dy++) {
+                        for (int dz = -r; dz <= r; dz++) {
+                            if (Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))) != r) {
+                                continue;
+                            }
+                            int x = origin.getX() + dx;
+                            int y = origin.getY() + dy;
+                            int z = origin.getZ() + dz;
+                            cursor.set(x, y, z);
+                            if (level.isOutsideBuildHeight(cursor) || !level.hasChunkAt(cursor)) {
+                                continue;
+                            }
+                            if (!level.getBlockState(cursor).isAir()) {
+                                continue;
+                            }
+                            for (Direction dir : dirs) {
+                                neighbor.setWithOffset(cursor, dir);
+                                if (!level.hasChunkAt(neighbor)) {
+                                    continue;
+                                }
+                                BlockState rock = level.getBlockState(neighbor);
+                                if (rock.is(Blocks.STONE) || rock.is(Blocks.DEEPSLATE)
+                                        || rock.is(Blocks.TUFF) || rock.is(Blocks.PACKED_ICE)) {
+                                    return cursor.immutable();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        private void relocateRecordedPos(BlockPos oldPos, BlockPos newPos) {
+            long oldPacked = oldPos.asLong();
+            long newPacked = newPos.asLong();
+            boolean dirty = false;
+            for (String key : routes.getAllKeys()) {
+                if (KEY_PENDING_PLACE.equals(key) || KEY_PENDING_REMOVE.equals(key)) {
+                    continue;
+                }
+                if (key.startsWith("clusters:") && routes.contains(key, Tag.TAG_LIST)) {
+                    ListTag list = routes.getList(key, Tag.TAG_COMPOUND);
+                    for (int i = 0; i < list.size(); i++) {
+                        CompoundTag tag = list.getCompound(i);
+                        long[] arr = tag.getLongArray("blocks");
+                        boolean replaced = false;
+                        for (int j = 0; j < arr.length; j++) {
+                            if (arr[j] == oldPacked) {
+                                arr[j] = newPacked;
+                                replaced = true;
+                            }
+                        }
+                        if (replaced) {
+                            tag.putLongArray("blocks", arr);
+                            dirty = true;
+                        }
+                    }
+                } else if (routes.contains(key, Tag.TAG_LONG_ARRAY)) {
+                    long[] arr = routes.getLongArray(key);
+                    boolean replaced = false;
+                    for (int j = 0; j < arr.length; j++) {
+                        if (arr[j] == oldPacked) {
+                            arr[j] = newPacked;
+                            replaced = true;
+                        }
+                    }
+                    if (replaced) {
+                        routes.putLongArray(key, arr);
+                        dirty = true;
+                    }
+                }
+            }
+            if (dirty) {
+                setDirty();
             }
         }
 

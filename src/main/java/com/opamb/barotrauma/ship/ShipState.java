@@ -326,6 +326,8 @@ public final class ShipState {
         this.leakInsideCells = null;
         this.waterBoxCache = null;
         this.waterBoxCacheTick = Long.MIN_VALUE;
+        this.cachedPocketInteriorVolumes = null;
+        this.cachedPocketKnownSize = -1;
         this.simulation = new ShipSimulation(next, machines, knownInterior);
         this.simulation.copySettingsFrom(old);
         // 连续砸洞时水位不能归零：旧水量按格子搬进新几何（并舱/拆舱都守恒）。
@@ -1045,7 +1047,9 @@ public final class ShipState {
         List<ShipGeometry.Compartment> pockets = geometry.openPockets();
         int pocketCount = pockets.size();
         if (pocketCount > 0) {
-            if (cachedPocketInteriorVolumes == null || cachedPocketKnownSize != knownInterior.size()) {
+            if (cachedPocketInteriorVolumes == null
+                    || cachedPocketInteriorVolumes.length != pocketCount
+                    || cachedPocketKnownSize != knownInterior.size()) {
                 int[] vols = new int[pocketCount];
                 for (int i = 0; i < pocketCount; i++) {
                     vols[i] = interiorCellsOf(pockets.get(i)).size();

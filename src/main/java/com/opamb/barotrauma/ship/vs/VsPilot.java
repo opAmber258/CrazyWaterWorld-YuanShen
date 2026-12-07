@@ -1330,23 +1330,57 @@ public final class VsPilot {
     }
 
     private static void doClearShipVolumeWater(ServerLevel level, int dx, int dy, int dz) {
-        // 空气海域（THE_DEEP）不存在真实海水方块：避免航行时每移动 1 格即遍历全船 5,000–20,000 格。
-        if (com.opamb.barotrauma.world.OceanEnvironment.isOceanDimension(level)) {
-            interiorOffsetX = dx;
-            interiorOffsetY = dy;
-            interiorOffsetZ = dz;
-            return;
-        }
         interiorOffsetX = dx;
         interiorOffsetY = dy;
         interiorOffsetZ = dz;
         int changed = 0;
-        // 舱室 + 船壳缓冲层都要清。船壳格在物理船上也是空气（方块在船坞），
-        // 装配/换格瞬间灌进去的水不清掉，就会在舱底/船壳里留下一滩真实海水；
-        // 舱内水位由模拟 + 客户端自绘，真实海水只允许留在船壳更外侧。
+        // 舱室 + 船壳缓冲层都要清（同时兼顾 SHIPYARD_TEST 真实水与旧存档 THE_DEEP 残留水）。
+        // 借助区段 hasOnlyAir() 快速跳过现代空气海域纯空气段，既保留完整清理语义又消除无效查表。
         java.util.List<BlockPos> cells = guardCells.isEmpty() ? interiorCells : guardCells;
+        int minBuildY = level.getMinBuildHeight();
+        int maxBuildY = level.getMaxBuildHeight();
+        int lastCx = Integer.MIN_VALUE;
+        int lastCz = Integer.MIN_VALUE;
+        net.minecraft.world.level.chunk.LevelChunk cachedChunk = null;
+        net.minecraft.world.level.chunk.LevelChunkSection[] cachedSections = null;
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (BlockPos cell : cells) {
-            changed += clearWaterAt(level, cell.offset(dx, dy, dz));
+            int tx = cell.getX() + dx;
+            int ty = cell.getY() + dy;
+            int tz = cell.getZ() + dz;
+            if (ty < minBuildY || ty >= maxBuildY) {
+                continue;
+            }
+            int cx = tx >> 4;
+            int cz = tz >> 4;
+            if (cx != lastCx || cz != lastCz) {
+                lastCx = cx;
+                lastCz = cz;
+                if (level.hasChunk(cx, cz)) {
+                    cachedChunk = level.getChunk(cx, cz);
+                    cachedSections = cachedChunk.getSections();
+                } else {
+                    cachedChunk = null;
+                    cachedSections = null;
+                }
+            }
+            if (cachedSections == null) {
+                continue;
+            }
+            int si = (ty - minBuildY) >> 4;
+            if (si < 0 || si >= cachedSections.length) {
+                continue;
+            }
+            net.minecraft.world.level.chunk.LevelChunkSection section = cachedSections[si];
+            if (section == null || section.hasOnlyAir()) {
+                continue;
+            }
+            if (section.getBlockState(tx & 15, ty & 15, tz & 15).getFluidState()
+                    .is(net.minecraft.tags.FluidTags.WATER)) {
+                cursor.set(tx, ty, tz);
+                level.setBlock(cursor, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2);
+                changed++;
+            }
         }
         if (changed > 0) {
             LOGGER.info("[vs] 舱内排水：清掉 {} 格（偏移 {},{},{}）", changed, dx, dy, dz);
