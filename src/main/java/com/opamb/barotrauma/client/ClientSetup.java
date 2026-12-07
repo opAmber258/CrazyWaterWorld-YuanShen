@@ -36,6 +36,7 @@ public final class ClientSetup {
         event.register(VanillaLightingClient.TOGGLE);
         event.register(ShipyardClient.TOGGLE_EDITOR);
         event.register(CorpseDragClient.GRAB);
+        event.register(WorldLabelClient.SHOW);
     }
 
     /** 客户端初始化：干燥区回调、渲染层与菜单界面注册。 */

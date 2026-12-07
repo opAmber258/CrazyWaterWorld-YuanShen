@@ -142,7 +142,7 @@ public final class ShipBlockUseEvents {
     }
 
     /** 这些方块的 {@code use} 才是“打开/搬东西”；船壳、梯子等不要拦。 */
-    private static boolean interactive(BlockState state) {
+    static boolean interactive(BlockState state) {
         var block = state.getBlock();
         return block instanceof BulkheadDoorBlock
                 || block instanceof HatchBlock

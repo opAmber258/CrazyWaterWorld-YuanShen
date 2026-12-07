@@ -223,6 +223,7 @@
   "block.barotrauma.drain_pump": "Drain Pump",
   "item.barotrauma.drain_pump": "Drain Pump",
   "key.categories.barotrauma": "Barotrauma",
+  "key.barotrauma.interaction_labels": "Show interaction labels",
   "key.barotrauma.hammerhead_corpse": "Grab or Release Corpse",
   "campaign.barotrauma.title": "Campaign sea chart",
   "campaign.barotrauma.chart.depart": "Start",

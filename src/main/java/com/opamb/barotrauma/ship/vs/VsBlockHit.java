@@ -40,6 +40,17 @@ public final class VsBlockHit {
         return VsClientTurret.toWorld((ClientLevel) level, pos, point);
     }
 
+    public static Vec3 interactionPoint(Level level, BlockPos pos, Vec3 point, boolean toWorld) {
+        if (!VsSupport.available()) return point;
+        var ship = VSGameUtilsKt.getShipManagingPos(level, pos);
+        if (ship == null) return point;
+        var pose = ship instanceof org.valkyrienskies.core.api.ships.ClientShip clientShip
+                ? clientShip.getRenderTransform() : ship.getTransform();
+        var matrix = toWorld ? pose.getShipToWorld() : pose.getWorldToShip();
+        Vector3d result = matrix.transformPosition(new Vector3d(point.x, point.y, point.z));
+        return new Vec3(result.x, result.y, result.z);
+    }
+
     private static boolean inCell(BlockPos pos, Vec3 point) {
         Vec3 delta = point.subtract(Vec3.atCenterOf(pos));
         return Math.abs(delta.x) <= CELL_LIMIT && Math.abs(delta.y) <= CELL_LIMIT

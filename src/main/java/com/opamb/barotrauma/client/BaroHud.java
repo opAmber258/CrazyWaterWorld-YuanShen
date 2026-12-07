@@ -130,7 +130,7 @@ public final class BaroHud {
     }
 
     private static void drawCrateShelfHint(GuiGraphics graphics, Minecraft minecraft) {
-        if (minecraft.screen != null || !(minecraft.hitResult instanceof BlockHitResult hit)
+        if (WorldLabelClient.active() || minecraft.screen != null || !(minecraft.hitResult instanceof BlockHitResult hit)
                 || hit.getType() != HitResult.Type.BLOCK) return;
         var state = minecraft.level.getBlockState(hit.getBlockPos());
         if (!state.is(ModBlocks.CRATE_SHELF.get())) return;
