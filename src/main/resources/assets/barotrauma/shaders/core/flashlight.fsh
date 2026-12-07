@@ -8,6 +8,7 @@ uniform mat4 InverseProjection;
 uniform vec4 BeamOrigin;
 uniform vec4 BeamDirection;
 uniform float BeamRange;
+uniform vec3 BeamTint;
 uniform float FilledBeam;
 uniform vec4 PlayerHalo;
 uniform float DeepScene;
@@ -194,7 +195,7 @@ void main() {
     if (ScatterPass > 0.0) {
         if (scatter <= 0.0) discard;
         // The water before a far rock is lit just like the water on adjacent empty rays.
-        fragColor = vec4(hazeColor * scatter * BeamOrigin.w, 0.0);
+        fragColor = vec4(hazeColor * BeamTint * scatter * BeamOrigin.w, 0.0);
         return;
     }
     float halo = 0.0;
@@ -215,8 +216,9 @@ void main() {
     // Colorful Lighting 混合天空和方块项，未照亮的表面最多得到两个 8 位光图码值。
     float existingLight = smoothstep(2.0 / 255.0, 3.0 / 255.0, scenePeak);
     float exposure = max(beamExposure, nearExposure);
-    vec3 reflected = whiteLight(scene, exposure);
+    vec3 reflected = whiteLight(scene, exposure) * mix(vec3(1.0), BeamTint,
+            beamExposure / max(exposure, 0.0001));
     vec3 base = RemoveDarkFloor > 0.5 ? scene * max(existingLight, KeepDimScene) : vec3(0.0);
-    vec3 haze = hazeColor * scatter;
+    vec3 haze = hazeColor * BeamTint * scatter;
     fragColor = vec4(base + reflected + haze * BeamOrigin.w, RemoveDarkFloor);
 }

@@ -94,7 +94,7 @@ public class CabinetRenderer extends GeoBlockRenderer<CabinetBlockEntity> {
 
     public CabinetRenderer() {
         super(new KindModel());
-        addRenderLayer(new CrateShelfLayer(this));
+        addRenderLayer(new ContentsLayer(this));
     }
 
     @Override
@@ -119,6 +119,7 @@ public class CabinetRenderer extends GeoBlockRenderer<CabinetBlockEntity> {
     }
 
     private boolean assetsReady(CabinetBlockEntity animatable) {
+        if (animatable.kind() == CabinetBlock.Kind.OXYGEN_TANK_SHELF) return false;
         var current = GeckoLibCache.getBakedModels();
         if (current != bakedModels) {
             ASSETS_READY.clear();
@@ -183,9 +184,9 @@ public class CabinetRenderer extends GeoBlockRenderer<CabinetBlockEntity> {
      * GeckoLib 的模型空间里（{@code translate(0.5, 0, 0.5)} + 朝向旋转），
      * 所以箱子坐标直接按 geo 的像素写。
      */
-    private static final class CrateShelfLayer extends GeoRenderLayer<CabinetBlockEntity> {
+    private static final class ContentsLayer extends GeoRenderLayer<CabinetBlockEntity> {
 
-        CrateShelfLayer(GeoRenderer<CabinetBlockEntity> renderer) {
+        ContentsLayer(GeoRenderer<CabinetBlockEntity> renderer) {
             super(renderer);
         }
 
@@ -193,11 +194,22 @@ public class CabinetRenderer extends GeoBlockRenderer<CabinetBlockEntity> {
         public void render(PoseStack poseStack, CabinetBlockEntity animatable, BakedGeoModel model,
                            RenderType renderType, MultiBufferSource bufferSource, VertexConsumer buffer,
                            float partialTick, int packedLight, int packedOverlay) {
-            if (animatable.kind() != CabinetBlock.Kind.CRATE_SHELF || animatable.getLevel() == null) {
-                return;
-            }
+            if (animatable.getLevel() == null) return;
             ItemRenderer itemRenderer = Minecraft.getInstance().getItemRenderer();
             int seed = (int) animatable.getBlockPos().asLong();
+            if (animatable.kind() == CabinetBlock.Kind.DIVING_SUIT_LOCKER) {
+                ItemStack suit = animatable.getItem(0);
+                if (suit.isEmpty()) return;
+                poseStack.pushPose();
+                poseStack.translate(0.0D, animatable.kind().height() / 32.0D,
+                        animatable.kind().depthMax() / 16.0D + 0.03D);
+                poseStack.scale(0.78F, 0.78F, 0.78F);
+                itemRenderer.renderStatic(suit, ItemDisplayContext.NONE, packedLight, packedOverlay,
+                        poseStack, bufferSource, animatable.getLevel(), seed);
+                poseStack.popPose();
+                return;
+            }
+            if (animatable.kind() != CabinetBlock.Kind.CRATE_SHELF) return;
             for (int tier = 0; tier < CabinetBlockEntity.CRATE_TIERS; tier++) {
                 ItemStack stack = animatable.getItem(tier);
                 if (stack.isEmpty()) {

@@ -9,6 +9,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.material.Fluid;
@@ -79,6 +80,13 @@ public abstract class GuiMixin {
     private ItemStack barotrauma$vanillaOffhand(Player player) {
         ItemStack offhand = player.getOffhandItem();
         return TwoHanded.is(offhand) ? ItemStack.EMPTY : offhand;
+    }
+
+    @Redirect(method = "tick()V", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/player/Inventory;getSelected()Lnet/minecraft/world/item/ItemStack;"))
+    private ItemStack barotrauma$highlightCarriedItem(Inventory inventory) {
+        ItemStack hands = TwoHanded.heldBy(inventory.player);
+        return hands.isEmpty() ? inventory.getSelected() : hands;
     }
 
     /** The carry slot draws the selection while the hotbar is locked. */

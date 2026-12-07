@@ -65,13 +65,9 @@ public final class ItemTooltip {
         title.setStyle(title.getStyle().withColor(0xFFFFFF).withItalic(stack.hasCustomHoverName()));
         if (stack.getMaxDamage() > 0 && stack.getDamageValue() > 0) {
             float condition = Mth.clamp(1.0F - (float) stack.getDamageValue() / stack.getMaxDamage(), 0, 1);
-            int color = condition < 0.5F
-                    ? lerpColor(condition * 2, EMPTY, HALF)
-                    : lerpColor((condition - 0.5F) * 2, HALF, FULL);
             int percent = (int) (100L * Math.max(0, stack.getMaxDamage() - stack.getDamageValue())
                     / stack.getMaxDamage());
-            title.append(Component.translatable("tooltip.barotrauma.item_condition", percent)
-                    .withStyle(s -> s.withColor(color).withItalic(false)));
+            title.append(conditionText(percent, condition));
         }
         lines.set(0, title);
 
@@ -105,6 +101,14 @@ public final class ItemTooltip {
             }
             lines.add(index++, Component.literal(label).withStyle(s -> s.withColor(TEXT)));
         }
+    }
+
+    public static Component conditionText(int percent, float condition) {
+        int color = condition < 0.5F
+                ? lerpColor(condition * 2, EMPTY, HALF)
+                : lerpColor((condition - 0.5F) * 2, HALF, FULL);
+        return Component.translatable("tooltip.barotrauma.item_condition", percent)
+                .withStyle(style -> style.withColor(color).withItalic(false));
     }
 
     private static int lerpColor(float fraction, int from, int to) {

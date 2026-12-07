@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.event;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.equipment.EquipmentData;
 import com.opamb.barotrauma.equipment.ItemSubSlot;
 import com.opamb.barotrauma.item.FlashlightItem;
 import com.opamb.barotrauma.item.FlashlightState;
@@ -36,6 +37,9 @@ public final class FlashlightLightEvents {
                 drain(player, emitter);
             }
             light = emitter.state();
+        }
+        if (player.isAlive() && !player.isSpectator() && EquipmentData.hasDivingSuit(player)) {
+            light |= FlashlightState.DIVING_SUIT_LAMP;
         }
         ((FlashlightState) player).barotrauma$setFlashlight(light);
     }
