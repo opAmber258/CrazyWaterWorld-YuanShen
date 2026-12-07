@@ -63,9 +63,11 @@ public final class ShipLibrary {
         ensureRoot();
         ShipyardBuiltins.ensureInstalled();
         List<Entry> entries = new ArrayList<>();
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
         try (var stream = Files.list(root())) {
             stream.filter(Files::isDirectory).forEach(dir -> {
                 String id = dir.getFileName().toString();
+                seenIds.add(id);
                 Path meta = dir.resolve(META_FILE);
                 if (!Files.isRegularFile(meta)) {
                     CACHE.remove(id);
@@ -90,6 +92,7 @@ public final class ShipLibrary {
         } catch (IOException ignored) {
             return List.of();
         }
+        CACHE.keySet().retainAll(seenIds);
         entries.sort(Comparator.comparingLong(Entry::modified).reversed());
         return entries;
     }
@@ -190,12 +193,21 @@ public final class ShipLibrary {
             Path meta = dir.resolve(META_FILE);
             Path temp = dir.resolve(META_FILE + ".tmp");
             Files.writeString(temp, json.toString(), StandardCharsets.UTF_8);
-            Files.move(temp, meta, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            moveReplace(temp, meta);
             CACHE.remove(entry.id());
             return true;
         } catch (IOException ignored) {
             // 上层通过返回值判断保存是否完整。
             return false;
+        }
+    }
+
+    /** 原子替换目标文件；在不支持 ATOMIC_MOVE 的文件系统上统一降级为普通覆盖移动。 */
+    static void moveReplace(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException fallback) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

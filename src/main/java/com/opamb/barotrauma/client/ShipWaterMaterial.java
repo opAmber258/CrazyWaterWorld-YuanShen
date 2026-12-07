@@ -136,7 +136,7 @@ final class ShipWaterMaterial {
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LESS);
         RenderSystem.depthMask(refract);
-        boolean clampDepth = refract && eyeWet && !GL11.glIsEnabled(GL32.GL_DEPTH_CLAMP);
+        boolean clampDepth = refract && eyeWet;
         try {
             if (refract && seaFog) {
                 fillSubmergedScene(2.0F);
@@ -250,22 +250,33 @@ final class ShipWaterMaterial {
 
     private static boolean capture(RenderTarget target) {
         try {
+            boolean allocatedOrResized = false;
             if (scene == null || scene.isStencilEnabled() != target.isStencilEnabled()) {
                 release();
                 scene = new TextureTarget(target.width, target.height, true, Minecraft.ON_OSX);
                 if (target.isStencilEnabled()) {
                     scene.enableStencil();
                 }
+                allocatedOrResized = true;
             } else if (scene.width != target.width || scene.height != target.height) {
                 scene.resize(target.width, target.height, Minecraft.ON_OSX);
+                allocatedOrResized = true;
             }
             if (scene.filterMode != GL11.GL_LINEAR) {
                 scene.setFilterMode(GL11.GL_LINEAR);
             }
+            if (allocatedOrResized) {
+                // 排空前置 GL 错误，避免其它模组的历史错误误锁死本模组折射/海雾；且仅在创建/缩放 FBO 时校验一次，避免每帧 glGetError 管线停顿。
+                while (GlStateManager._getError() != GL11.GL_NO_ERROR) {
+                    // drain pre-existing errors
+                }
+            }
             copyScene(target, GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
-            int error = GlStateManager._getError();
-            if (error != GL11.GL_NO_ERROR) {
-                throw new IllegalStateException("OpenGL framebuffer blit: " + error);
+            if (allocatedOrResized) {
+                int error = GlStateManager._getError();
+                if (error != GL11.GL_NO_ERROR) {
+                    throw new IllegalStateException("OpenGL framebuffer blit: " + error);
+                }
             }
             return true;
         } catch (RuntimeException failure) {

@@ -50,34 +50,39 @@ public class CabinetRenderer extends GeoBlockRenderer<CabinetBlockEntity> {
     private static Map<ResourceLocation, BakedGeoModel> bakedModels;
 
     private static final class KindModel extends DefaultedBlockGeoModel<CabinetBlockEntity> {
+        private static final Map<CabinetBlock.Kind, ResourceLocation> MODEL_RES = new EnumMap<>(CabinetBlock.Kind.class);
+        private static final Map<CabinetBlock.Kind, ResourceLocation> TEXTURE_RES = new EnumMap<>(CabinetBlock.Kind.class);
+        private static final Map<CabinetBlock.Kind, ResourceLocation> ANIM_RES = new EnumMap<>(CabinetBlock.Kind.class);
+
+        static {
+            for (CabinetBlock.Kind kind : CabinetBlock.Kind.values()) {
+                String id = switch (kind) {
+                    case OXYGEN_TANK_SHELF, DIVING_SUIT_STATION -> "medium_steel_cabinet";
+                    default -> kind.id();
+                };
+                MODEL_RES.put(kind, new ResourceLocation(BarotraumaMod.MOD_ID, "geo/block/" + id + ".geo.json"));
+                TEXTURE_RES.put(kind, new ResourceLocation(BarotraumaMod.MOD_ID, "textures/block/" + id + ".png"));
+                ANIM_RES.put(kind, new ResourceLocation(BarotraumaMod.MOD_ID, "animations/block/" + id + ".animation.json"));
+            }
+        }
+
         KindModel() {
             super(new ResourceLocation(BarotraumaMod.MOD_ID, "cabinet"));
         }
 
-        /** 氧气瓶架/潜水服站尚无独立 geo，复用中型钢柜避免 GeckoLib 找不到模型崩溃。 */
-        private static String assetId(CabinetBlockEntity animatable) {
-            return switch (animatable.kind()) {
-                case OXYGEN_TANK_SHELF, DIVING_SUIT_STATION -> "medium_steel_cabinet";
-                default -> animatable.kind().id();
-            };
-        }
-
         @Override
         public ResourceLocation getModelResource(CabinetBlockEntity animatable) {
-            return new ResourceLocation(BarotraumaMod.MOD_ID,
-                    "geo/block/" + assetId(animatable) + ".geo.json");
+            return MODEL_RES.get(animatable.kind());
         }
 
         @Override
         public ResourceLocation getTextureResource(CabinetBlockEntity animatable) {
-            return new ResourceLocation(BarotraumaMod.MOD_ID,
-                    "textures/block/" + assetId(animatable) + ".png");
+            return TEXTURE_RES.get(animatable.kind());
         }
 
         @Override
         public ResourceLocation getAnimationResource(CabinetBlockEntity animatable) {
-            return new ResourceLocation(BarotraumaMod.MOD_ID,
-                    "animations/block/" + assetId(animatable) + ".animation.json");
+            return ANIM_RES.get(animatable.kind());
         }
 
         @Override

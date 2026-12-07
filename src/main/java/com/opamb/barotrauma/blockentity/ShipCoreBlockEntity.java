@@ -333,13 +333,24 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
             // 客户端整船收不到水盒（干区失效 → 全船水下滤镜）。
             if (due(now, be.lastWaterSyncGameTime, 2L)) {
                 be.lastWaterSyncGameTime = now;
-                com.opamb.barotrauma.network.ModNetwork.sendToAll(
+                com.opamb.barotrauma.ship.ShipCores.register(level, be);
+                com.opamb.barotrauma.network.ShipWaterStatePacket packet =
                         com.opamb.barotrauma.ship.ShipWaterStateBuilder.build(
                                 be.state, pos.asLong(), false, 0.0F, 0.0F, 0.0F,
-                                cell -> level.getBlockState(cell)
-                                        .isCollisionShapeFullBlock(level, cell),
-                                // 水包是广播的：带源维度，客户端在别的维度同坐标不画。
-                                level.dimension().location().toString()));
+                                cell -> level.hasChunkAt(cell)
+                                        && level.getBlockState(cell).isCollisionShapeFullBlock(level, cell),
+                                level.dimension().location().toString());
+                be.state.cacheWaterBoxes(now, true, packet);
+                boolean changed = be.lastSentWaterPacket == null
+                        || !java.util.Arrays.equals(be.lastSentWaterPacket.boxes(), packet.boxes())
+                        || !java.util.Arrays.equals(be.lastSentWaterPacket.breaches(), packet.breaches())
+                        || !java.util.Arrays.equals(be.lastSentWaterPacket.streams(), packet.streams())
+                        || !java.util.Arrays.equals(be.lastSentWaterPacket.sideFlows(), packet.sideFlows());
+                if (changed || due(now, be.lastWaterBroadcastGameTime, 20L)) {
+                    be.lastSentWaterPacket = packet;
+                    be.lastWaterBroadcastGameTime = now;
+                    com.opamb.barotrauma.network.ModNetwork.sendToDimension(level, packet);
+                }
             }
             // 船壳耐久：没受损时不发；有受损就低频刷新，受击/焊接时 force 立即发。
             // 第一次 tick 必须发一次（哪怕是空包），否则客户端可能留着上一艘船的血条。
@@ -503,7 +514,7 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
      */
     private void breachBlock(ServerLevel level, BlockPos pos, BlockState block,
                              @Nullable ServerPlayer player) {
-        if (!(block.getBlock() instanceof HullBlock)) {
+        if (!(block.getBlock() instanceof HullBlock hull)) {
             // 理论上不会发生；保留一个兜底，避免旧存档里的异常方块卡住 0% 状态。
             if (state != null) {
                 state.hullDamage().clear(pos);
@@ -516,7 +527,7 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
             state.hullDamage().setHealth(pos, 0.0F);
         }
         level.setBlock(pos, block.setValue(HullBlock.BREACHED, true), 3);
-        level.playSound(null, pos, SoundEvents.NETHERITE_BLOCK_BREAK,
+        level.playSound(null, pos, hull.getBreachSound(),
                 SoundSource.PLAYERS, 0.8F, 0.9F);
         ShipState next = rescan(level);
         next.addBreaches(List.of(pos));
@@ -552,8 +563,35 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
             return;
         }
         lastHullSyncGameTime = now;
-        ModNetwork.sendToAll(ShipHullDamagePacket.build(state, worldPosition.asLong(), false, 0.0F, 0.0F, 0.0F,
+        ModNetwork.sendToDimension(level, ShipHullDamagePacket.build(state, worldPosition.asLong(), false, 0.0F, 0.0F, 0.0F,
                 level.dimension().location().toString()));
+    }
+
+    private com.opamb.barotrauma.network.ShipWaterStatePacket lastSentWaterPacket;
+    private long lastWaterBroadcastGameTime = Long.MIN_VALUE;
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level != null && !level.isClientSide) {
+            com.opamb.barotrauma.ship.ShipCores.register(level, this);
+        }
+    }
+
+    @Override
+    public void onChunkUnloaded() {
+        super.onChunkUnloaded();
+        if (level != null && !level.isClientSide) {
+            com.opamb.barotrauma.ship.ShipCores.unregister(level, this);
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        super.setRemoved();
+        if (level != null && !level.isClientSide) {
+            com.opamb.barotrauma.ship.ShipCores.unregister(level, this);
+        }
     }
 
     /** 直接接管一份船状态（推进时用平移后的状态，免重扫）。 */

@@ -41,7 +41,7 @@ public class SonarBlockEntity extends ShipCoreBlockEntity {
 
     public static void clientTick(Level level, BlockPos pos, BlockState state, SonarBlockEntity be) {
         long now = level.getGameTime();
-        if (now - be.lastScan < SCAN_INTERVAL) {
+        if (be.lastScan != Long.MIN_VALUE && now - be.lastScan < SCAN_INTERVAL) {
             return;
         }
         be.lastScan = now;

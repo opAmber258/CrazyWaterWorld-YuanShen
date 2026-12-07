@@ -244,7 +244,8 @@ public class DrainPumpBlockEntity extends BlockEntity implements PowerConsumer, 
         double actual = requested * factor;
         // 耐久：只有泵真正在抽/注水（有电、流量非零）时才自然劣化；
         // 不能按请求流量算，否则停电时没转的泵也会掉耐久。
-        if (be.condition.tick(server, Math.abs(actual) > 0.1D)) {
+        if (be.condition.tick(server, Math.abs(actual) > 0.1D)
+                && (server.getGameTime() % 20L == 0L || be.condition.broken())) {
             be.setChanged();
         }
         if (be.condition.broken()) {

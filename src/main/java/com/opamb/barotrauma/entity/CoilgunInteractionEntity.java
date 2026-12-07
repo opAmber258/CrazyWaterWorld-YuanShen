@@ -39,13 +39,46 @@ public final class CoilgunInteractionEntity extends Entity {
     private static final EntityDataAccessor<BlockPos> MASTER = SynchedEntityData.defineId(
             CoilgunInteractionEntity.class, EntityDataSerializers.BLOCK_POS);
     private static final double NETWORK_TOLERANCE = 0.25;
+    private static final java.util.Map<Level, java.util.Set<CoilgunInteractionEntity>> ACTIVE_BY_LEVEL =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private int lastOwnerTick;
     private CoilgunHitbox.Pose collisionPose;
+    private AABB collisionBounds;
     private List<VoxelShape> collisionShapes = List.of();
+
+    public static boolean hasAny(Level level) {
+        synchronized (ACTIVE_BY_LEVEL) {
+            var set = ACTIVE_BY_LEVEL.get(level);
+            return set != null && !set.isEmpty();
+        }
+    }
 
     public CoilgunInteractionEntity(EntityType<? extends CoilgunInteractionEntity> type, Level level) {
         super(type, level);
         setNoGravity(true);
+    }
+
+    @Override
+    public void onAddedToWorld() {
+        super.onAddedToWorld();
+        synchronized (ACTIVE_BY_LEVEL) {
+            ACTIVE_BY_LEVEL.computeIfAbsent(level(), k -> java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()))
+                    .add(this);
+        }
+    }
+
+    @Override
+    public void onRemovedFromWorld() {
+        super.onRemovedFromWorld();
+        synchronized (ACTIVE_BY_LEVEL) {
+            var set = ACTIVE_BY_LEVEL.get(level());
+            if (set != null) {
+                set.remove(this);
+                if (set.isEmpty()) {
+                    ACTIVE_BY_LEVEL.remove(level());
+                }
+            }
+        }
     }
 
     @Override
@@ -86,6 +119,26 @@ public final class CoilgunInteractionEntity extends Entity {
                 transform, start, end, padding);
     }
 
+    public List<VoxelShape> collisionShapes(AABB query) {
+        TurretBlockEntity turret = turret();
+        if (turret == null) return List.of();
+        UnaryOperator<Vec3> transform = VsSupport.available()
+                ? VsBridge.collisionTransform(level(), masterPos()) : UnaryOperator.identity();
+        var pose = CoilgunHitbox.pose(masterPos(), TurretBlockEntity.mount(turret.getBlockState()),
+                turret.yaw(), turret.pitch(), turret.recoilPixels(0), transform);
+        if (collisionPose != null && pose.approxEquals(collisionPose)) {
+            return collisionBounds != null && !collisionBounds.intersects(query) ? List.of() : collisionShapes;
+        }
+        AABB bounds = pose.bounds();
+        if (!bounds.intersects(query)) {
+            return List.of();
+        }
+        collisionPose = pose;
+        collisionBounds = bounds;
+        collisionShapes = pose.collisionShapes();
+        return collisionShapes;
+    }
+
     public List<VoxelShape> collisionShapes() {
         TurretBlockEntity turret = turret();
         if (turret == null) return List.of();
@@ -93,8 +146,9 @@ public final class CoilgunInteractionEntity extends Entity {
                 ? VsBridge.collisionTransform(level(), masterPos()) : UnaryOperator.identity();
         var pose = CoilgunHitbox.pose(masterPos(), TurretBlockEntity.mount(turret.getBlockState()),
                 turret.yaw(), turret.pitch(), turret.recoilPixels(0), transform);
-        if (!pose.equals(collisionPose)) {
+        if (!pose.approxEquals(collisionPose)) {
             collisionPose = pose;
+            collisionBounds = pose.bounds();
             collisionShapes = pose.collisionShapes();
         }
         return collisionShapes;

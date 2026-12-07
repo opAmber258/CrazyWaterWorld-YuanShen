@@ -36,15 +36,19 @@ public final class UnderwaterSurvival {
     private UnderwaterSurvival() {
     }
 
-    /** 深水挤压的节流计数（60 tick = 3 秒）。 */
-    private static int pressureAccumulator;
-
     private static final Map<UUID, SwimSync> swimStates = new HashMap<>();
 
     private static final class SwimSync {
         boolean swimMovement;
         SwimStatePacket lastPacket;
         long lastLogTick = -10L;
+        /** 按玩家独立的深水挤压节流计数（60 tick = 3 秒），避免多人互相加速/清零。 */
+        int pressureAccumulator;
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(net.minecraftforge.event.server.ServerStoppedEvent event) {
+        swimStates.clear();
     }
 
     @SubscribeEvent
@@ -112,10 +116,10 @@ public final class UnderwaterSurvival {
             player.resetFallDistance();
             // P3：深水挤压——300m 以下裸潜每 3 秒 1 点（任务最深 600m，出舱拿黑匣子要快）
             double depth = -player.getEyePosition().y;
-            pressureAccumulator++;
+            swim.pressureAccumulator++;
             if (depth > com.opamb.barotrauma.ship.ShipPressure.playerSafeDepth(player)
-                    && pressureAccumulator >= 60) {
-                pressureAccumulator = 0;
+                    && swim.pressureAccumulator >= 60) {
+                swim.pressureAccumulator = 0;
                 var holder = player.level().registryAccess()
                         .registryOrThrow(Registries.DAMAGE_TYPE)
                         .getHolderOrThrow(MedicalDamageTypes.PRESSURE);

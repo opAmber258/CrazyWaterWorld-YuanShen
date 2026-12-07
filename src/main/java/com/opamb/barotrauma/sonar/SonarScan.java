@@ -165,26 +165,53 @@ public final class SonarScan {
             // 屏幕上就出现一个完美的球壳——用户看到的"一转就变成球"。未加载区块同理。
             byte[] kind = new byte[n * n * n];
 
-            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+            int minY = level.getMinBuildHeight();
+            int maxY = level.getMaxBuildHeight();
+            float coneMargin = stride * 2.0F;
             for (int i = 0; i < n; i++) {
                 int x = startX + i * stride;
+                int wx = cx + x;
+                int chunkX = wx >> 4;
+                int lx = wx & 15;
+                int x2 = x * x;
                 for (int k = 0; k < n; k++) {
                     int z = startZ + k * stride;
-                    if (x * x + z * z > terrainRangeSq) {
+                    int xz2 = x2 + z * z;
+                    if (xz2 > terrainRangeSq) {
                         continue;
                     }
+                    int wz = cz + z;
+                    int chunkZ = wz >> 4;
                     // 关键：没加载的区块**不能**去读。Level#getBlockState 会同步加载区块，
                     // 一次 48 m 扫描会硬拉 49 个区块，卡掉两百毫秒。读不到就保持"不知道"。
-                    if (!level.hasChunk((cx + x) >> 4, (cz + z) >> 4)) {
+                    if (!level.hasChunk(chunkX, chunkZ)) {
                         continue;
                     }
+                    net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunk(chunkX, chunkZ);
+                    net.minecraft.world.level.chunk.LevelChunkSection[] sections = chunk.getSections();
+                    int lz = wz & 15;
                     for (int j = 0; j < n; j++) {
                         int y = startY + j * stride;
-                        if (x * x + y * y + z * z > terrainRangeSq) {
+                        int distSq = xz2 + y * y;
+                        if (distSq > terrainRangeSq) {
                             continue;
                         }
-                        cursor.set(cx + x, cy + y, cz + z);
-                        BlockState state = level.getBlockState(cursor);
+                        if (directional && !inExpandedCone(x, y, z, distSq, ux, uy, uz, coneMargin)) {
+                            continue;
+                        }
+                        int wy = cy + y;
+                        if (wy < minY || wy >= maxY) {
+                            kind[index(i, j, k, n)] = EMPTY;
+                            continue;
+                        }
+                        int si = (wy - minY) >> 4;
+                        net.minecraft.world.level.chunk.LevelChunkSection section =
+                                si >= 0 && si < sections.length ? sections[si] : null;
+                        if (section == null || section.hasOnlyAir()) {
+                            kind[index(i, j, k, n)] = EMPTY;
+                            continue;
+                        }
+                        BlockState state = section.getBlockState(lx, wy & 15, lz);
                         kind[index(i, j, k, n)] = (byte) (state.isAir() || !state.getFluidState().isEmpty()
                                 ? EMPTY
                                 : (state.getBlock() instanceof com.opamb.barotrauma.block.MineralVeinBlock
@@ -380,10 +407,23 @@ public final class SonarScan {
         int chunkRadius = (r >> 4) + 1;
         int centerChunkX = cx >> 4;
         int centerChunkZ = cz >> 4;
+        int rSq = r * r;
+        BlockPos.MutableBlockPos neighborCursor = new BlockPos.MutableBlockPos();
         for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
+            int chunkX = centerChunkX + dx;
+            int minChunkX = chunkX << 4;
+            int clampedX = Mth.clamp(cx, minChunkX, minChunkX + 15) - cx;
+            int cdxSq = clampedX * clampedX;
+            if (cdxSq > rSq) {
+                continue;
+            }
             for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
-                int chunkX = centerChunkX + dx;
                 int chunkZ = centerChunkZ + dz;
+                int minChunkZ = chunkZ << 4;
+                int clampedZ = Mth.clamp(cz, minChunkZ, minChunkZ + 15) - cz;
+                if (cdxSq + clampedZ * clampedZ > rSq) {
+                    continue;
+                }
                 if (!level.hasChunk(chunkX, chunkZ)) {
                     continue;
                 }
@@ -413,7 +453,7 @@ public final class SonarScan {
                                 int ox = (chunkX << 4) + lx - cx;
                                 int oy = sectionY + ly - cy;
                                 int oz = (chunkZ << 4) + lz - cz;
-                                if (ox * ox + oy * oy + oz * oz > r * r) {
+                                if (ox * ox + oy * oy + oz * oz > rSq) {
                                     continue;
                                 }
                                 if (directional && !inCone(ox, oy, oz, ux, uy, uz)) {
@@ -426,12 +466,12 @@ public final class SonarScan {
                                 int wz = (chunkZ << 4) + lz;
                                 // 只有相邻矿格本身也会被本次扫描输出时才让它抑制当前点；
                                 // 射程外/锥外的邻居不能把可见矿脉挤掉。
-                                if (veinSuppresses(level, wx, wy, wz, ox, oy, oz,
-                                        -1, 0, 0, r, directional, ux, uy, uz)
-                                        || veinSuppresses(level, wx, wy, wz, ox, oy, oz,
-                                        0, -1, 0, r, directional, ux, uy, uz)
-                                        || veinSuppresses(level, wx, wy, wz, ox, oy, oz,
-                                        0, 0, -1, r, directional, ux, uy, uz)) {
+                                if (veinSuppresses(level, section, neighborCursor, lx, ly, lz, wx, wy, wz, ox, oy, oz,
+                                        -1, 0, 0, rSq, directional, ux, uy, uz)
+                                        || veinSuppresses(level, section, neighborCursor, lx, ly, lz, wx, wy, wz, ox, oy, oz,
+                                        0, -1, 0, rSq, directional, ux, uy, uz)
+                                        || veinSuppresses(level, section, neighborCursor, lx, ly, lz, wx, wy, wz, ox, oy, oz,
+                                        0, 0, -1, rSq, directional, ux, uy, uz)) {
                                     continue;
                                 }
                                 if (count >= MAX_POINTS - CONTACT_POINT_RESERVE) {
@@ -448,29 +488,60 @@ public final class SonarScan {
     }
 
     /** 相邻矿格是否会出现在本次扫描里；是则当前格不单独标点。 */
-    private static boolean veinSuppresses(Level level, int wx, int wy, int wz,
+    private static boolean veinSuppresses(Level level,
+                                          net.minecraft.world.level.chunk.LevelChunkSection section,
+                                          BlockPos.MutableBlockPos cursor,
+                                          int lx, int ly, int lz,
+                                          int wx, int wy, int wz,
                                           int ox, int oy, int oz, int dx, int dy, int dz,
-                                          int r, boolean directional,
+                                          int rSq, boolean directional,
                                           float ux, float uy, float uz) {
         int nx = ox + dx;
         int ny = oy + dy;
         int nz = oz + dz;
-        if (nx * nx + ny * ny + nz * nz > r * r) {
+        if (nx * nx + ny * ny + nz * nz > rSq) {
             return false;
         }
         if (directional && !inCone(nx, ny, nz, ux, uy, uz)) {
             return false;
         }
-        return isVein(level, wx + dx, wy + dy, wz + dz);
+        int nlx = lx + dx;
+        int nly = ly + dy;
+        int nlz = lz + dz;
+        if (nlx >= 0 && nly >= 0 && nlz >= 0) {
+            return section.getBlockState(nlx, nly, nlz).getBlock()
+                    instanceof com.opamb.barotrauma.block.MineralVeinBlock;
+        }
+        return isVein(level, cursor, wx + dx, wy + dy, wz + dz);
     }
 
     /** 这一格是不是矿脉（用于合并同簇金点）；区块没加载时直接当不是。 */
-    private static boolean isVein(Level level, int x, int y, int z) {
+    private static boolean isVein(Level level, BlockPos.MutableBlockPos cursor, int x, int y, int z) {
         if (!level.hasChunk(x >> 4, z >> 4)) {
             return false;
         }
-        return level.getBlockState(new BlockPos(x, y, z)).getBlock()
+        cursor.set(x, y, z);
+        return level.getBlockState(cursor).getBlock()
                 instanceof com.opamb.barotrauma.block.MineralVeinBlock;
+    }
+
+    /** 采样阶段用的宽松圆锥预检：多留 2*stride 边界，保证锥内点查六邻不会漏掉锥外紧邻的空网格。 */
+    private static boolean inExpandedCone(int x, int y, int z, int distSq,
+                                          float ux, float uy, float uz, float margin) {
+        if (distSq <= margin * margin) {
+            return true;
+        }
+        float dot = x * ux + y * uy + z * uz;
+        if (dot <= -margin) {
+            return false;
+        }
+        float expandedDot = dot + margin;
+        if (expandedDot <= 0.0F) {
+            return false;
+        }
+        float dist = Mth.sqrt(distSq);
+        float shrunk = Math.max(0.0F, dist - margin);
+        return expandedDot * expandedDot >= CONE_COS2 * shrunk * shrunk;
     }
 
     /** 点是否落在以原点到该方向为中心的 30° 圆锥内。 */

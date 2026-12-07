@@ -55,10 +55,14 @@ public final class MissionInstance {
     /** 出发站离目的站的水平距离。 */
     public static final int START_DISTANCE = 192;
 
-    /** 本轮关卡两端的站点类型：无人航路点不建站（原作 Location.Type.HasOutpost）。 */
-    private static volatile int routeSlot = Integer.MIN_VALUE;
-    private static volatile boolean routeStartOutpost = true;
-    private static volatile boolean routeEndOutpost = true;
+    /**
+     * 原子化的关卡快照：把关卡配置与两端哨站标记打包成一个不可变对象，
+     * 写线程通过单一 volatile 引用发布，区块生成线程在 {@link #holdRouteReadLock()} 中
+     * 将其钉在 ThreadLocal 上，彻底消除主线程写锁阻塞与半新半旧读撕裂。
+     */
+    private record RouteSnapshot(@org.jetbrains.annotations.Nullable RouteLevel level,
+                                 int slot, boolean startOutpost, boolean endOutpost) {
+    }
 
     /**
      * 本轮航行关卡的静态配置。世界生成在 worker 线程跑，只能读这个不可变 record；
@@ -82,34 +86,42 @@ public final class MissionInstance {
         }
     }
 
-    private static volatile RouteLevel routeLevel;
+    private static final Object ROUTE_WRITE_LOCK = new Object();
+    private static volatile RouteSnapshot routeSnapshot =
+            new RouteSnapshot(null, Integer.MIN_VALUE, true, true);
+    private static final ThreadLocal<RouteSnapshot> PINNED_SNAPSHOT = new ThreadLocal<>();
 
-    /**
-     * 关卡切换与区块生成的读写锁：区块生成任务持读锁，{@link #setRouteLevel} 持写锁。
-     * 否则生成线程可能在一个区块内先读到旧关卡、再读到新航道。
-     */
-    private static final java.util.concurrent.locks.ReentrantReadWriteLock ROUTE_LOCK =
-            new java.util.concurrent.locks.ReentrantReadWriteLock();
-
-    /** 生成任务持有的关卡读锁；关闭即释放。 */
+    /** 生成任务持有的无锁快照守卫；关闭即恢复线程局部变量。 */
     public static final class RouteLock implements AutoCloseable {
-        private final java.util.concurrent.locks.Lock lock;
+        @org.jetbrains.annotations.Nullable
+        private final RouteSnapshot previous;
 
-        private RouteLock(java.util.concurrent.locks.Lock lock) {
-            this.lock = lock;
+        private RouteLock(@org.jetbrains.annotations.Nullable RouteSnapshot previous) {
+            this.previous = previous;
         }
 
         @Override
         public void close() {
-            lock.unlock();
+            if (previous == null) {
+                PINNED_SNAPSHOT.remove();
+            } else {
+                PINNED_SNAPSHOT.set(previous);
+            }
         }
     }
 
-    /** 区块生成持读锁：同一区块内不会读到切换前后的两套关卡配置。 */
+    /** 区块生成钉住当前关卡快照：无锁、不阻塞主线程切换，同一区块内配置始终一致。 */
     public static RouteLock holdRouteReadLock() {
-        java.util.concurrent.locks.Lock lock = ROUTE_LOCK.readLock();
-        lock.lock();
-        return new RouteLock(lock);
+        RouteSnapshot previous = PINNED_SNAPSHOT.get();
+        if (previous == null) {
+            PINNED_SNAPSHOT.set(routeSnapshot);
+        }
+        return new RouteLock(previous);
+    }
+
+    private static RouteSnapshot snapshot() {
+        RouteSnapshot pinned = PINNED_SNAPSHOT.get();
+        return pinned != null ? pinned : routeSnapshot;
     }
 
     /** 主航道缓存：关卡配置不变就复用同一条折线，生成器每列都会查它。 */
@@ -120,51 +132,43 @@ public final class MissionInstance {
 
     /** 设置本轮关卡；{@code null} 清除（回到全局地形）。 */
     public static void setRouteLevel(RouteLevel level) {
-        // 相同关卡不抢写锁：启动/每 tick 恢复时避免无意义的锁竞争。
-        if (java.util.Objects.equals(routeLevel, level)) {
+        RouteSnapshot current = routeSnapshot;
+        if (java.util.Objects.equals(current.level(), level)) {
             return;
         }
-        java.util.concurrent.locks.Lock lock = ROUTE_LOCK.writeLock();
-        lock.lock();
-        try {
-            routeLevel = level;
-        } finally {
-            lock.unlock();
+        synchronized (ROUTE_WRITE_LOCK) {
+            RouteSnapshot latest = routeSnapshot;
+            if (!java.util.Objects.equals(latest.level(), level)) {
+                routeSnapshot = new RouteSnapshot(level, latest.slot(),
+                        latest.startOutpost(), latest.endOutpost());
+            }
         }
     }
 
     /**
      * 一次性发布关卡配置 + 两端哨站标记。
      *
-     * <p>读档/出发时必须原子发布：生成线程持读锁跑 {@code generate()}，如果先
-     * {@link #setRouteLevel} 再 {@link #setRouteOutposts}，中间可能被它读到
-     * "新关卡 + 旧 routeSlot"，{@link #outpostExpected} 于是给无人航路点建站。</p>
+     * <p>通过单一不可变快照原子发布，既保证生成线程绝不看到半新半旧配置，
+     * 又无需阻塞等待后台区块生成线程。</p>
      */
     public static void publishRoute(@org.jetbrains.annotations.Nullable RouteLevel level,
                                     int outpostSlot,
                                     boolean startOutpost, boolean endOutpost) {
-        // 每 tick 恢复时配置通常没变：先做一次无锁比较，避免和生成线程抢写锁。
-        if (java.util.Objects.equals(routeLevel, level)
-                && routeSlot == outpostSlot
-                && routeStartOutpost == startOutpost
-                && routeEndOutpost == endOutpost) {
+        RouteSnapshot current = routeSnapshot;
+        if (java.util.Objects.equals(current.level(), level)
+                && current.slot() == outpostSlot
+                && current.startOutpost() == startOutpost
+                && current.endOutpost() == endOutpost) {
             return;
         }
-        java.util.concurrent.locks.Lock lock = ROUTE_LOCK.writeLock();
-        lock.lock();
-        try {
-            routeLevel = level;
-            routeSlot = outpostSlot;
-            routeStartOutpost = startOutpost;
-            routeEndOutpost = endOutpost;
-        } finally {
-            lock.unlock();
+        synchronized (ROUTE_WRITE_LOCK) {
+            routeSnapshot = new RouteSnapshot(level, outpostSlot, startOutpost, endOutpost);
         }
     }
 
     /** 当前活动关卡；没有返回 null。 */
     public static RouteLevel routeLevel() {
-        return routeLevel;
+        return snapshot().level();
     }
 
     public static int destinationY(TerrainTemplate terrain) {
@@ -172,20 +176,21 @@ public final class MissionInstance {
     }
 
     static int stationOffsetY(int x, int z) {
-        RouteLevel level = routeLevel;
-        return level != null && routeEndOutpost && level.anchorX() == x && z == 0
+        RouteSnapshot snap = snapshot();
+        RouteLevel level = snap.level();
+        return level != null && snap.endOutpost() && level.anchorX() == x && z == 0
                 ? destinationY(level.terrain()) - ANCHOR_Y : 0;
     }
 
     /** 当前活动关卡参数；没有返回 null。 */
     public static LevelParams activeParams() {
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         return level == null ? null : level.type().params();
     }
 
     /** 某个槽位的关卡参数；不是活动槽位返回 null。 */
     public static LevelParams paramsForSlot(int slot) {
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         return level != null && level.slot() == slot ? level.type().params() : null;
     }
 
@@ -198,7 +203,7 @@ public final class MissionInstance {
      * （主航道 + 侧洞环 + 边缘混合带）认领，认不到才按间距回退。</p>
      */
     public static LevelParams paramsForColumn(int x) {
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         if (level != null) {
             Anchor anchor = new Anchor(Math.max(0, level.slot()), level.anchorX(), ANCHOR_Y, 0);
             DockingBay.Site start = startSite(anchor, level.startDistance());
@@ -233,7 +238,7 @@ public final class MissionInstance {
     }
 
     private static PathCache routeLayout() {
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         if (level == null) {
             return null;
         }
@@ -249,13 +254,15 @@ public final class MissionInstance {
         RouteTerrain terrain = level.terrain() == TerrainTemplate.LEGACY ? null
                 : new RouteTerrain(level, start, anchor, built);
         PathCache created = new PathCache(level, built, terrain);
-        pathCache = created;
+        if (java.util.Objects.equals(routeSnapshot.level(), level)) {
+            pathCache = created;
+        }
         return created;
     }
 
     /** 本轮出发站到目的站的距离：活动槽位用关卡类型的路线长度，其它槽位用默认 192。 */
     public static int startDistanceFor(Anchor anchor) {
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         return level != null && level.slot() == anchor.slot()
                 ? level.startDistance() : START_DISTANCE;
     }
@@ -267,14 +274,9 @@ public final class MissionInstance {
      * 分两步发布会让生成线程读到"新关卡 + 旧哨站标记"。</p>
      */
     public static void setRouteOutposts(int slot, boolean startOutpost, boolean endOutpost) {
-        java.util.concurrent.locks.Lock lock = ROUTE_LOCK.writeLock();
-        lock.lock();
-        try {
-            routeSlot = slot;
-            routeStartOutpost = startOutpost;
-            routeEndOutpost = endOutpost;
-        } finally {
-            lock.unlock();
+        synchronized (ROUTE_WRITE_LOCK) {
+            RouteSnapshot latest = routeSnapshot;
+            routeSnapshot = new RouteSnapshot(latest.level(), slot, startOutpost, endOutpost);
         }
     }
 
@@ -283,23 +285,24 @@ public final class MissionInstance {
         if (DockingBay.Site.MAIN.equals(site)) {
             return true;
         }
+        RouteSnapshot snap = snapshot();
         int slot = siteSlot(site);
-        if (slot != routeSlot) {
+        if (slot != snap.slot()) {
             return true;
         }
         Anchor anchor = anchorForRound(slot);
         if (site.equals(startSite(anchor))) {
-            return routeStartOutpost;
+            return snap.startOutpost();
         }
         if (site.x() == anchor.x() && site.z() == anchor.z()) {
-            return routeEndOutpost;
+            return snap.endOutpost();
         }
         return true;
     }
 
     /** 从站点坐标反推轮次（出发站偏移 192 格，仍然落在同一个 slot 里）。 */
     public static int siteSlot(DockingBay.Site site) {
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         if (level != null) {
             // 旧存档的槽位间距可能不是当前 SPACING，活动关卡的站只能按保存的锚点认。
             Anchor anchor = anchorForRound(level.slot());
@@ -361,7 +364,7 @@ public final class MissionInstance {
                 return true;
             }
         }
-        RouteLevel active = routeLevel;
+        RouteLevel active = snapshot().level();
         if (active != null) {
             // 旧存档的活动锚点不按当前 SPACING 排列：单独补查活动槽位，
             // 但不把两个布局之间的槽位全部遍历（slot 100 时那会放大成 50 次）。
@@ -381,7 +384,7 @@ public final class MissionInstance {
                 || Math.hypot(x - start.x(), z - start.z()) <= 64.0D) {
             return true;
         }
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         if (level != null && level.slot() == slot) {
             // 活动关卡：主航道 + 侧隧道是网络，净空按到整个网络的距离算。
             RoutePath path = activePath();
@@ -429,7 +432,7 @@ public final class MissionInstance {
                 return true;
             }
         }
-        RouteLevel active = routeLevel;
+        RouteLevel active = snapshot().level();
         if (active != null) {
             // 和 inRouteZone 一样：活动槽位单独补查，不遍历中间无关槽位。
             int slot = Math.max(0, active.slot());
@@ -452,7 +455,7 @@ public final class MissionInstance {
         if (toAnchor <= 150.0D || toStart <= 150.0D) {
             return true;
         }
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         if (level != null && level.slot() == slot) {
             RoutePath path = activePath();
             double radius = level.type().params().cavernHalfWidth() + 80.0D;
@@ -481,7 +484,7 @@ public final class MissionInstance {
     /** 第 {@code roundIndex} 轮出勤的锚点；轮次从 0 开始（= 战役已完成的轮数）。 */
     public static Anchor anchorForRound(int roundIndex) {
         int slot = Math.max(0, roundIndex);
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         // 读档恢复的关卡用保存下来的锚点：旧存档的槽位间距可能是 1024。
         int x = level != null && level.slot() == slot ? level.anchorX() : BASE_X + slot * SPACING;
         int y = level != null && level.slot() == slot ? destinationY(level.terrain()) : ANCHOR_Y;
@@ -496,7 +499,7 @@ public final class MissionInstance {
 
     /** 坐标附近的实例站点锚点 x（世界生成用；不在任何站净空范围内返回 null）。 */
     public static Integer siteXAt(int x, int z) {
-        RouteLevel level = routeLevel;
+        RouteLevel level = snapshot().level();
         if (level != null) {
             // 活动关卡按保存的 anchorX 认站：旧存档槽位 3 用当前间距会算出别的 x。
             // 先认活动站点再套默认布局的 |z| 过滤：南北出发站的 z 可以到 ±1600。

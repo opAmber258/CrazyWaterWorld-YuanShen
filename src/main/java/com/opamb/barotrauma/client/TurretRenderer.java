@@ -33,6 +33,9 @@ public final class TurretRenderer implements BlockEntityRenderer<TurretBlockEnti
 
     /** 模型单位 → 格。模型数据/图集/UV 布局在 {@link TurretModels}。 */
     private static final float PX = 1.0F / 16.0F;
+    private static final float[] TOP_UV = new float[4];
+    private static final float[] Z_UV = new float[4];
+    private static final float[] X_UV = new float[4];
 
     private final CoilgunRenderer coilgun = new CoilgunRenderer();
 
@@ -65,8 +68,6 @@ public final class TurretRenderer implements BlockEntityRenderer<TurretBlockEnti
         TurretModels.Model model = TurretModels.forBlock(state.getBlock());
         TurretSpec spec = TurretBlockEntity.spec(state);
         ResourceLocation atlas = model.atlas();
-        VertexConsumer cutout = buffer.getBuffer(RenderType.entityCutoutNoCull(atlas));
-        VertexConsumer translucent = buffer.getBuffer(RenderType.entityTranslucent(atlas));
         Vec3 pivot = spec.pivotOffset();
         Vec3 pivotWorld = spec.pivot(turret.getBlockPos());
         Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
@@ -76,6 +77,11 @@ public final class TurretRenderer implements BlockEntityRenderer<TurretBlockEnti
                 model.turntable(), false);
         float barrelAlpha = groupAlpha(spec, pivotWorld, camera, yaw, pitch,
                 model.barrel(), true);
+        boolean needCutout = turntableAlpha >= 0.99F || barrelAlpha >= 0.99F;
+        boolean needTranslucent = (turntableAlpha > 0.01F && turntableAlpha < 0.99F)
+                || (barrelAlpha > 0.01F && barrelAlpha < 0.99F);
+        VertexConsumer cutout = needCutout ? buffer.getBuffer(RenderType.entityCutoutNoCull(atlas)) : null;
+        VertexConsumer translucent = needTranslucent ? buffer.getBuffer(RenderType.entityTranslucent(atlas)) : null;
 
         // 转盘轴始终是世界 Y，和落地炮塔共用同一套 yaw/pitch。
         pose.pushPose();
@@ -184,9 +190,12 @@ public final class TurretRenderer implements BlockEntityRenderer<TurretBlockEnti
         float dv = tileSize / atlasH;
         float qu = tileSize * 0.5F / atlasW;
         float qv = tileSize * 0.5F / atlasH;
-        float[] top = {tx, ty, tx + qu, ty + qv};
-        float[] zSide = {tx + qu, ty, tx + du, ty + qv};
-        float[] xSide = {tx, ty + qv, tx + qu, ty + dv};
+        float[] top = TOP_UV;
+        top[0] = tx; top[1] = ty; top[2] = tx + qu; top[3] = ty + qv;
+        float[] zSide = Z_UV;
+        zSide[0] = tx + qu; zSide[1] = ty; zSide[2] = tx + du; zSide[3] = ty + qv;
+        float[] xSide = X_UV;
+        xSide[0] = tx; xSide[1] = ty + qv; xSide[2] = tx + qu; xSide[3] = ty + dv;
 
         float pivotX = (float) (spec.pivotX() * 16.0D);
         float pivotY = (float) (spec.pivotY() * 16.0D);

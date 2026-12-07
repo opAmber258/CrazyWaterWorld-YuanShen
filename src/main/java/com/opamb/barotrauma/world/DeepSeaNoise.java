@@ -64,9 +64,34 @@ public final class DeepSeaNoise {
         return lerp(lerp(x00, x10, ty), lerp(x01, x11, ty), tz);
     }
 
-    /** 2D value noise，输出 [-1, 1]。 */
+    /** 2D 哈希（与 hash(seed, x, 0, z) 按位等价，省去 y 项运算）。 */
+    private static double hash2(long seed, int x, int z) {
+        long h = seed;
+        h ^= x * 0x9E3779B97F4A7C15L;
+        h ^= z * 0x165667B19E3779F9L;
+        h ^= h >>> 33;
+        h *= 0xFF51AFD7ED558CCDL;
+        h ^= h >>> 33;
+        h *= 0xC4CEB9FE1A85EC53L;
+        h ^= h >>> 33;
+        return ((h >>> 11) & 0x1FFFFFFFFFFFFFL) / (double) (1L << 53) * 2.0 - 1.0;
+    }
+
+    /** 2D value noise，输出 [-1, 1]（直接 4 次哈希，与 noise3(seed, x, 0, z) 数值完全一致）。 */
     public static double noise2(long seed, double x, double z) {
-        return noise3(seed, x, 0.0, z);
+        int xi = floor(x);
+        int zi = floor(z);
+        double tx = fade(x - xi);
+        double tz = fade(z - zi);
+
+        double c00 = hash2(seed, xi, zi);
+        double c10 = hash2(seed, xi + 1, zi);
+        double c01 = hash2(seed, xi, zi + 1);
+        double c11 = hash2(seed, xi + 1, zi + 1);
+
+        double x0 = lerp(c00, c10, tx);
+        double x1 = lerp(c01, c11, tx);
+        return lerp(x0, x1, tz);
     }
 
     /** 分形叠加，输出 [-1, 1]。 */
@@ -85,6 +110,16 @@ public final class DeepSeaNoise {
     }
 
     public static double fbm2(long seed, double x, double z, int octaves) {
-        return fbm3(seed, x, 0.0, z, octaves);
+        double sum = 0.0;
+        double amp = 1.0;
+        double norm = 0.0;
+        double freq = 1.0;
+        for (int i = 0; i < octaves; i++) {
+            sum += amp * noise2(seed + i * 7919L, x * freq, z * freq);
+            norm += amp;
+            amp *= 0.5;
+            freq *= 2.0;
+        }
+        return sum / norm;
     }
 }

@@ -429,11 +429,24 @@ public final class ShipyardTestService {
 
     public static void clearPendingCleanups() {
         CLEAN_QUEUE.clear();
+        TEST_QUEUE.clear();
         pendingLaunch = null;
+        activeScenario = ShipyardTestScenario.FREE;
+        testStartMs = 0L;
+        maxTestSpeed = 0.0D;
+        minTestDepth = 0.0D;
+        testDistance = 0.0D;
+        lastShipPos = null;
+        testShipConnected = false;
+        testShipSealed = false;
     }
 
     public static void cancelPendingLaunch(java.util.UUID playerUuid) {
-        if (playerUuid != null && pendingLaunch != null && playerUuid.equals(pendingLaunch.playerUuid())) {
+        if (playerUuid == null) {
+            return;
+        }
+        TEST_QUEUE.remove(playerUuid);
+        if (pendingLaunch != null && playerUuid.equals(pendingLaunch.playerUuid())) {
             pendingLaunch = null;
         }
     }

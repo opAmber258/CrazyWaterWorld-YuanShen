@@ -12,9 +12,11 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Constant;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Slice;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * 深海黑暗由光照决定。仅为手电合成保留一个不可见的材质底色。
@@ -27,25 +29,35 @@ public class LightTextureMixin {
 
     // Keep a neutral material sample of roughly 14/255 in a dark compartment.
     @Unique private static final float CABIN_AMBIENT_MIX = 0.074F;
+    @Unique private boolean barotrauma$frameCustomLighting;
+    @Unique private float barotrauma$frameMaterialFloor;
+
+    @Inject(method = "updateLightTexture", at = @At("HEAD"))
+    private void barotrauma$cacheFrameLighting(float partialTicks, CallbackInfo ci) {
+        boolean custom = barotrauma$customLighting();
+        this.barotrauma$frameCustomLighting = custom;
+        if (!custom) {
+            return;
+        }
+        // 0.75 × 0.006 × 255 向下取整为 1。合成时会把这个底色从暗处去掉。
+        // 循环无关量在 16×16 像素循环外只算一次，避免每帧 256 次 VS2 逆矩阵求逆与水盒扫描。
+        Minecraft mc = Minecraft.getInstance();
+        float materialFloor = FlashlightRenderer.dimCabin(mc, mc.gameRenderer.getMainCamera())
+                ? CABIN_AMBIENT_MIX : FlashlightRenderer.retainsDarkMaterial() ? 0.006F : 0.0F;
+        this.barotrauma$frameMaterialFloor = Math.max(materialFloor, DeepBrightnessDebug.ambientMix());
+    }
 
     @ModifyConstant(method = "updateLightTexture",
             constant = @Constant(floatValue = 0.04F, ordinal = 0))
     private float barotrauma$removeAmbientFloor(float original) {
         // 在夜视计算前保留一个小正数，避免 Minecraft 对绝对零光做倒数。
-        return barotrauma$customLighting() ? 0.0001F : original;
+        return this.barotrauma$frameCustomLighting ? 0.0001F : original;
     }
 
     @ModifyConstant(method = "updateLightTexture",
             constant = @Constant(floatValue = 0.04F, ordinal = 1))
     private float barotrauma$keepMaterialSample(float original) {
-        if (!barotrauma$customLighting()) {
-            return original;
-        }
-        // 0.75 × 0.006 × 255 向下取整为 1。合成时会把这个底色从暗处去掉。
-        Minecraft mc = Minecraft.getInstance();
-        float materialFloor = FlashlightRenderer.dimCabin(mc, mc.gameRenderer.getMainCamera())
-                ? CABIN_AMBIENT_MIX : FlashlightRenderer.retainsDarkMaterial() ? 0.006F : 0.0F;
-        return Math.max(materialFloor, DeepBrightnessDebug.ambientMix());
+        return this.barotrauma$frameCustomLighting ? this.barotrauma$frameMaterialFloor : original;
     }
 
     @Redirect(method = "updateLightTexture",
@@ -54,7 +66,7 @@ public class LightTextureMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/OptionInstance;get()Ljava/lang/Object;",
                     ordinal = 0))
     private Object barotrauma$fixedDeepGamma(OptionInstance<?> option) {
-        return barotrauma$customLighting() ? 0.0D : option.get();
+        return this.barotrauma$frameCustomLighting ? 0.0D : option.get();
     }
 
     /**

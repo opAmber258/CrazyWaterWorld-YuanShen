@@ -52,6 +52,7 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
                     .apply(instance, DeepSeaChunkGenerator::new));
 
     private static final int STEP = 4;
+    private static final int MAX_CACHED_CONNECTION_TERRAINS = 32;
     private final java.util.Map<MissionInstance.RouteLevel, RouteTerrain> connectionTerrain =
             new java.util.concurrent.ConcurrentHashMap<>();
     private static final int GRID_XZ = 16 / STEP + 1;
@@ -64,7 +65,7 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
     private static final long SALT_ISLAND = 0x1F83D9ABL;
     private static final long SALT_ISLAND_Y = 0x5BE0CD19L;
 
-    private long cachedWorldSeed = Long.MIN_VALUE;
+    private volatile long cachedWorldSeed = Long.MIN_VALUE;
 
     /**
      * 地形生成实际使用的派生种子；还没生成过区块时返回 {@link Long#MIN_VALUE}。
@@ -123,14 +124,25 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
         DockingBay.Site station = CampaignLevels.regionStation(originX, originZ);
         MissionInstance.RouteLevel connectionLevel = connection == null ? null : connection.level(seed);
         LevelParams params = connectionLevel == null ? MissionInstance.activeParams() : connectionLevel.type().params();
-        RouteTerrain terrain = connectionLevel == null ? MissionInstance.activeTerrain()
-                : connectionTerrain.computeIfAbsent(connectionLevel, level -> {
+        RouteTerrain terrain;
+        if (connectionLevel == null) {
+            terrain = MissionInstance.activeTerrain();
+        } else {
+            RouteTerrain cached = connectionTerrain.get(connectionLevel);
+            if (cached == null) {
+                if (connectionTerrain.size() >= MAX_CACHED_CONNECTION_TERRAINS) {
+                    connectionTerrain.clear();
+                }
+                cached = connectionTerrain.computeIfAbsent(connectionLevel, level -> {
                     MissionInstance.Anchor end = CampaignLevels.anchor(level);
                     DockingBay.Site start = connection.endpoint(level, connection.first());
                     RoutePath path = RoutePath.build(params, level.seed(),
                             start.x(), start.z(), end.x(), end.z(), level.terrain());
                     return new RouteTerrain(level, start, end, path);
                 });
+            }
+            terrain = cached;
+        }
 
         // 海域用空气而不是真实水：水下效果由客户端雾/滤镜表现，进水走数值模拟。
         BlockState ocean = Blocks.AIR.defaultBlockState();
@@ -139,10 +151,63 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
         BlockState deepslate = Blocks.DEEPSLATE.defaultBlockState();
         BlockState tuff = Blocks.TUFF.defaultBlockState();
 
-        // 1) 整根岩柱：上冰盖、中石头、深处深板岩
         LevelChunkSection[] sections = chunk.getSections();
-        for (int i = 0; i < sections.length; i++) {
-            int sectionY = minY + i * 16;
+        int sectionCount = sections.length;
+
+        // 预先算出模板列：如果整段 16 格全在开阔水域内，就跳过“先填石头再写凝灰岩再挖成空气”的三重写入。
+        RouteTerrain.Column[] columns = terrain == null ? null : new RouteTerrain.Column[256];
+        boolean[] sectionAllAir = null;
+        if (columns != null) {
+            boolean anyAllAir = true;
+            sectionAllAir = new boolean[sectionCount];
+            java.util.Arrays.fill(sectionAllAir, true);
+            boolean connectionOnly = connection != null;
+            for (int lx = 0; lx < 16; lx++) {
+                int x = originX + lx;
+                int row = lx << 4;
+                for (int lz = 0; lz < 16; lz++) {
+                    RouteTerrain.Column col = terrain.column(seed, x, originZ + lz, connectionOnly);
+                    columns[row | lz] = col;
+                    if (!anyAllAir) {
+                        continue;
+                    }
+                    if (col == null) {
+                        java.util.Arrays.fill(sectionAllAir, false);
+                        anyAllAir = false;
+                        continue;
+                    }
+                    boolean hasRock = col.rockBottom() <= col.rockTop();
+                    int openLow = col.floor() + 1;
+                    int openHigh = col.ceiling() - 1;
+                    boolean stillAny = false;
+                    for (int si = 0; si < sectionCount; si++) {
+                        if (!sectionAllAir[si]) {
+                            continue;
+                        }
+                        int sy = minY + (si << 4);
+                        int syTop = sy + 15;
+                        if (sy < openLow || syTop > openHigh
+                                || (hasRock && syTop >= col.rockBottom() && sy <= col.rockTop())) {
+                            sectionAllAir[si] = false;
+                        } else {
+                            stillAny = true;
+                        }
+                    }
+                    anyAllAir = stillAny;
+                }
+            }
+        }
+
+        // 1) 整根岩柱：上冰盖、中石头、深处深板岩（纯水域段直接跳过，保留空段调色板）
+        for (int i = 0; i < sectionCount; i++) {
+            LevelChunkSection section = sections[i];
+            if (sectionAllAir != null && sectionAllAir[i]) {
+                if (!section.hasOnlyAir()) {
+                    fillSection(section, ocean);
+                }
+                continue;
+            }
+            int sectionY = minY + (i << 4);
             BlockState fill;
             if (sectionY >= ModDimensions.CEILING_BOTTOM_Y) {
                 fill = ice;
@@ -151,16 +216,32 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
             } else {
                 fill = stone;
             }
-            fillSection(sections[i], fill);
+            fillSection(section, fill);
         }
 
-        // 2) 海床表面掺杂凝灰岩
-        for (int y = minY; y <= ModDimensions.SEABED_TOP_Y; y++) {
+        // 2) 海床表面掺杂凝灰岩（按段直接写，跳过纯空段以及随后会被挖空的格）
+        int maxTuffY = Math.min(ModDimensions.SEABED_TOP_Y, minY + (sectionCount << 4) - 1);
+        for (int y = minY; y <= maxTuffY; y++) {
+            int si = (y - minY) >> 4;
+            if (sectionAllAir != null && sectionAllAir[si]) {
+                y = minY + ((si + 1) << 4) - 1;
+                continue;
+            }
+            LevelChunkSection section = sections[si];
+            int ly = y & 15;
+            int yTerm = y * 13;
             for (int lx = 0; lx < 16; lx++) {
+                int row = lx << 4;
+                int xyTerm = lx * 31 + yTerm;
                 for (int lz = 0; lz < 16; lz++) {
-                    boolean patch = ((lx * 31 + lz * 17 + y * 13) & 7) == 0;
-                    if (patch) {
-                        setBlock(chunk, originX + lx, y, originZ + lz, tuff);
+                    if (((xyTerm + lz * 17) & 7) == 0) {
+                        if (columns != null) {
+                            RouteTerrain.Column col = columns[row | lz];
+                            if (col != null && y > col.floor() && y < col.ceiling() && !col.hasRockAt(y)) {
+                                continue;
+                            }
+                        }
+                        section.setBlockState(lx, ly, lz, tuff, false);
                     }
                 }
             }
@@ -168,18 +249,28 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
 
         // 3) 海域：新航次按地形模板雕刻。旧航次和全局区块继续走原来的生成规则。
         for (int lx = 0; lx < 16; lx++) {
+            int row = lx << 4;
             for (int lz = 0; lz < 16; lz++) {
                 int x = originX + lx;
                 int z = originZ + lz;
-                RouteTerrain.Column column = terrain == null ? null : terrain.column(seed, x, z, connection != null);
+                RouteTerrain.Column column = columns == null ? null : columns[row | lz];
                 if (column != null) {
-                    for (int y = column.floor() + 1; y < column.ceiling(); y++) {
+                    int yStart = Math.max(minY, column.floor() + 1);
+                    int yEnd = Math.min(minY + (sectionCount << 4), column.ceiling());
+                    for (int y = yStart; y < yEnd; y++) {
+                        int si = (y - minY) >> 4;
+                        if (sectionAllAir[si]) {
+                            y = minY + ((si + 1) << 4) - 1;
+                            continue;
+                        }
                         if (!column.hasRockAt(y)) {
-                            setBlock(chunk, x, y, z, ocean);
+                            sections[si].setBlockState(lx, y & 15, lz, ocean, false);
                         }
                     }
-                    if (((x * 31 + z * 17 + column.floor() * 13) & 7) == 0) {
-                        setBlock(chunk, x, column.floor(), z, tuff);
+                    int floorY = column.floor();
+                    if (floorY >= minY && floorY < minY + (sectionCount << 4)
+                            && ((x * 31 + z * 17 + floorY * 13) & 7) == 0) {
+                        sections[(floorY - minY) >> 4].setBlockState(lx, floorY & 15, lz, tuff, false);
                     }
                     continue;
                 }
@@ -261,25 +352,33 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
                 for (int y = floor + 1; y < ceiling; y++) {
                     if (inLevel) {
                         boolean rock = y <= formationTop && y >= formationBottom;
-                        setBlock(chunk, x, y, z, rock ? stone : ocean);
+                        if (!rock) {
+                            sections[(y - minY) >> 4].setBlockState(lx, y & 15, lz, ocean, false);
+                        } else if (y <= -704 || y >= ModDimensions.CEILING_BOTTOM_Y) {
+                            sections[(y - minY) >> 4].setBlockState(lx, y & 15, lz, stone, false);
+                        }
                         continue;
                     }
                     if (clear) {
-                        setBlock(chunk, x, y, z, ocean);
+                        sections[(y - minY) >> 4].setBlockState(lx, y & 15, lz, ocean, false);
                         continue;
                     }
                     boolean rock = wall
                             || y <= pillarTop
                             || y >= hangBottom
                             || (y >= islandBottom && y <= islandTop);
-                    setBlock(chunk, x, y, z, rock ? stone : ocean);
+                    if (!rock) {
+                        sections[(y - minY) >> 4].setBlockState(lx, y & 15, lz, ocean, false);
+                    } else if (y <= -704 || y >= ModDimensions.CEILING_BOTTOM_Y) {
+                        sections[(y - minY) >> 4].setBlockState(lx, y & 15, lz, stone, false);
+                    }
                 }
 
                 // 岩床表面掺凝灰岩，别让整片海底是一块纯石头
                 if (!clear) {
                     for (int y = floor; y > floor - 3; y--) {
-                        if (((x * 31 + z * 17 + y * 13) & 7) == 0) {
-                            setBlock(chunk, x, y, z, tuff);
+                        if (y >= minY && ((x * 31 + z * 17 + y * 13) & 7) == 0) {
+                            sections[(y - minY) >> 4].setBlockState(lx, y & 15, lz, tuff, false);
                         }
                     }
                 }
@@ -432,30 +531,27 @@ public class DeepSeaChunkGenerator extends ChunkGenerator {
 
     /** 世界生成阶段的岩层判断（矿脉只会替换这三种石头）。 */
     private static boolean isRock(ChunkAccess chunk, int x, int y, int z) {
-        BlockState state = chunk.getBlockState(new BlockPos(x, y, z));
+        BlockState state = getBlock(chunk, x & 15, y, z & 15);
         return state.is(Blocks.STONE) || state.is(Blocks.DEEPSLATE) || state.is(Blocks.TUFF);
     }
 
     /** 这一格岩壁是否贴着空气（只在同一区块内查，避免触发邻区块生成）。 */
     private static boolean touchesAir(ChunkAccess chunk, int x, int y, int z, int lx, int lz) {
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dy = -1; dy <= 1; dy++) {
-                for (int dz = -1; dz <= 1; dz++) {
-                    if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) != 1) {
-                        continue;
-                    }
-                    int nx = lx + dx;
-                    int nz = lz + dz;
-                    if (nx < 0 || nx > 15 || nz < 0 || nz > 15) {
-                        continue;
-                    }
-                    if (chunk.getBlockState(new BlockPos(x + dx, y + dy, z + dz)).isAir()) {
-                        return true;
-                    }
-                }
-            }
+        if (lx > 0 && getBlock(chunk, lx - 1, y, lz).isAir()) return true;
+        if (lx < 15 && getBlock(chunk, lx + 1, y, lz).isAir()) return true;
+        if (lz > 0 && getBlock(chunk, lx, y, lz - 1).isAir()) return true;
+        if (lz < 15 && getBlock(chunk, lx, y, lz + 1).isAir()) return true;
+        if (getBlock(chunk, lx, y - 1, lz).isAir()) return true;
+        return getBlock(chunk, lx, y + 1, lz).isAir();
+    }
+
+    private static BlockState getBlock(ChunkAccess chunk, int lx, int y, int lz) {
+        int sectionIndex = (y - chunk.getMinBuildHeight()) >> 4;
+        LevelChunkSection[] sections = chunk.getSections();
+        if (sectionIndex < 0 || sectionIndex >= sections.length) {
+            return Blocks.AIR.defaultBlockState();
         }
-        return false;
+        return sections[sectionIndex].getBlockState(lx, y & 15, lz);
     }
 
     /** 矿脉位置/类型的确定性散列。 */

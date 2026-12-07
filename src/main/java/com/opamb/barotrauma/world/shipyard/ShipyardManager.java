@@ -307,8 +307,11 @@ public final class ShipyardManager {
         ShipyardServer.clearPlayer(event.getEntity().getUUID());
         ShipyardTestService.cancelPendingLaunch(event.getEntity().getUUID());
         if (event.getEntity() instanceof ServerPlayer sp) {
-            // 登出前撤销船厂临时飞行权限，避免 mayfly 写入玩家 NBT 泄漏到主世界。
+            // 登出前撤销船厂临时飞行权限并恢复观察者模式（内部负责清理 WAS_SPECTATOR），
+            // 避免提前删除记录导致观察者模式无法恢复或 mayfly 写入玩家 NBT 泄漏到主世界。
             restoreNormalFlight(sp);
+        } else {
+            WAS_SPECTATOR.remove(event.getEntity().getUUID());
         }
         MinecraftServer server = event.getEntity().getServer();
         ServerLevel shipyard = server == null ? null : server.getLevel(ModDimensions.SHIPYARD);

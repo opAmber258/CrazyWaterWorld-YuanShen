@@ -44,10 +44,18 @@ public final class MedicalClientHooks {
     private MedicalClientHooks() {
     }
 
-    /** 退出登录：清空所有玩家快照，避免下次进入世界读到上一局的旧数据。 */
+    /** 退出登录：清空所有玩家快照并复位倒地模糊/锁定状态，避免残留 blur.json 与旧数据。 */
     @SubscribeEvent
     public static void onLoggingOut(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
         ClientMedicalCache.clearAll();
+        cameraLocked = false;
+        if (blurActive) {
+            blurActive = false;
+            var minecraft = Minecraft.getInstance();
+            if (minecraft.gameRenderer != null) {
+                minecraft.execute(minecraft.gameRenderer::shutdownEffect);
+            }
+        }
     }
 
     /** 倒地时加载原版模糊着色器（真屏幕模糊，替代恶心扭曲）；恢复时清除。 */
@@ -68,11 +76,6 @@ public final class MedicalClientHooks {
         } else if (!downed && blurActive) {
             blurActive = false;
             minecraft.gameRenderer.shutdownEffect();
-        }
-        // 倒地姿态客户端强制（原版客户端每 tick 重算姿态会覆盖服务端设置）
-        if (downed) {
-            minecraft.player.setSwimming(true);
-            minecraft.player.setPose(net.minecraft.world.entity.Pose.SWIMMING);
         }
         // 倒地姿态客户端强制（原版客户端每 tick 重算姿态会覆盖服务端设置）
         if (downed) {

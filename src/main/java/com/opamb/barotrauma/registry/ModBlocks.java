@@ -12,7 +12,7 @@ import com.opamb.barotrauma.block.HullBlock;
 import com.opamb.barotrauma.block.IronLadderBlock;
 import com.opamb.barotrauma.block.MissionTerminalBlock;
 import com.opamb.barotrauma.block.SquareWhitePanelWallBlock;
-import com.opamb.barotrauma.block.SmoothCementWallBlock;
+import com.opamb.barotrauma.block.CementWallBlock;
 import com.opamb.barotrauma.block.TrackingTurretBlock;
 import com.opamb.barotrauma.block.TrainingDummyStationBlock;
 import com.opamb.barotrauma.block.TurretBlock;
@@ -517,21 +517,25 @@ public final class ModBlocks {
                             .isViewBlocking((state, level, pos) -> !HullBlock.isBreached(state))
                             .isSuffocating((state, level, pos) -> !HullBlock.isBreached(state))));
 
-    /**
-     * 平滑水泥墙：潜渊症风格水泥舱壁装饰墙，HullBlock 船壳类型（带 breached 状态），
-     * 数值与潜艇装甲板一致，破坏音效为原版混凝土的 STONE。放置时按固定权重随机
-     * 6 种差分贴图（标准 50%，竖纹 1/2 各 2.5%，横纹 1-3 各 15%），手持形态固定标准贴图。
-     * 归入模组「潜渊症」创造页签，无合成方式。
-     */
-    public static final RegistryObject<Block> SMOOTH_CEMENT_WALL =
-            BLOCKS.register("smooth_cement_wall",
-                    () -> new SmoothCementWallBlock(BlockBehaviour.Properties.of()
-                            .mapColor(MapColor.COLOR_GRAY)
-                            .strength(25.0F, 1200.0F)
-                            .sound(SoundType.STONE)
-                            .requiresCorrectToolForDrops()
-                            .isViewBlocking((state, level, pos) -> !HullBlock.isBreached(state))
-                            .isSuffocating((state, level, pos) -> !HullBlock.isBreached(state))));
+    // 旧存档中的 smooth_cement_wall 仍然指向白色款。
+    public static final RegistryObject<Block> WHITE_SMOOTH_CEMENT_WALL =
+            registerCementWall("smooth_cement_wall", MapColor.SNOW, CementWallBlock.Finish.SMOOTH);
+    public static final RegistryObject<Block> GRAY_SMOOTH_CEMENT_WALL =
+            registerCementWall("gray_smooth_cement_wall", MapColor.COLOR_GRAY, CementWallBlock.Finish.SMOOTH);
+    public static final RegistryObject<Block> CEMENT_WALL =
+            registerCementWall("cement_wall", MapColor.COLOR_GRAY, CementWallBlock.Finish.ROUGH);
+    public static final RegistryObject<Block> WHITE_CEMENT_WALL =
+            registerCementWall("white_cement_wall", MapColor.SNOW, CementWallBlock.Finish.ROUGH);
+
+    private static RegistryObject<Block> registerCementWall(String id, MapColor color, CementWallBlock.Finish finish) {
+        return BLOCKS.register(id, () -> new CementWallBlock(BlockBehaviour.Properties.of()
+                .mapColor(color)
+                .strength(25.0F, 1200.0F)
+                .sound(SoundType.STONE)
+                .requiresCorrectToolForDrops()
+                .isViewBlocking((state, level, pos) -> !HullBlock.isBreached(state))
+                .isSuffocating((state, level, pos) -> !HullBlock.isBreached(state)), finish));
+    }
 
     private ModBlocks() {
     }

@@ -36,15 +36,20 @@ public final class ShipyardLibraryServer {
         switch (action) {
             case 1 -> sendList(player);
             case 2 -> {
-                save(player, name);
-                sendList(player);
+                // saveAsync 完成后回调会自动 sendList(player)，此处不再立刻读 meta.json 与后台写线程竞态。
+                if (!save(player, name)) {
+                    sendList(player);
+                }
             }
             case 3 -> {
                 if (!plot.canEdit(player.getUUID())) {
                     player.displayClientMessage(Component.translatable("shipyard.library.load_failed", id), false);
                     return;
                 }
-                boolean ok = ShipLibrary.validId(id) && ShipyardStructureIO.load(level, plot, id);
+                boolean ok;
+                synchronized (ShipyardStructureIO.lockFor(id)) {
+                    ok = ShipLibrary.validId(id) && ShipyardStructureIO.load(level, plot, id);
+                }
                 if (ok) {
                     plot.projectEpoch++;
                     ShipyardServer.clearPlayer(player.getUUID());
@@ -59,12 +64,18 @@ public final class ShipyardLibraryServer {
                 sendList(player);
             }
             case 4 -> {
-                boolean ok = ShipLibrary.validId(id) && ShipyardStructureIO.export(id);
+                boolean ok;
+                synchronized (ShipyardStructureIO.lockFor(id)) {
+                    ok = ShipLibrary.validId(id) && ShipyardStructureIO.export(id);
+                }
                 player.displayClientMessage(Component.translatable(ok
                         ? "shipyard.library.exported" : "shipyard.library.export_failed", id), false);
             }
             case 5 -> {
-                boolean ok = delete(player, id);
+                boolean ok;
+                synchronized (ShipyardStructureIO.lockFor(id)) {
+                    ok = delete(player, id);
+                }
                 if (ok && id != null && id.equals(plot.shipId)) {
                     data.setShipId(player.getUUID(), "");
                     ModNetwork.sendToPlayer(player, ShipyardStatePacket.of(plot));
@@ -78,15 +89,20 @@ public final class ShipyardLibraryServer {
                 sendList(player);
             }
             case 7 -> {
-                saveInternal(player, name, true);
-                sendList(player);
+                if (!saveInternal(player, name, true)) {
+                    sendList(player);
+                }
             }
             case 8 -> {
-                duplicate(player, id, name);
+                synchronized (ShipyardStructureIO.lockFor(id)) {
+                    duplicate(player, id, name);
+                }
                 sendList(player);
             }
             case 9 -> {
-                rename(player, id, name);
+                synchronized (ShipyardStructureIO.lockFor(id)) {
+                    rename(player, id, name);
+                }
                 sendList(player);
             }
             default -> {
@@ -144,6 +160,11 @@ public final class ShipyardLibraryServer {
                         plot.shipId = shipId;
                         plot.dirty = false;
                         data.setDirty();
+                    }
+                    if (player.hasDisconnected() || player.isRemoved()) {
+                        return;
+                    }
+                    if (ok && plot.projectEpoch == expectedEpoch) {
                         ModNetwork.sendToPlayer(player, ShipyardStatePacket.of(plot));
                     }
                     if (ok) {

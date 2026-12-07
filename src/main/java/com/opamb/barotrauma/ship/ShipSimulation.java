@@ -269,6 +269,8 @@ public final class ShipSimulation {
 
     /** 格子 → 水体下标的缓存；换几何时整个 simulated 对象会重建，缓存自然失效。 */
     private java.util.Map<net.minecraft.core.BlockPos, Integer> bodyIndexOfCell;
+    /** 每个水体最低门洞底面 Y 缓存；只在几何变化时重算。 */
+    private double[] doorBottomByBody;
     /**
      * 破口格数。洞越大进水越快——潜渊症按 Gap 的开口面积算，
      * 我们先按"被砸掉的船体格数"线性放大，至少 1 格。
@@ -1062,6 +1064,11 @@ public final class ShipSimulation {
      * 平移后接线盒会被判成不在任何舱室、泡水判定也拿不到列水位。</p>
      */
     public void shiftGeometry(int dx, int dy, int dz) {
+        shiftGeometry(null, dx, dy, dz);
+    }
+
+    public void shiftGeometry(@org.jetbrains.annotations.Nullable ShipGeometry.Result movedGeometry,
+                              int dx, int dy, int dz) {
         if (dx == 0 && dy == 0 && dz == 0) {
             return;
         }
@@ -1070,15 +1077,16 @@ public final class ShipSimulation {
         java.util.Map<net.minecraft.core.BlockPos, Double> shifted = new java.util.HashMap<>();
         java.util.Set<net.minecraft.core.BlockPos> shiftedCells = new java.util.HashSet<>();
         if (fluid != null) {
-            for (net.minecraft.core.BlockPos pos : fluid.cellPositions()) {
-                shiftedCells.add(pos.offset(dx, dy, dz));
+            for (int i = 0; i < fluid.cellCount(); i++) {
+                shiftedCells.add(fluid.posAt(i).offset(dx, dy, dz));
             }
         }
         for (var entry : carried.entrySet()) {
             shifted.put(entry.getKey().offset(dx, dy, dz), entry.getValue());
         }
-        this.geometry = geometry.shifted(dx, dy, dz);
+        this.geometry = movedGeometry != null ? movedGeometry : geometry.shifted(dx, dy, dz);
         this.bodyIndexOfCell = null;
+        this.doorBottomByBody = null;
         this.fluid = ShipFluidField.fromGeometry(this.geometry, shiftedCells);
         this.fluid.seed(shifted);
         refreshWaterAggregates();
@@ -1190,13 +1198,27 @@ public final class ShipSimulation {
      * 的底面 Y。没有门就返回 {@link Double#MAX_VALUE}（不限制）。</p>
      */
     private double doorBottomLevel(int body) {
-        double limit = Double.MAX_VALUE;
-        for (ShipGeometry.DoorLink link : geometry.doorLinks()) {
-            if (link.body() == body || link.other() == body) {
-                limit = Math.min(limit, link.cell().getY());
-            }
+        int totalBodies = water.length + pocketWater.length;
+        if (body < 0 || body >= totalBodies) {
+            return Double.MAX_VALUE;
         }
-        return limit;
+        if (doorBottomByBody == null) {
+            double[] cache = new double[totalBodies];
+            java.util.Arrays.fill(cache, Double.MAX_VALUE);
+            for (ShipGeometry.DoorLink link : geometry.doorLinks()) {
+                int y = link.cell().getY();
+                int b1 = link.body();
+                if (b1 >= 0 && b1 < totalBodies && y < cache[b1]) {
+                    cache[b1] = y;
+                }
+                int b2 = link.other();
+                if (b2 >= 0 && b2 < totalBodies && y < cache[b2]) {
+                    cache[b2] = y;
+                }
+            }
+            doorBottomByBody = cache;
+        }
+        return doorBottomByBody[body];
     }
 
     /** 水面到 {@code surfaceY} 时最多能装多少单位水（只累计该水位以下的整格容量）。 */
@@ -2055,27 +2077,18 @@ public final class ShipSimulation {
         this.ballastMax = Math.max(0.0D, Math.min(1.0D, max));
     }
 
-    /** 把逐格场的水量同步到 water[]/pocketWater[] 聚合缓存。 */
+    /** 把逐格场的水量同步到 water[]/pocketWater[] 聚合缓存（O(B) 直接读增量汇总，不再全格遍历）。 */
     private void refreshWaterAggregates() {
-        java.util.Arrays.fill(water, 0.0D);
-        java.util.Arrays.fill(pocketWater, 0.0D);
         if (fluid == null) {
+            java.util.Arrays.fill(water, 0.0D);
+            java.util.Arrays.fill(pocketWater, 0.0D);
             return;
         }
-        for (int i = 0; i < fluid.cellCount(); i++) {
-            int body = fluid.bodyAt(i);
-            double units = fluid.waterAt(i);
-            if (body < 0) {
-                continue;
-            }
-            if (body < water.length) {
-                water[body] += units;
-            } else {
-                int pocket = body - water.length;
-                if (pocket >= 0 && pocket < pocketWater.length) {
-                    pocketWater[pocket] += units;
-                }
-            }
+        for (int i = 0; i < water.length; i++) {
+            water[i] = fluid.bodyWater(i);
+        }
+        for (int j = 0; j < pocketWater.length; j++) {
+            pocketWater[j] = fluid.bodyWater(water.length + j);
         }
     }
 

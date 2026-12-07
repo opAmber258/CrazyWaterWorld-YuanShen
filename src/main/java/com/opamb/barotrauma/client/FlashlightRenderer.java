@@ -103,8 +103,8 @@ public final class FlashlightRenderer {
         Vec3 eye = camera.getPosition();
         double nearDistance = COILGUN_VIEW_DISTANCE_SQUARED;
         double farDistance = COILGUN_VIEW_DISTANCE_SQUARED;
+        COILGUN_LIGHTS.removeIf(TurretBlockEntity::isRemoved);
         for (TurretBlockEntity turret : COILGUN_LIGHTS) {
-            if (turret.isRemoved()) continue;
             var pos = turret.getBlockPos();
             var state = turret.getBlockState();
             float yaw = Mth.rotLerp(partialTick, turret.prevYaw(), turret.yaw());
@@ -235,8 +235,9 @@ public final class FlashlightRenderer {
             return;
         }
         try {
+            boolean reallocated = needsAllocateOrResize(target, scene);
             scene = prepareCapture(target, scene, true);
-            copyBuffers(target, scene, GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            copyBuffers(target, scene, GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT, reallocated);
             Beam[] beams = {own, remoteBeam(nearest, camera, partialTick), remoteBeam(second, camera, partialTick),
                     nearCoilgun, farCoilgun};
             boolean deferScatter = !DeepBrightnessDebug.seaFogDisabled() && ShipWaterMaterial.refractionAvailable()
@@ -441,15 +442,25 @@ public final class FlashlightRenderer {
             return;
         }
         try {
+            boolean reallocated = needsAllocateOrResize(target, terrain);
             terrain = prepareCapture(target, terrain, false);
-            copyBuffers(target, terrain, GL11.GL_DEPTH_BUFFER_BIT);
+            copyBuffers(target, terrain, GL11.GL_DEPTH_BUFFER_BIT, reallocated);
             terrainReady = true;
         } catch (RuntimeException error) {
             terrainFailed = true;
+            if (terrain != null) {
+                terrain.destroyBuffers();
+                terrain = null;
+            }
             BarotraumaMod.LOGGER.warn("[light] 无法捕获第三人称手电筒遮挡深度", error);
         } finally {
             target.bindWrite(false);
         }
+    }
+
+    private static boolean needsAllocateOrResize(RenderTarget target, TextureTarget copy) {
+        return copy == null || copy.isStencilEnabled() != target.isStencilEnabled()
+                || copy.width != target.width || copy.height != target.height;
     }
 
     private static TextureTarget prepareCapture(RenderTarget target, TextureTarget copy, boolean withColor) {
@@ -476,18 +487,35 @@ public final class FlashlightRenderer {
         return copy;
     }
 
-    private static void copyBuffers(RenderTarget target, TextureTarget copy, int mask) {
+    private static void copyBuffers(RenderTarget target, TextureTarget copy, int mask, boolean validateError) {
         try {
+            if (validateError) {
+                // 先排空前置 GL 错误，避免原版或其他模组的历史错误误锁死手电筒后处理；且仅在创建/缩放 FBO 时校验，消除每帧管线同步停顿。
+                while (GlStateManager._getError() != GL11.GL_NO_ERROR) {
+                    // drain pre-existing errors
+                }
+            }
             GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, target.frameBufferId);
             GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, copy.frameBufferId);
             GlStateManager._glBlitFrameBuffer(0, 0, target.width, target.height, 0, 0, copy.width, copy.height,
                     mask, GL11.GL_NEAREST);
-            int error = GlStateManager._getError();
-            if (error != GL11.GL_NO_ERROR) {
-                throw new IllegalStateException("OpenGL framebuffer blit: " + error);
+            if (validateError) {
+                int error = GlStateManager._getError();
+                if (error != GL11.GL_NO_ERROR) {
+                    throw new IllegalStateException("OpenGL framebuffer blit: " + error);
+                }
             }
         } finally {
             target.bindWrite(false);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(net.minecraftforge.event.level.LevelEvent.Unload event) {
+        if (event.getLevel() == coilgunLevel) {
+            COILGUN_LIGHTS.clear();
+            coilgunLevel = null;
+            nearCoilgun = farCoilgun = null;
         }
     }
 
