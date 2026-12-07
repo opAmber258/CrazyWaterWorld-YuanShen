@@ -3,6 +3,7 @@ package com.opamb.barotrauma.ship.water;
 import com.opamb.barotrauma.ship.ShipGeometry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -81,6 +82,9 @@ public final class ShipFluidField {
     /** 溢流使用每对舱室之间最低的开放门槛。边按来源舱到接收舱定向。 */
     private final List<Map<Integer, Edge>> spillGates;
     private final int bodyCount;
+    /** 已在本步通过各门格的水量（正反方向共用上限）。 */
+    private final Map<Long, Double> gateSpent = new HashMap<>();
+    private long waterRevision;
 
     private final Map<Long, Integer> indexByKey = new HashMap<>();
 
@@ -301,7 +305,10 @@ public final class ShipFluidField {
                 continue;
             }
             for (BlockPos pos : interior) {
-                addCell(cells, bodyByPos, pos, pocketOffset + j);
+                // 破损装甲仍属于船壳。开口负责过水，装甲格不增加舱室容积。
+                if (!geometry.hull().contains(pos) || geometry.doorwayAxes().containsKey(pos)) {
+                    addCell(cells, bodyByPos, pos, pocketOffset + j);
+                }
             }
         }
         // 门格可能落在空腔的 exterior 部分，单独补进来；已经存在的格保持原 body。
@@ -475,20 +482,33 @@ public final class ShipFluidField {
 
     /** 开向海的开口注水后，推进各舱水位及门洞流量。 */
     public void tick(double dt) {
+        tick(dt, point -> Double.POSITIVE_INFINITY);
+    }
+
+    public void tick(double dt, java.util.function.ToDoubleFunction<Vec3> seaDepth) {
         if (dt <= 0.0D) {
             streams.beginStep(dt);
+            gateSpent.clear();
             return;
         }
         for (int index : seaDoors) {
             BlockPos door = positions[index];
-            double added = injectFlood(bodyOf[index], DOOR_FLOW_PER_CELL * dt,
-                    DOOR_FLOW_PER_CELL * dt);
+            Direction inward = sideSeaDoors.get(door);
+            Direction outside = inward != null ? inward.getOpposite()
+                    : ceilingSeaDoors.contains(door) ? Direction.UP : Direction.DOWN;
+            double depth = seaDepth.applyAsDouble(Vec3.atCenterOf(door)
+                    .add(Vec3.atLowerCornerOf(outside.getNormal()).scale(0.51D)));
+            double area = outside.getAxis().isHorizontal() ? clamp01(depth + 0.5D)
+                    : depth >= 0.0D ? 1.0D : 0.0D;
+            double seaLevel = door.getY() + (outside == Direction.UP ? 1.0D
+                    : outside == Direction.DOWN ? 0.0D : 0.5D) + depth;
+            double added = injectFlood(bodyOf[index], DOOR_FLOW_PER_CELL * area * dt,
+                    DOOR_FLOW_PER_CELL * dt, seaLevel);
             if (added > 0.0D) {
-                Direction inward = sideSeaDoors.get(door);
                 if (inward != null) {
-                    streams.recordSideInflow(door.relative(inward.getOpposite()), door, door.getY() + 1.0D, added);
+                    streams.recordSideInflow(door.relative(outside), door, seaLevel, added);
                 } else {
-                    BlockPos receiver = ceilingSeaDoors.contains(door) ? door.below() : door;
+                    BlockPos receiver = outside == Direction.UP ? door.below() : door;
                     streams.recordInflow(door, receiver, added);
                 }
             }
@@ -496,6 +516,7 @@ public final class ShipFluidField {
         streams.beginStep(dt);
         level();
         flowThroughGates(dt);
+        gateSpent.clear();
     }
 
     /** 压力平衡，不从外海注水（测试用）。 */
@@ -503,6 +524,7 @@ public final class ShipFluidField {
         streams.beginStep(dt);
         flowWithinBodies(dt);
         flowThroughGates(dt);
+        gateSpent.clear();
     }
 
     /**
@@ -608,14 +630,18 @@ public final class ShipFluidField {
                 to = a;
             }
             double head = Math.abs(source - target);
-            if (head <= FLOW_DEADBAND) {
+            double high = Math.max(source, target);
+            double low = Math.min(source, target);
+            if (head <= 1.0E-9D || (low > sill && head <= FLOW_DEADBAND)) {
                 continue;
             }
             int donor = bodyOf[from];
             int receiver = bodyOf[to];
             double aboveSill = bodyWater[donor] - capacityBelow(donor, sill);
             double room = bodyCapacityUnits[receiver] - bodyWater[receiver];
-            double amount = Math.min(DOOR_FLOW_COEFF * head * dt, DOOR_FLOW_PER_CELL * dt);
+            double wetArea = ys[from] == ys[to] ? clamp01(high - sill) : 1.0D;
+            double amount = Math.min(DOOR_FLOW_COEFF * head * wetArea * dt,
+                    gateRemaining(edge, DOOR_FLOW_PER_CELL * dt));
             // 每侧水面至少有一格面积，限制单次水头变化以免过冲。
             amount = Math.min(amount, head * UNITS_PER_BLOCK * 0.5D);
             amount = Math.min(amount, Math.min(aboveSill, room));
@@ -628,13 +654,26 @@ public final class ShipFluidField {
                 addBody(donor, removed - moved, Double.POSITIVE_INFINITY);
             }
             if (moved > 0.0D) {
+                useGate(edge, moved);
                 if (ys[from] == ys[to]) {
-                    streams.sideOpening(positions[from], positions[to], Math.max(source, target), moved);
+                    streams.sideOpening(positions[from], positions[to], high, moved);
                 } else {
                     streams.opening(positions[from], positions[to], moved / dt);
                 }
             }
         }
+    }
+
+    private double gateRemaining(Edge edge, double limit) {
+        return Math.max(0.0D, limit - gateSpent.getOrDefault(pairKey(edge.a(), edge.b()), 0.0D));
+    }
+
+    private void useGate(Edge edge, double amount) {
+        gateSpent.merge(pairKey(edge.a(), edge.b()), amount, Double::sum);
+    }
+
+    public long waterRevision() {
+        return waterRevision;
     }
 
     /** 破口紧邻的实际舱内格，与渲染数据共用同一个开口。 */
@@ -655,6 +694,11 @@ public final class ShipFluidField {
 
     public void recordInflow(BlockPos opening, BlockPos receiver, double amount) {
         streams.recordInflow(opening, receiver, amount);
+    }
+
+    /** 本步实际接受的外海来水，单位每秒。 */
+    public double inletRate(BlockPos opening, BlockPos receiver) {
+        return streams.inletRate(opening, receiver);
     }
 
     public List<ShipWaterStreams.Segment> waterStreams() {
@@ -769,6 +813,11 @@ public final class ShipFluidField {
      * 隔壁舱。每道门的预算之外的部分留在原舱（表现为这次没进来那么多水）。</p>
      */
     public double injectFlood(int body, double units, double gateBudget) {
+        return injectFlood(body, units, gateBudget, Double.POSITIVE_INFINITY);
+    }
+
+    /** 外海自由水位限制本舱和任何经开门接水的舱。 */
+    public double injectFlood(int body, double units, double gateBudget, double seaLevel) {
         if (body < 0 || body >= bodyCount || units <= 1.0E-9D) {
             return 0.0D;
         }
@@ -784,14 +833,19 @@ public final class ShipFluidField {
         while (!queue.isEmpty() && remaining > 1.0E-6D) {
             int current = queue.poll();
             double allow = Math.min(allowance.getOrDefault(current, units), remaining);
-            double took = addBody(current, allow, Double.POSITIVE_INFINITY);
+            double ceiling = volumeBelowSurface(current, seaLevel);
+            double room = Math.max(0.0D, ceiling - bodyWater[current]);
+            double took = addBody(current, Math.min(allow, room), Double.POSITIVE_INFINITY);
             remaining -= took;
             added += took;
             if (took > 0.0D) {
                 for (Edge edge = arrival.get(current); edge != null; edge = arrival.get(bodyOf[edge.a()])) {
+                    useGate(edge, took);
                     if (ys[edge.a()] == ys[edge.b()]) {
                         streams.recordSideInflow(positions[edge.a()], positions[edge.b()],
                                 bodyLevel(bodyOf[edge.a()]), took);
+                    } else {
+                        streams.recordInflow(positions[edge.a()], positions[edge.b()], took);
                     }
                 }
             }
@@ -806,34 +860,25 @@ public final class ShipFluidField {
             if (excess <= 1.0E-6D) {
                 continue;
             }
-            double pass = Math.min(excess, Math.max(0.0D, gateBudget));
-            if (pass <= 1.0E-9D) {
+            // 只有灌满的来源舱才能把外来水继续顶过下一道门。
+            if (room - took > 1.0E-6D || ceiling < bodyCapacityUnits[current] - 1.0E-6D) {
                 continue;
             }
             var outlets = spillGates.get(current);
-            if (outlets == null || outlets.isEmpty()) {
+            var eligible = outlets.entrySet().stream().filter(connection ->
+                    !arrival.containsKey(connection.getKey())
+                            && sill(connection.getValue()) < seaLevel
+                            && gateRemaining(connection.getValue(), gateBudget) > 1.0E-6D).toList();
+            if (eligible.isEmpty()) {
                 continue;
             }
-            int open = 0;
-            for (int next : outlets.keySet()) {
-                if (!arrival.containsKey(next)) {
-                    open++;
-                }
-            }
-            if (open <= 0) {
-                continue;
-            }
-            double share = pass / open;
-            if (share <= 1.0E-9D) {
-                continue;
-            }
-            for (var connection : outlets.entrySet()) {
+            double share = excess / eligible.size();
+            for (var connection : eligible) {
                 int next = connection.getKey();
-                if (!arrival.containsKey(next)) {
-                    arrival.put(next, connection.getValue());
-                    allowance.put(next, share);
-                    queue.add(next);
-                }
+                Edge edge = connection.getValue();
+                arrival.put(next, edge);
+                allowance.put(next, Math.min(share, gateRemaining(edge, gateBudget)));
+                queue.add(next);
             }
         }
         return added;
@@ -886,6 +931,7 @@ public final class ShipFluidField {
         if (added > 0.0D) {
             bodyWater[body] = Math.min(bodyCapacityUnits[body], bodyWater[body] + added);
             bodyDirty[body] = true;
+            waterRevision++;
         }
         return added;
     }
@@ -935,6 +981,7 @@ public final class ShipFluidField {
             double next = bodyWater[body] - removed;
             bodyWater[body] = next <= 1.0E-9D ? 0.0D : next;
             bodyDirty[body] = true;
+            waterRevision++;
         }
         return removed;
     }
@@ -1000,6 +1047,19 @@ public final class ShipFluidField {
 
     public double bodyCapacity(int body) {
         return body >= 0 && body < bodyCapacityUnits.length ? bodyCapacityUnits[body] : 0.0D;
+    }
+
+    private double volumeBelowSurface(int body, double surface) {
+        int[] heights = layerY[body];
+        int[] counts = layerCount[body];
+        int[] capacityBelow = layerCapBelow[body];
+        for (int layer = 0; layer < heights.length; layer++) {
+            double depth = surface - heights[layer];
+            if (depth < 1.0D) {
+                return capacityBelow[layer] + clamp01(depth) * counts[layer] * UNITS_PER_BLOCK;
+            }
+        }
+        return bodyCapacityUnits[body];
     }
 
     /** 水位到 {@code maxYExclusive} 时该 body 最多能装多少 units（O(layers) 层表查）。 */
@@ -1070,6 +1130,7 @@ public final class ShipFluidField {
 
     /** 用"位置 → units"覆盖当前场；场外/负值忽略，超过一格容量的夹紧。 */
     public void seed(Map<BlockPos, Double> byCell) {
+        waterRevision++;
         Arrays.fill(water, 0.0D);
         if (byCell != null) {
             for (Map.Entry<BlockPos, Double> entry : byCell.entrySet()) {

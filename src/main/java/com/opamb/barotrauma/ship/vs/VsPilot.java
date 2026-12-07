@@ -1126,18 +1126,10 @@ public final class VsPilot {
                     }
                 }
                 state.simulation().tick(0.1D);
-                java.util.List<net.minecraft.core.BlockPos> breachCells = new java.util.ArrayList<>();
-                for (com.opamb.barotrauma.ship.ShipState.Breach breach : state.breaches()) {
-                    breachCells.add(breach.pos());
+                if (level != null && now != null) {
+                    state.tickShipWater(0.1D, point ->
+                            com.opamb.barotrauma.world.OceanEnvironment.exteriorWaterDepth(level, toWorld(point)));
                 }
-                if (now != null) {
-                    state.simulation().tickSeaFlood(0.1D,
-                            Math.max(0.0D, -now.y), breachCells);
-                }
-                // 还没破块、但伤害 ≥10%/70% 的船壳渗水
-                state.tickLeaks(0.1D);
-                // 逐格场：重力下落 + 开门/舱口压力流
-                state.simulation().tickWaterFlow(0.1D);
             } catch (Throwable ignored) {
                 // 模拟出错不影响物理
             }
@@ -2757,6 +2749,7 @@ public final class VsPilot {
                 || prev.anchorZ() != packet.anchorZ()
                 || !java.util.Arrays.equals(prev.boxes(), packet.boxes())
                 || !java.util.Arrays.equals(prev.breaches(), packet.breaches())
+                || !java.util.Arrays.equals(prev.breachStrengths(), packet.breachStrengths())
                 || !java.util.Arrays.equals(prev.streams(), packet.streams())
                 || !java.util.Arrays.equals(prev.sideFlows(), packet.sideFlows());
         // 变化时立刻 10 Hz 发送；完全静止干燥时降为 20 tick（1 Hz）心跳保活，且只发本维度玩家。

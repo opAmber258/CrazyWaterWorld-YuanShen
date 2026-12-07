@@ -5,6 +5,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -165,7 +166,7 @@ public final class ShipSimulation {
     }
 
     private record PumpReport(double rate, double requestedRate, long lastSeen, boolean ballast,
-                              boolean keepBelowDoor, double ballastTarget) {
+                              boolean keepBelowDoor, double ballastTarget, double minVoltage) {
     }
 
     private static final class PumpRates {
@@ -177,10 +178,9 @@ public final class ShipSimulation {
         boolean ballast;
         boolean keepBelowDoor;
 
-        void add(PumpReport report) {
+        void add(PumpReport report, double rate) {
             ballast |= report.ballast();
             keepBelowDoor |= report.keepBelowDoor();
-            double rate = report.rate();
             if (report.ballast() && report.ballastTarget() >= 0.0D) {
                 target = report.ballastTarget();
                 autoOut += Math.max(0.0D, rate);
@@ -340,75 +340,54 @@ public final class ShipSimulation {
         refreshWaterAggregates();
     }
 
-    /**
-     * 破口进水：只从真实破口格往相邻舱内格注水，再由逐格场向四周流动。
-     *
-     * <p>旧版是按整个连海空腔的容量直接灌一个标量，破口在哪一格没有意义。现在每个
-     * 空腔的总速率仍按原作 {@code 500 * Size * open² * dt} 的量级折算。水量计入
-     * 接水的舱，实际注入量再分给各个破口用于绘制来水路径。</p>
-     */
+    /** 无方块世界的旧测试入口。运行时只使用明确记录的破口。 */
     public void tickSeaFlood(double dt, double depthMeters) {
-        tickSeaFlood(dt, depthMeters, List.of());
+        if (dt <= 0.0D || fluid == null) return;
+        double rate = SEA_INFLOW_PER_SECOND * UNITS_PER_BLOCK
+                * (1.0D + Math.max(0.0D, depthMeters) / 100.0D) * Math.max(1, breachSize);
+        for (int body = geometry.compartments().size(); body < fluid.bodyCount(); body++) {
+            fluid.injectFlood(body, rate * dt, DOOR_FLOW_PER_CELL * dt);
+        }
+        refreshWaterAggregates();
     }
 
-    public void tickSeaFlood(double dt, double depthMeters,
-                             java.util.Collection<net.minecraft.core.BlockPos> breachCells) {
-        if (dt <= 0.0D || fluid == null) {
-            return;
-        }
-        List<ShipGeometry.Compartment> pockets = geometry.openPockets();
-        if (pockets.isEmpty()) {
-            return;
-        }
+    public void tickSeaFlood(double dt, double depthMeters, Collection<BlockPos> breachCells) {
+        tickSeaFlood(dt, breachCells, point -> Math.max(0.0D, depthMeters), false);
+    }
+
+    /** 每个被外海浸没的实际开口，仅向它接通的有限舱室供水。 */
+    public void tickSeaFlood(double dt, Collection<BlockPos> breachCells,
+                             java.util.function.ToDoubleFunction<net.minecraft.world.phys.Vec3> seaDepth) {
+        tickSeaFlood(dt, breachCells, seaDepth, true);
+    }
+
+    private void tickSeaFlood(double dt, Collection<BlockPos> breachCells,
+                              java.util.function.ToDoubleFunction<net.minecraft.world.phys.Vec3> seaDepth,
+                              boolean limitSurface) {
+        if (dt <= 0.0D || fluid == null || breachCells == null || breachCells.isEmpty()) return;
+        Set<BlockPos> openings = new LinkedHashSet<>(breachCells);
         int sealedCount = geometry.compartments().size();
-        double depthFactor = 1.0D + Math.max(0.0D, depthMeters) / 100.0D;
-        double pocketRate = SEA_INFLOW_PER_SECOND * depthFactor * Math.max(1, breachSize);
-        Set<BlockPos> openings = breachCells == null ? Set.of() : new LinkedHashSet<>(breachCells);
-        // 破口格本身通常属于"船外空气"那个大空腔（被打掉的墙格），按格归属会把
-        // 整股进水灌到船外。这里按破口四周的格子找真正接水的舱内空腔，并优先
-        // 取体量最小的那个（房间而不是包住它的外部空气）。
-        Map<Integer, List<BlockPos>> holesByPocket = new HashMap<>();
         for (BlockPos breach : openings) {
             int pocket = pocketForBreach(breach);
-            if (pocket >= 0) {
-                holesByPocket.computeIfAbsent(pocket, key -> new ArrayList<>()).add(breach);
-            }
-        }
-        java.util.Set<Integer> seaDoorBodies = new java.util.HashSet<>();
-        for (int index : fluid.seaDoorCells()) {
-            int body = fluid.bodyOf(fluid.posAt(index));
-            if (body >= 0) {
-                seaDoorBodies.add(body);
-            }
-        }
-        for (int pocket = 0; pocket < pockets.size(); pocket++) {
+            if (pocket < 0) continue;
             int body = sealedCount + pocket;
-            // 场里没有这个 body（纯船外空气）就不接水，否则只是把水灌进海里。
-            if (fluid.bodyCapacity(body) <= 0.0D) {
-                continue;
-            }
-            List<BlockPos> holes = holesByPocket.getOrDefault(pocket, List.of());
-            if (holes.isEmpty()) {
-                // 有破口信息时，没有洞的空腔不进水；只有调用方完全没给破口
-                // （旧存档/测试）才按空腔底部兜底灌水。
-                if (openings.isEmpty() && !seaDoorBodies.contains(body)) {
-                    fluid.injectFlood(body, pocketRate * UNITS_PER_BLOCK * dt,
-                            DOOR_FLOW_PER_CELL * dt);
-                }
-                continue;
-            }
-            // 本舱灌满后沿开着的舱门/舱口继续往相邻舱溢：破口一直进水时，
-            // 水位必须能沿开着的水平舱口继续往上涌，不能把多余的水丢掉。
-            // 溢流也受每道门每步的流量预算限制（DOOR_FLOW_PER_CELL * dt）。
-            // 注意：pocketRate 已经乘过破口数（breachSize），这里不能再除一次，
-            // 否则“破口越多进得越快”会被抵消；只有绘制来水路径时才按洞平分。
-            double added = fluid.injectFlood(body, pocketRate * UNITS_PER_BLOCK * dt,
-                    DOOR_FLOW_PER_CELL * dt);
-            double amountPerHole = added / holes.size();
-            for (BlockPos breach : holes) {
-                BlockPos receiver = fluid.breachReceiver(breach, body, openings);
-                fluid.recordInflow(breach, receiver, amountPerHole);
-            }
+            BlockPos receiver = fluid.breachReceiver(breach, body, openings);
+            if (receiver == null) continue;
+            BlockPos outside = breach.offset(breach.subtract(receiver));
+            if (fluid.bodyOf(outside) >= 0
+                    || (geometry.hull().contains(outside) && !openings.contains(outside))) continue;
+            var outward = net.minecraft.world.phys.Vec3.atLowerCornerOf(breach.subtract(receiver));
+            var exterior = net.minecraft.world.phys.Vec3.atCenterOf(breach).add(outward.scale(0.51D));
+            double depth = seaDepth.applyAsDouble(exterior);
+            boolean side = breach.getY() == receiver.getY();
+            double area = !limitSurface ? 1.0D : side ? Math.min(1.0D, Math.max(0.0D, depth + 0.5D))
+                    : depth >= 0.0D ? 1.0D : 0.0D;
+            if (area <= 0.0D) continue;
+            double rate = SEA_INFLOW_PER_SECOND * UNITS_PER_BLOCK * area
+                    * (1.0D + Math.max(0.0D, depth) / 100.0D);
+            double seaLevel = limitSurface ? exterior.y + depth : Double.POSITIVE_INFINITY;
+            double added = fluid.injectFlood(body, rate * dt, DOOR_FLOW_PER_CELL * dt, seaLevel);
+            fluid.recordInflow(breach, receiver, added);
         }
         refreshWaterAggregates();
     }
@@ -912,7 +891,7 @@ public final class ShipSimulation {
             }
             int body = pumpBody(entry.getKey());
             if (body >= 0) {
-                ratesByBody.computeIfAbsent(body, ignored -> new PumpRates()).add(report);
+                ratesByBody.computeIfAbsent(body, ignored -> new PumpRates()).add(report, pumpRate(entry.getKey(), report));
             }
         }
 
@@ -1261,10 +1240,14 @@ public final class ShipSimulation {
      * 门/舱口两侧按舱室水头限速交换。</p>
      */
     public void tickWaterFlow(double dt) {
+        tickWaterFlow(dt, point -> Double.POSITIVE_INFINITY);
+    }
+
+    public void tickWaterFlow(double dt, java.util.function.ToDoubleFunction<net.minecraft.world.phys.Vec3> seaDepth) {
         if (dt <= 0.0D || fluid == null) {
             return;
         }
-        fluid.tick(dt);
+        fluid.tick(dt, seaDepth);
         refreshWaterAggregates();
     }
 
@@ -1384,6 +1367,17 @@ public final class ShipSimulation {
      */
     public void reportPump(net.minecraft.core.BlockPos cell, double rate, boolean ballast,
                            double requestedRate, boolean keepBelowDoor, double ballastTarget) {
+        storePumpReport(cell, rate, ballast, requestedRate, keepBelowDoor, ballastTarget, -1.0D);
+    }
+
+    /** 游戏中的泵由本步电网解算决定排量。 */
+    public void reportPoweredPump(BlockPos cell, double requestedRate, double minVoltage, boolean ballast,
+                                  boolean keepBelowDoor, double ballastTarget) {
+        storePumpReport(cell, 0.0D, ballast, requestedRate, keepBelowDoor, ballastTarget, minVoltage);
+    }
+
+    private void storePumpReport(BlockPos cell, double rate, boolean ballast, double requestedRate,
+                                 boolean keepBelowDoor, double ballastTarget, double minVoltage) {
         if (cell == null) {
             return;
         }
@@ -1391,7 +1385,14 @@ public final class ShipSimulation {
                 // 单台普通泵按原版换算后是 ~14062 单位/秒，旧上限 3000 会把它削到 1/5
                 Mth.clamp(rate, -30000.0D, 30000.0D),
                 Mth.clamp(requestedRate, -30000.0D, 30000.0D),
-                pumpTick, ballast, keepBelowDoor, ballastTarget));
+                pumpTick, ballast, keepBelowDoor, ballastTarget, minVoltage));
+    }
+
+    private double pumpRate(BlockPos cell, PumpReport report) {
+        if (report.minVoltage() < 0.0D) return report.rate();
+        double voltage = consumerVoltage(cell);
+        if (!PowerGrid.canRun(voltage, report.minVoltage())) return 0.0D;
+        return Mth.clamp(report.requestedRate() * PowerGrid.effectiveFactor(voltage), -30000.0D, 30000.0D);
     }
 
     /**
@@ -1506,8 +1507,8 @@ public final class ShipSimulation {
     /** 当前所有泵的流量总和（单位/秒，按绝对值累加，诊断/测试用）。 */
     public double pumpTotalRate() {
         double total = 0.0D;
-        for (PumpReport report : pumps.values()) {
-            total += Math.abs(report.rate());
+        for (var entry : pumps.entrySet()) {
+            total += Math.abs(pumpRate(entry.getKey(), entry.getValue()));
         }
         return total;
     }

@@ -94,6 +94,8 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
     private Float pendingBallastMax;
     private long lastTickGameTime = Long.MIN_VALUE;
     /** 上次标脏时的存档签名（水量 + 压载标定）；每 40 tick 比一次。 */
+    private com.opamb.barotrauma.ship.water.ShipFluidField lastPersistedWaterField;
+    private long lastPersistedWaterRevision;
     private long lastPersistedSignature = Long.MIN_VALUE;
     /** 上次比较存档签名的 tick。 */
     private long lastPersistCheckGameTime = Long.MIN_VALUE;
@@ -289,18 +291,16 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
             // 低于 MinVoltage 0.5 时终端完全不能用。
             be.reportTerminalPower(pos);
             be.state.simulation().tick(0.1D);
-            // 破口进水：只在破口旁边的格注水，再由逐格场向四周流
-            java.util.List<net.minecraft.core.BlockPos> breachCells = new java.util.ArrayList<>();
-            for (com.opamb.barotrauma.ship.ShipState.Breach breach : be.state.breaches()) {
-                breachCells.add(breach.pos());
+            be.state.tickShipWater(0.1D, point ->
+                    com.opamb.barotrauma.world.OceanEnvironment.exteriorWaterDepth(level, point));
+            // 跨舱转移保持全船总量，仍要标脏，保证两边的分配能随船保存。
+            var water = be.state.simulation().fluid();
+            if (be.lastPersistedWaterField != water
+                    || be.lastPersistedWaterRevision != water.waterRevision()) {
+                be.lastPersistedWaterField = water;
+                be.lastPersistedWaterRevision = water.waterRevision();
+                be.setChanged();
             }
-            be.state.simulation().tickSeaFlood(0.1D, -pos.getY(), breachCells);
-            // 还没破块、但伤害 ≥10%/70% 的船壳渗水
-            be.state.tickLeaks(0.1D);
-            // 逐格场：重力下落 + 开门/舱口压力流
-            be.state.simulation().tickWaterFlow(0.1D);
-            // 水量/压载标定变了必须标脏：未标脏的区块可能被存档跳过，
-            // 重进世界会把进水清空。每 40 tick 比一次，避免每 tick 写盘。
             if (due(now, be.lastPersistCheckGameTime, 40L)) {
                 be.lastPersistCheckGameTime = now;
                 long signature = be.persistenceSignature();
@@ -344,6 +344,7 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
                 boolean changed = be.lastSentWaterPacket == null
                         || !java.util.Arrays.equals(be.lastSentWaterPacket.boxes(), packet.boxes())
                         || !java.util.Arrays.equals(be.lastSentWaterPacket.breaches(), packet.breaches())
+                        || !java.util.Arrays.equals(be.lastSentWaterPacket.breachStrengths(), packet.breachStrengths())
                         || !java.util.Arrays.equals(be.lastSentWaterPacket.streams(), packet.streams())
                         || !java.util.Arrays.equals(be.lastSentWaterPacket.sideFlows(), packet.sideFlows());
                 if (changed || due(now, be.lastWaterBroadcastGameTime, 20L)) {
@@ -885,17 +886,13 @@ public class ShipCoreBlockEntity extends BlockEntity implements RepairTarget,
     // ------------------------------------------------------------------ 持久化
 
     /**
-     * 存档相关状态的粗签名：逐格水量 + 压载标定。
-     *
-     * <p>只用来判断“这 40 tick 里需不需要标脏”，不做精确比较：水量按 0.5 单位、
-     * 标定按 1% 取整。</p>
+     * 压载标定的粗签名。逐格水量变化由流体场的版本单独跟踪。
      */
     private long persistenceSignature() {
         if (state == null) {
             return 0L;
         }
-        long signature = Math.round(state.simulation().waterTotal() * 2.0D);
-        signature = signature * 31L + (state.simulation().ballastPrimed() ? 1L : 0L);
+        long signature = state.simulation().ballastPrimed() ? 1L : 0L;
         signature = signature * 31L + Math.round(state.simulation().ballastNeutral() * 100.0D);
         signature = signature * 31L + Math.round(state.simulation().ballastMaxPercent() * 100.0D);
         return signature;

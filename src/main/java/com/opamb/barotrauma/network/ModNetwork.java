@@ -55,7 +55,7 @@ public final class ModNetwork {
     // 69：背包中按住拖动转移燃料或氧气。
     // 70：生存物品栏增加随身货箱槽位，开箱响应指定同一个宿主槽。
     // 73：VesselPalettePacket 改为去重调色板编码并限制解码上限。
-    private static final String PROTOCOL = "73";
+    private static final String PROTOCOL = "77";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

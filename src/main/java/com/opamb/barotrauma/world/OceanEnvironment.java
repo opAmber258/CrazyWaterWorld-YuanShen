@@ -67,6 +67,14 @@ public final class OceanEnvironment {
                 && pos.y >= waterBottomY(level);
     }
 
+    /** 开口海侧采样。水线上方返回负深度，干坞和非海域没有外海水源。 */
+    public static double exteriorWaterDepth(Level level, Vec3 point) {
+        if (!isOceanDimension(level) || point.y < waterBottomY(level) || isInOutpostDryZone(level, point)) {
+            return Double.NEGATIVE_INFINITY;
+        }
+        return waterTopY(level) - point.y;
+    }
+
     /** 哨站内部固定是干燥的；门外平台不算。主站和每个副本顶部的站都一样。 */
     public static boolean isInOutpostDryZone(Level level, Vec3 pos) {
         if (pos == null) {

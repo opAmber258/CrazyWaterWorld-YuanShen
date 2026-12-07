@@ -270,7 +270,7 @@ public class DrainPumpBlockEntity extends BlockEntity implements PowerConsumer, 
                 be.autoWet = true;
             }
         }
-        ship.simulation().reportPump(cell, actual, be.ballast(), requested,
+        ship.simulation().reportPoweredPump(cell, requested, be.minVoltage(), be.ballast(),
                 be.keepBelowDoor(), be.ballastTarget());
     }
 

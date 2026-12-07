@@ -73,6 +73,8 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 
 ## Current Project State
 
+- **儒艮舱水结算（2026-12-07，协议 77）**。破口按实际海侧状态进水，舱门压差和满舱溢流共用门格预算，泵按本步电网结算。逐舱水量变更标脏，破口气泡读取同步的实际强度。沿用 #117 的分层水量缓存与水包按需发送。见 [舱水验收](../docs/ROUND_SHIP_WATER_FLOW_20261207.md)。
+
 - **全模组性能与优化缺陷全面审计及修复（2026-12-06，任务分支 `perf/optimization-audit-fixes-20261206`，协议升至 **73**）**：
   - **新增诊断工具**：静态审计脚本 `tools/audit_optimizations.py`（7 类高发隐患自动扫描）与 JUnit 5 压测/缺陷回归套件 `OptimizationAuditBenchmarkTest`。
   - **高危缺陷修复**：修复 `SonarBlockEntity`/`NavigationTerminalBlockEntity` `Long.MIN_VALUE` 溢出永久跳过扫描、`UnderwaterSurvival` 多人共享 `pressureAccumulator`、`ShipWaterRenderer` 视锥外未拦水流 FBO 抓帧、`ShipWaterMaterial`/`FlashlightRenderer` 未排空前置 GL 错误锁死后处理与异常泄漏 FBO、4 类机器 BE 缓存废弃 `ShipState` 引用、`HullDamageRenderer` 高帧率/暂停粒子爆炸与资源重载 Sprite 失效、`ShipyardStructureIO`/`ShipyardLibraryServer` 并发写竞态、`ShipState.waterBoxesFor` 缓存跨重载投毒、`ShipFluidField` 抽干零漂移、`DeepSeaChunkGenerator.cachedWorldSeed` 与 `ShipyardClient` 跨线程非 `volatile`，以及全部跨世界/登出/停服静态引用与集合泄漏（`UnderwaterEffects`/`CratePreviewOverlay`/`ItemSubSlotOverlay`/`ClientVesselCache`/`InstrumentItem`/`BagManager`/`MedicalEvents`/`ShipyardTestService`/`PowerPanelState`/`ItemBuoyancyEvents` 等）。

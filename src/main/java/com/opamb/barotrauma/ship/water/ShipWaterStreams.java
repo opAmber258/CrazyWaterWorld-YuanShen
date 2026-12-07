@@ -65,6 +65,10 @@ public final class ShipWaterStreams {
         }
     }
 
+    double inletRate(BlockPos opening, BlockPos receiver) {
+        return active.getOrDefault(new Inlet(opening, receiver), 0.0D);
+    }
+
     void beginStep(double dt) {
         active.clear();
         activeSide.clear();
