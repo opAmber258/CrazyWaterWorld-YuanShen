@@ -43,6 +43,10 @@
       "barotrauma:alarm/warning_beep"
     ]
   },
+  "empty_oxygen_beep": {
+    "subtitle": "subtitles.barotrauma.empty_oxygen_beep",
+    "sounds": ["barotrauma:alarm/warning_beep"]
+  },
   "reactor_alarm": {
     "subtitle": "subtitles.barotrauma.reactor_alarm",
     "sounds": [

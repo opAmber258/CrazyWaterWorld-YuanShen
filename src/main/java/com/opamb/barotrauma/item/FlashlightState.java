@@ -7,6 +7,7 @@ public interface FlashlightState {
     byte OFF_HAND = 2;
     byte HEAD = 3;
     byte LOW_CHARGE = 4;
+    byte DIVING_SUIT_LAMP = 8;
 
     byte barotrauma$flashlight();
 

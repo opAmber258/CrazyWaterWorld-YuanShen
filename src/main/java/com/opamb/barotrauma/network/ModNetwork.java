@@ -57,7 +57,9 @@ public final class ModNetwork {
     // 73：VesselPalettePacket 改为去重调色板编码并限制解码上限。
     // 74：Alt 世界标签选择，服务端从当前玩家姿态重算距离和视线。
     // 75：Alt 标签客户端与服务端使用同一套 Minecraft 方块/实体交互距离。
-    private static final String PROTOCOL = "75";
+    // 76：潜水服架取用与归架。
+    // 77：潜水装备供氧、头灯与双手持物反馈。
+    private static final String PROTOCOL = "77";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);

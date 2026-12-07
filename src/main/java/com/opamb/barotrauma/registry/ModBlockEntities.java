@@ -168,7 +168,7 @@ public final class ModBlockEntities {
     /** 潜渊症容器：钢柜/带窗钢柜/货架/潜水服柜/氧气瓶架共用一套方块实体。 */
     public static final RegistryObject<BlockEntityType<com.opamb.barotrauma.blockentity.CabinetBlockEntity>> CABINET =
             BLOCK_ENTITIES.register("cabinet", () -> BlockEntityType.Builder
-                    .of(com.opamb.barotrauma.blockentity.CabinetBlockEntity::new,
+                    .of(com.opamb.barotrauma.blockentity.CabinetBlockEntity::create,
                             ModBlocks.MEDIUM_STEEL_CABINET.get(),
                             ModBlocks.MEDIUM_WINDOWED_STEEL_CABINET.get(),
                             ModBlocks.CRATE_SHELF.get(),

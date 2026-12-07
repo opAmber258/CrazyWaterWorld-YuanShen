@@ -2,6 +2,7 @@ package com.opamb.barotrauma.block;
 
 import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.blockentity.CabinetBlockEntity;
+import com.opamb.barotrauma.blockentity.DivingRackBlockEntity;
 import com.opamb.barotrauma.item.TwoHanded;
 import com.opamb.barotrauma.ship.ShipCores;
 import net.minecraft.core.BlockPos;
@@ -27,6 +28,8 @@ import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -123,6 +126,10 @@ public class CabinetBlock extends Block implements EntityBlock {
 
         public int slots() {
             return slots;
+        }
+
+        public boolean refillsDivingGear() {
+            return this == DIVING_SUIT_LOCKER || this == OXYGEN_TANK_SHELF || this == DIVING_SUIT_STATION;
         }
 
         public int mainSlots() {
@@ -540,7 +547,18 @@ public class CabinetBlock extends Block implements EntityBlock {
     @Nullable
     @Override
     public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
-        return state.getValue(PART) == 0 ? new CabinetBlockEntity(pos, state) : null;
+        return state.getValue(PART) == 0 ? CabinetBlockEntity.create(pos, state) : null;
+    }
+
+    @Override
+    public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state,
+                                                                 BlockEntityType<T> type) {
+        if (level.isClientSide || state.getValue(PART) != 0 || !kind.refillsDivingGear()) return null;
+        return (world, pos, rackState, be) -> {
+            if (world instanceof ServerLevel server && be instanceof DivingRackBlockEntity rack) {
+                rack.tick(server);
+            }
+        };
     }
 
     @Override
