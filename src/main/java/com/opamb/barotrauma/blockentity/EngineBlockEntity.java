@@ -157,7 +157,8 @@ public class EngineBlockEntity extends BlockEntity
         // 光看目标推力的话，全船停电时没转的引擎也会掉耐久。
         boolean running = Math.abs(be.currentForce) > 1.0D
                 && !StarterSub.atFriendlyOutpost(server);
-        if (be.condition.tick(server, running, dt, Math.abs(be.currentForce) / 100.0D)) {
+        if (be.condition.tick(server, running, dt, Math.abs(be.currentForce) / 100.0D)
+                && (server.getGameTime() % 20L == 0L || be.condition.broken())) {
             be.setChanged();
         }
         if (be.condition.broken()) {

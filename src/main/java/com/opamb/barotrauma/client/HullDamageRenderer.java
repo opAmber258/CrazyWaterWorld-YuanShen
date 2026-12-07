@@ -67,7 +67,18 @@ public final class HullDamageRenderer {
     private static final int MAX_BARS = 128;
     /** 原版破坏阶段纹理在方块图集里。 */
     private static final RenderType CRACK_TYPE = RenderType.crumbling(TextureAtlas.LOCATION_BLOCKS);
-    private static final TextureAtlasSprite[] CRACK_SPRITES = new TextureAtlasSprite[10];
+    private static final ResourceLocation[] CRACK_LOCATIONS = new ResourceLocation[10];
+    private static final Direction[] DIRECTIONS = Direction.values();
+    private static final Direction.Axis[] AXES = Direction.Axis.values();
+    private static final Vector3d SCRATCH_IN = new Vector3d();
+    private static final Vector3d SCRATCH_OUT = new Vector3d();
+    private static long lastLeakParticleTick = Long.MIN_VALUE;
+
+    static {
+        for (int i = 0; i < CRACK_LOCATIONS.length; i++) {
+            CRACK_LOCATIONS[i] = new ResourceLocation("minecraft", "block/destroy_stage_" + i);
+        }
+    }
 
     private record Source(boolean physical, long id) {}
     private record Snapshot(ShipHullDamagePacket packet, long receivedAt) {}
@@ -98,6 +109,7 @@ public final class HullDamageRenderer {
     public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         snapshots.clear();
         snapshotLevel = null;
+        lastLeakParticleTick = Long.MIN_VALUE;
         LOGGED_BARS.clear();
     }
 
@@ -215,10 +227,18 @@ public final class HullDamageRenderer {
         Vec3 cameraPos = camera.getPosition();
         Matrix4f matrix = event.getPoseStack().last().pose();
         var bars = new ArrayList<>(MineralVeinClient.bars(cameraPos));
+        boolean emitParticles = !mc.isPaused() && level.getGameTime() % 10L == 0L
+                && lastLeakParticleTick != level.getGameTime();
+        var frustum = event.getFrustum();
         for (var visible : visibleDamage(level, cameraPos)) {
-            drawCracks(mc, level, matrix, visible.targets(), visible.mapping(), cameraPos);
-            spawnLeakParticles(level, visible.targets(), cameraPos, visible.mapping());
+            drawCracks(mc, level, matrix, visible.targets(), visible.mapping(), cameraPos, frustum);
+            if (emitParticles) {
+                spawnLeakParticles(level, visible.targets(), cameraPos, visible.mapping());
+            }
             bars.addAll(visible.targets());
+        }
+        if (emitParticles) {
+            lastLeakParticleTick = level.getGameTime();
         }
         if (bars.isEmpty()) return;
         List<Target> displayedBars = bars;
@@ -244,12 +264,21 @@ public final class HullDamageRenderer {
             MultiBufferSource.immediate(BAR_BUILDER);
 
     private static void drawCracks(Minecraft mc, ClientLevel level, Matrix4f matrix, List<Target> targets,
-                                   ShipMapping mapping, Vec3 cameraPos) {
+                                   ShipMapping mapping, Vec3 cameraPos,
+                                   @Nullable net.minecraft.client.renderer.culling.Frustum frustum) {
         VertexConsumer vertices = CRACK_BUFFERS.getBuffer(CRACK_TYPE);
         for (Target target : targets) {
             float health = Mth.clamp(target.health(), 0.0F, 1.0F);
             if (health >= 0.9999F) {
                 continue;
+            }
+            if (frustum != null) {
+                Vec3 c = target.center();
+                if (!frustum.isVisible(new net.minecraft.world.phys.AABB(
+                        c.x - 0.85D, c.y - 0.85D, c.z - 0.85D,
+                        c.x + 0.85D, c.y + 0.85D, c.z + 0.85D))) {
+                    continue;
+                }
             }
             int stage = Mth.clamp((int) Math.ceil((1.0F - health) * 9.0F), 1, 9);
             drawCrackCube(level, vertices, matrix, target.pos(), mapping, cameraPos, crackSprite(stage));
@@ -260,13 +289,10 @@ public final class HullDamageRenderer {
     }
 
     private static TextureAtlasSprite crackSprite(int stage) {
-        TextureAtlasSprite sprite = CRACK_SPRITES[stage];
-        if (sprite == null) {
-            sprite = Minecraft.getInstance().getTextureAtlas(InventoryMenu.BLOCK_ATLAS)
-                    .apply(new ResourceLocation("minecraft", "block/destroy_stage_" + stage));
-            CRACK_SPRITES[stage] = sprite;
-        }
-        return sprite;
+        // 直接查当前 BLOCK_ATLAS（O(1) 表查，且 F3+T 资源重载后自动拿到最新图集 UV，不会陈旧）。
+        return Minecraft.getInstance().getModelManager()
+                .getAtlas(InventoryMenu.BLOCK_ATLAS)
+                .getSprite(CRACK_LOCATIONS[stage]);
     }
 
     /**
@@ -285,7 +311,7 @@ public final class HullDamageRenderer {
     private static void drawCrackCube(ClientLevel level, VertexConsumer vertices, Matrix4f matrix,
                                       BlockPos pos, ShipMapping mapping, Vec3 cameraPos,
                                       TextureAtlasSprite sprite) {
-        for (Direction dir : Direction.values()) {
+        for (Direction dir : DIRECTIONS) {
             boolean covered = ShipCellFaces.isFaceCovered(level, pos, mapping.yardOffset(), dir);
             double inflate = covered ? 0.0D : 0.003D;
             // 面所在平面的坐标：露出时向方块外抬 0.003，被盖住时贴齐方块边界
@@ -298,7 +324,7 @@ public final class HullDamageRenderer {
             double maxX = pos.getX() + 1.0D;
             double maxY = pos.getY() + 1.0D;
             double maxZ = pos.getZ() + 1.0D;
-            for (Direction.Axis axis : Direction.Axis.values()) {
+            for (Direction.Axis axis : AXES) {
                 if (dir.getAxis() == axis) {
                     continue;
                 }
@@ -373,7 +399,7 @@ public final class HullDamageRenderer {
 
     private static void crackVertex(VertexConsumer vertices, Matrix4f matrix, Matrix4d toWorld,
                                     Vec3 cameraPos, double x, double y, double z, float u, float v) {
-        Vector3d world = toWorld.transformPosition(new Vector3d(x, y, z), new Vector3d());
+        Vector3d world = toWorld.transformPosition(SCRATCH_IN.set(x, y, z), SCRATCH_OUT);
         vertices.vertex(matrix,
                         (float) (world.x - cameraPos.x),
                         (float) (world.y - cameraPos.y),
@@ -504,10 +530,6 @@ public final class HullDamageRenderer {
 
     private static void spawnLeakParticles(ClientLevel level, List<Target> targets, Vec3 cameraPos,
                                            ShipMapping mapping) {
-        // 5 Hz 检查，实际每个泄漏点每 0.5 秒喷 1~4 个水花。
-        if (level.getGameTime() % 10L != 0L) {
-            return;
-        }
         Matrix4d toWorld = mapping.toWorld();
         for (Target target : targets) {
             if (target.leak() <= 0.0F) {

@@ -368,20 +368,29 @@ public final class ShipGeometry {
         // ---- 3) 包围盒内分舱 ----
         List<Compartment> compartments = new ArrayList<>();
         List<Compartment> openPockets = new ArrayList<>();
-        Set<BlockPos> visited = new HashSet<>();
+        int sx = maxX - minX + 1;
+        int sy = maxY - minY + 1;
+        int sz = maxZ - minZ + 1;
+        boolean[] visited = new boolean[sx * sy * sz];
         Set<BlockPos> doorways = new HashSet<>();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         int scanned = 0;
 
         for (int x = minX; x <= maxX; x++) {
+            int ox = (x - minX) * sy * sz;
             for (int y = minY; y <= maxY; y++) {
+                int oxy = ox + (y - minY) * sz;
                 for (int z = minZ; z <= maxZ; z++) {
-                    cursor.set(x, y, z);
-                    BlockPos pos = cursor.immutable();
-                    if (visited.contains(pos) || (probe.isSolid(pos) && !probe.isDoorway(pos))) {
+                    if (visited[oxy + (z - minZ)]) {
                         continue;
                     }
-                    Flood flood = flood(pos, minX, minY, minZ, maxX, maxY, maxZ, probe, visited, doorways);
+                    cursor.set(x, y, z);
+                    if (probe.isSolid(cursor) && !probe.isDoorway(cursor)) {
+                        visited[oxy + (z - minZ)] = true;
+                        continue;
+                    }
+                    Flood flood = flood(cursor.immutable(), minX, minY, minZ, maxX, maxY, maxZ,
+                            sy, sz, probe, visited, doorways);
                     if (flood == null) {
                         continue;
                     }
@@ -564,16 +573,16 @@ public final class ShipGeometry {
                                                      Predicate<BlockPos> isEquipment) {
         Set<BlockPos> shipBlocks = new HashSet<>();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        int coreX = core.getX(), coreY = core.getY(), coreZ = core.getZ();
         for (int x = scanBounds.minX(); x <= scanBounds.maxX(); x++) {
             for (int y = scanBounds.minY(); y <= scanBounds.maxY(); y++) {
                 for (int z = scanBounds.minZ(); z <= scanBounds.maxZ(); z++) {
-                    cursor.set(x, y, z);
-                    BlockPos pos = cursor.immutable();
-                    if (pos.equals(core)) {
+                    if (x == coreX && y == coreY && z == coreZ) {
                         continue;
                     }
-                    if (isShipBlock.test(pos)) {
-                        shipBlocks.add(pos);
+                    cursor.set(x, y, z);
+                    if (isShipBlock.test(cursor)) {
+                        shipBlocks.add(cursor.immutable());
                     }
                 }
             }
@@ -682,14 +691,19 @@ public final class ShipGeometry {
     private record Flood(Set<BlockPos> cells, int waterBlocks, boolean touchesBoundary) {
     }
 
+    private static final int[] DIR_X = {0, 0, 0, 0, 1, -1};
+    private static final int[] DIR_Y = {1, -1, 0, 0, 0, 0};
+    private static final int[] DIR_Z = {0, 0, -1, 1, 0, 0};
+
     private static Flood flood(BlockPos start, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
-                               Probe probe, Set<BlockPos> visited, Set<BlockPos> doorways) {
+                               int sy, int sz, Probe probe, boolean[] visited, Set<BlockPos> doorways) {
         Set<BlockPos> cells = new HashSet<>();
         Deque<BlockPos> queue = new ArrayDeque<>();
         queue.add(start);
-        visited.add(start);
+        visited[((start.getX() - minX) * sy + (start.getY() - minY)) * sz + (start.getZ() - minZ)] = true;
         boolean touches = false;
         int water = 0;
+        BlockPos.MutableBlockPos next = new BlockPos.MutableBlockPos();
 
         while (!queue.isEmpty() && cells.size() < MAX_CELLS_PER_FILL) {
             BlockPos pos = queue.poll();
@@ -697,9 +711,10 @@ public final class ShipGeometry {
             if (probe.isWater(pos)) {
                 water++;
             }
+            boolean doorway = probe.isDoorway(pos);
             // 门格本身是水密的：门板就装在外壳上时，不能因为它贴着包围盒边界
             // 就把整个舱判成"连海"（那样关门也会进水）。
-            if (!probe.isDoorway(pos)
+            if (!doorway
                     && (pos.getX() == minX || pos.getX() == maxX
                     || pos.getY() == minY || pos.getY() == maxY
                     || pos.getZ() == minZ || pos.getZ() == maxZ)) {
@@ -707,24 +722,29 @@ public final class ShipGeometry {
             }
             // 门格算舱内，但水/空气都不能从这里继续扩：关着是一条水密隔断，
             // 开着也只按 DoorLink 的限速流量过水，不把两个舱并成一个。
-            if (probe.isDoorway(pos)) {
+            if (doorway) {
                 doorways.add(pos.immutable());
                 continue;
             }
-            for (BlockPos next : neighbours(pos)) {
-                if (next.getX() < minX || next.getX() > maxX
-                        || next.getY() < minY || next.getY() > maxY
-                        || next.getZ() < minZ || next.getZ() > maxZ) {
+            int px = pos.getX(), py = pos.getY(), pz = pos.getZ();
+            for (int d = 0; d < 6; d++) {
+                int nx = px + DIR_X[d];
+                int ny = py + DIR_Y[d];
+                int nz = pz + DIR_Z[d];
+                if (nx < minX || nx > maxX || ny < minY || ny > maxY || nz < minZ || nz > maxZ) {
                     continue;
                 }
-                if (visited.contains(next)) {
+                int flat = ((nx - minX) * sy + (ny - minY)) * sz + (nz - minZ);
+                if (visited[flat]) {
                     continue;
                 }
+                next.set(nx, ny, nz);
                 if (probe.isSolid(next) && !probe.isDoorway(next)) {
+                    visited[flat] = true;
                     continue;
                 }
-                visited.add(next);
-                queue.add(next);
+                visited[flat] = true;
+                queue.add(next.immutable());
             }
         }
         return new Flood(cells, water, touches);
@@ -739,46 +759,81 @@ public final class ShipGeometry {
      */
     private static Set<BlockPos> exteriorCells(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
                                                Predicate<BlockPos> isShell) {
+        int sx = maxX - minX + 1;
+        int sy = maxY - minY + 1;
+        int sz = maxZ - minZ + 1;
+        boolean[] seen = new boolean[sx * sy * sz];
         Set<BlockPos> exterior = new HashSet<>();
         Deque<BlockPos> queue = new ArrayDeque<>();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        // 种子：包围盒六个面上的空气格
+        // 只遍历包围盒六个表面（跳过所有内部点），且先判 seen 再调 isShell，消除每格 6 倍重复查询。
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    boolean onBoundary = x == minX || x == maxX
-                            || y == minY || y == maxY || z == minZ || z == maxZ;
-                    if (!onBoundary) {
-                        continue;
-                    }
-                    cursor.set(x, y, z);
-                    BlockPos pos = cursor.immutable();
-                    if (isShell.test(pos)) {
-                        continue;
-                    }
-                    if (exterior.add(pos)) {
-                        queue.add(pos);
-                    }
+                seedExterior(x, y, minZ, minX, minY, minZ, sy, sz, isShell, seen, exterior, queue, cursor);
+                if (maxZ != minZ) {
+                    seedExterior(x, y, maxZ, minX, minY, minZ, sy, sz, isShell, seen, exterior, queue, cursor);
+                }
+            }
+        }
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ + 1; z < maxZ; z++) {
+                seedExterior(x, minY, z, minX, minY, minZ, sy, sz, isShell, seen, exterior, queue, cursor);
+                if (maxY != minY) {
+                    seedExterior(x, maxY, z, minX, minY, minZ, sy, sz, isShell, seen, exterior, queue, cursor);
+                }
+            }
+        }
+        for (int y = minY + 1; y < maxY; y++) {
+            for (int z = minZ + 1; z < maxZ; z++) {
+                seedExterior(minX, y, z, minX, minY, minZ, sy, sz, isShell, seen, exterior, queue, cursor);
+                if (maxX != minX) {
+                    seedExterior(maxX, y, z, minX, minY, minZ, sy, sz, isShell, seen, exterior, queue, cursor);
                 }
             }
         }
         while (!queue.isEmpty()) {
             BlockPos pos = queue.poll();
-            for (BlockPos next : neighbours(pos)) {
-                if (next.getX() < minX || next.getX() > maxX
-                        || next.getY() < minY || next.getY() > maxY
-                        || next.getZ() < minZ || next.getZ() > maxZ) {
+            int px = pos.getX(), py = pos.getY(), pz = pos.getZ();
+            for (int d = 0; d < 6; d++) {
+                int nx = px + DIR_X[d];
+                int ny = py + DIR_Y[d];
+                int nz = pz + DIR_Z[d];
+                if (nx < minX || nx > maxX || ny < minY || ny > maxY || nz < minZ || nz > maxZ) {
                     continue;
                 }
-                if (isShell.test(next)) {
+                int flat = ((nx - minX) * sy + (ny - minY)) * sz + (nz - minZ);
+                if (seen[flat]) {
                     continue;
                 }
-                if (exterior.add(next)) {
-                    queue.add(next);
+                seen[flat] = true;
+                cursor.set(nx, ny, nz);
+                if (isShell.test(cursor)) {
+                    continue;
                 }
+                BlockPos imm = cursor.immutable();
+                exterior.add(imm);
+                queue.add(imm);
             }
         }
         return exterior;
+    }
+
+    private static void seedExterior(int x, int y, int z, int minX, int minY, int minZ, int sy, int sz,
+                                     Predicate<BlockPos> isShell, boolean[] seen,
+                                     Set<BlockPos> exterior, Deque<BlockPos> queue,
+                                     BlockPos.MutableBlockPos cursor) {
+        int flat = ((x - minX) * sy + (y - minY)) * sz + (z - minZ);
+        if (seen[flat]) {
+            return;
+        }
+        seen[flat] = true;
+        cursor.set(x, y, z);
+        if (isShell.test(cursor)) {
+            return;
+        }
+        BlockPos imm = cursor.immutable();
+        exterior.add(imm);
+        queue.add(imm);
     }
 
     private static BlockPos[] neighbours(BlockPos pos) {

@@ -31,7 +31,7 @@ public final class CoilgunPicking {
         var player = mc.player;
         var level = mc.level;
         if (player == null || level == null || player.isSpectator() || mc.getCameraEntity() != player
-                || TurretClient.isActive()) return;
+                || TurretClient.isActive() || !CoilgunInteractionEntity.hasAny(level)) return;
         double range = Math.min(player.getEntityReach(), player.getBlockReach());
         Vec3 eye = player.getEyePosition(partial);
         Vec3 direction = player.getViewVector(1);

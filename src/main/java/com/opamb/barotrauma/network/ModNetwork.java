@@ -54,7 +54,8 @@ public final class ModNetwork {
     // 68：造船厂交互重构——新增 ShipyardLogPacket / ShipyardRepairPacket / ShipyardInteractPacket，扩展 ShipyardEditPacket action 5–8。
     // 69：背包中按住拖动转移燃料或氧气。
     // 70：生存物品栏增加随身货箱槽位，开箱响应指定同一个宿主槽。
-    private static final String PROTOCOL = "72";
+    // 73：VesselPalettePacket 改为去重调色板编码并限制解码上限。
+    private static final String PROTOCOL = "73";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
@@ -256,6 +257,14 @@ CHANNEL.messageBuilder(LightColorPacket.class, nextId++, net.minecraftforge.netw
 
     public static <MSG> void sendToAll(MSG message) {
         CHANNEL.send(net.minecraftforge.network.PacketDistributor.ALL.noArg(), message);
+    }
+
+    /** 仅发给指定维度内的玩家，避免向主世界/造船厂等无关维度广播船体高频状态包。 */
+    public static <MSG> void sendToDimension(net.minecraft.world.level.Level level, MSG message) {
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        CHANNEL.send(net.minecraftforge.network.PacketDistributor.DIMENSION.with(level::dimension), message);
     }
 
     public static <MSG> void sendToPlayer(net.minecraft.server.level.ServerPlayer player, MSG message) {

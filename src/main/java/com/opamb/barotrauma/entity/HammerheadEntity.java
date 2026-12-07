@@ -525,10 +525,19 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
         return (currentRate + acceleration * TICK_SECONDS) / (1 + ANGULAR_DAMPING * TICK_SECONDS);
     }
 
+    private int ramLaneRetryTick = -1;
+
     private boolean hasOpenRamLane(ServerLevel level, Vec3 center, Vec3 forward, BlockHitResult hit) {
+        if (tickCount < ramLaneRetryTick) {
+            return false;
+        }
         double travel = Math.max(0.15, worldHit(level, center, hit).subtract(center).dot(forward));
         HammerheadCollision collision = new HammerheadCollision(level, this, center, travel);
-        return ramSweep(level, collision, center, forward, travel).hit() != null;
+        boolean open = ramSweep(level, collision, center, forward, travel).hit() != null;
+        if (!open) {
+            ramLaneRetryTick = tickCount + 4;
+        }
+        return open;
     }
 
     private HammerheadCollision.RamSweep ramSweep(ServerLevel level, HammerheadCollision collision,
@@ -797,7 +806,9 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
         double maxBacktrack = -0.25 * fromTrap.length();
         Vec3 best = null;
         int longestClear = 0;
+        int probeBudget = 160;
         for (Vec3 route : routes) {
+            if (probeBudget <= 0) break;
             if (route.lengthSqr() < 1.0E-6) continue;
             Vec3 axis = route.normalize();
             // When a later leg gets blocked, don't spend the next leg going back
@@ -805,10 +816,14 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
             if (fromTrap.dot(axis) < maxBacktrack || axis.dot(away) < -1.0E-6) continue;
             int clearSteps = 0;
             Set<HammerheadCollision.Contact> remaining = overlap;
-            for (int step = 1; step <= ESCAPE_PROBE_STEPS; step++) {
+            for (int step = 1; step <= ESCAPE_PROBE_STEPS && probeBudget > 0; step++) {
+                probeBudget--;
                 Vec3 point = center.add(axis.scale(step * CRUISE));
                 if (!canSwimAt(level, point) || !collision.clear(point, getYRot(), getXRot(), bend, remaining)) break;
-                if (!remaining.isEmpty()) remaining = collision.contacts(point, getYRot(), getXRot(), bend);
+                if (!remaining.isEmpty()) {
+                    probeBudget--;
+                    remaining = collision.contacts(point, getYRot(), getXRot(), bend);
+                }
                 if (remaining.isEmpty()) clearSteps = step;
             }
             if (clearSteps == ESCAPE_PROBE_STEPS) return center.add(axis.scale(ESCAPE_DISTANCE));
@@ -899,9 +914,7 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
 
     public static boolean canSwimAt(Level level, Vec3 point) {
         BlockPos cell = BlockPos.containing(point);
-        return level.hasChunkAt(cell) && OceanEnvironment.isSubmerged(level, point)
-                && !OceanEnvironment.isInsideShipCompartment(level, point)
-                && !OceanEnvironment.isInOutpostDryZone(level, point);
+        return level.hasChunkAt(cell) && OceanEnvironment.isOpenOceanWater(level, point);
     }
 
     private boolean noseInRange(ServerLevel level, Vec3 center, Vec3 forward, LivingEntity target) {

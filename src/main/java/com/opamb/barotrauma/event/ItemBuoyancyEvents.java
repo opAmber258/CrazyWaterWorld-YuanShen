@@ -216,4 +216,9 @@ public final class ItemBuoyancyEvents {
         // 原作 15–25：工具、潜水刀、货箱；矿物 25。全部下沉。
         return false;
     }
+
+    @SubscribeEvent
+    public static void onServerStopped(net.minecraftforge.event.server.ServerStoppedEvent event) {
+        CONTROLLED.clear();
+    }
 }

@@ -138,6 +138,9 @@ public final class TurretBinderRenderer {
             LINE_BUFFERS.endBatch(RenderType.lines());
         }
 
+        if (links.isEmpty()) {
+            return;
+        }
         List<BlockPos> highlights = resolveHighlights(level, minecraft.player, event.getPartialTick());
         if (!highlights.isEmpty()) {
             drawHighlights(level, matrix, camera, event.getPartialTick(), highlights);

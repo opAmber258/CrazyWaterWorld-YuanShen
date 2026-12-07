@@ -177,21 +177,20 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
         if (be.condition.tick(server, be.state.temperature() > 0.1D
                 && be.beaconCapacity == 0 && station == null
                 && !com.opamb.barotrauma.world.StarterSub.atFriendlyOutpost(server), SECONDS_PER_TICK,
-                (be.state.fission() + be.state.turbine()) / 200.0D)) {
+                (be.state.fission() + be.state.turbine()) / 200.0D)
+                && (server.getGameTime() % 20L == 0L || be.condition.broken())) {
             be.setChanged();
         }
         boolean beaconProtected = be.beaconCapacity > 0 && com.opamb.barotrauma.world.BeaconStation.protectsDevice(level, pos);
         if (ship != null && cell != null && !beaconProtected && be.condition.condition() > 10.0D) {
-            java.util.List<BlockPos> breachSources = new java.util.ArrayList<>();
-            for (ShipState.Breach breach : ship.breaches()) {
-                breachSources.add(breach.pos());
-            }
             // 反应堆本身是实心格，bodyOf(自身) 恒为 -1；必须看相邻舱内格有没有被淹。
-            boolean wet = ship.simulation().submergedAt(cell, breachSources);
+            boolean wet = ship.simulation().submergedAt(cell, java.util.List.of());
             if (wet) {
                 be.condition.damage(Math.min(0.5D * SECONDS_PER_TICK,
                         be.condition.condition() - 10.0D));
-                be.setChanged();
+                if (server.getGameTime() % 20L == 0L || be.condition.condition() <= 10.0D) {
+                    be.setChanged();
+                }
             }
         }
         if (be.condition.broken()) {
@@ -203,8 +202,12 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
                 be.meltdown(server);
             }
             // 原作 UpdateBroken：损坏后温度快速降到 0，不再起火/熔毁。
+            double tempBefore = be.state.temperature();
             be.state.brokenTick(SECONDS_PER_TICK);
-            be.setChanged();
+            if (Math.abs(be.state.temperature() - tempBefore) > 1.0E-4D
+                    && (server.getGameTime() % 20L == 0L || be.state.temperature() <= 0.01D)) {
+                be.setChanged();
+            }
             if (ship != null && cell != null) {
                 ship.simulation().reportReactor(cell, 0.0D, 0.0D, be.state.capacityKw(),
                         be.state.temperature(), be.state.overheated(), be.state.meltedDown());

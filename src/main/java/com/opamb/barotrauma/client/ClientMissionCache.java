@@ -23,6 +23,14 @@ public final class ClientMissionCache {
     private ClientMissionCache() {
     }
 
+    public static void clear() {
+        credits = 0;
+        active = List.of();
+        offered = List.of();
+        offers = java.util.Map.of();
+        nowGameTime = 0L;
+    }
+
     /** 渲染线程调用（包处理器 enqueueWork 后已经在客户端主线程）。 */
     public static void accept(MissionStatePacket packet) {
         credits = packet.credits();
