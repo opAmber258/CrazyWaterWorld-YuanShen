@@ -20,12 +20,12 @@ import java.util.function.Supplier;
  * （0 墙 / 1 舱顶 / 2 舱底）。只包含直接连到外海的破口。
  * {@code streams} 每 7 个 float 描述一段实际流过的路径：起点 x/y/z、终点 x/y/z 和流量强度。
  * {@code sideFlows} 每 8 个 float 描述侧门：门槛 x/y/z、方向 dx/dz、开口内水柱顶、
- * 接收水面高度和实际流量强度。</p>
+ * 接收水面高度和实际流量强度。{@code breachStrengths} 逐行对应 {@code breaches}。</p>
  */
 public record ShipWaterStatePacket(long shipId, boolean physical,
                                    float anchorX, float anchorY, float anchorZ,
                                    float[] boxes, float[] breaches, float[] streams, float[] sideFlows,
-                                   String dimension) {
+                                   String dimension, float[] breachStrengths) {
 
     public static final int BOX_STRIDE = 7;
     public static final int BREACH_STRIDE = 9;
@@ -35,6 +35,11 @@ public record ShipWaterStatePacket(long shipId, boolean physical,
     public static final int MAX_BOXES = 8192;
     public static final int MAX_BREACHES = 1024;
     public static final int MAX_STREAMS = 1024;
+
+    public ShipWaterStatePacket(long shipId, boolean physical, float anchorX, float anchorY, float anchorZ,
+                                float[] boxes, float[] breaches, float[] streams, float[] sideFlows, String dimension) {
+        this(shipId, physical, anchorX, anchorY, anchorZ, boxes, breaches, streams, sideFlows, dimension, new float[0]);
+    }
 
     /** 旧签名（不带维度）：测试和没有关卡上下文的调用默认“未知”，客户端不做维度过滤。 */
     public ShipWaterStatePacket(long shipId, boolean physical,
@@ -59,6 +64,7 @@ public record ShipWaterStatePacket(long shipId, boolean physical,
         writeRows(buf, breaches, BREACH_STRIDE, MAX_BREACHES);
         writeRows(buf, streams, STREAM_STRIDE, MAX_STREAMS);
         writeRows(buf, sideFlows, SIDE_FLOW_STRIDE, MAX_STREAMS);
+        writeRows(buf, breachStrengths, 1, Math.min(MAX_BREACHES, breaches.length / BREACH_STRIDE));
     }
 
     private static void writeRows(FriendlyByteBuf buf, float[] values, int stride, int maxRows) {
@@ -81,7 +87,7 @@ public record ShipWaterStatePacket(long shipId, boolean physical,
                 readRows(buf, BREACH_STRIDE, MAX_BREACHES),
                 readRows(buf, STREAM_STRIDE, MAX_STREAMS),
                 readRows(buf, SIDE_FLOW_STRIDE, MAX_STREAMS),
-                dimension);
+                dimension, readRows(buf, 1, MAX_BREACHES));
     }
 
     private static float[] readRows(FriendlyByteBuf buf, int stride, int maxRows) {

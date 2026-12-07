@@ -1112,6 +1112,14 @@ public final class ShipState {
         return health <= 0.3F ? 1.0F : 0.35F;
     }
 
+    /** 方块船与物理船以同一顺序结算外海、渗漏和舱间流动。 */
+    public void tickShipWater(double dt, java.util.function.ToDoubleFunction<Vec3> seaDepth) {
+        var holes = breaches.values().stream().map(Breach::pos).toList();
+        simulation().tickSeaFlood(dt, holes, seaDepth);
+        tickLeaks(dt);
+        simulation().tickWaterFlow(dt, seaDepth);
+    }
+
     /**
      * 船壳渗漏：剩余耐久 90% 以下（伤害 ≥10%）开始小漏，30% 以下（伤害 ≥70%）变大漏。
      *

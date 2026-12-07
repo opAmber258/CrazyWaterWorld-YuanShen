@@ -755,7 +755,7 @@ public final class ShipWaterRenderer {
         budget = spawnStreamSplashes(level, placement, eye, data.streams(), budget);
         float[] sideFlows = sideFlowsAtOpenings(level, placement.offset(), data.sideFlows());
         budget = spawnSideFlowParticles(level, placement.toCamera(), eye, sideFlows, budget);
-        spawnBreachBubbles(level, placement.toCamera(), eye, data.breaches(), data.boxes(), budget);
+        spawnBreachBubbles(level, placement.toCamera(), eye, data.breaches(), data.boxes(), data.breachStrengths(), budget);
     }
 
     /** 返回剩余预算：三类开口粒子共用同一份配额，附近同时开口也不会超发。 */
@@ -833,7 +833,7 @@ public final class ShipWaterRenderer {
 
     /** The moving spray follows the flow paths. Bubbles start inside the wet receiving cell of a breach. */
     private static int spawnBreachBubbles(ClientLevel level, Matrix4d toCamera, Vec3 camera, float[] breaches,
-                                           float[] boxes, int budget) {
+                                           float[] boxes, float[] strengths, int budget) {
         int holes = breaches.length / BREACH_STRIDE;
         if (holes == 0) {
             return budget;
@@ -841,7 +841,12 @@ public final class ShipWaterRenderer {
         var random = level.random;
         int first = Math.floorMod(breachRoundRobin++, holes);
         for (int n = 0; n < holes && budget > 0; n++) {
-            int row = (first + n) % holes * BREACH_STRIDE;
+            int hole = (first + n) % holes;
+            float strength = hole < strengths.length ? strengths[hole] : 0.0F;
+            if (strength <= 0.0F || random.nextFloat() >= Math.min(1.0F, strength * 3.0F)) {
+                continue;
+            }
+            int row = hole * BREACH_STRIDE;
             int box = Math.round(breaches[row + 3]);
             if (box < 0 || box + 6 >= boxes.length) {
                 continue;
@@ -860,7 +865,7 @@ public final class ShipWaterRenderer {
             if (!Boolean.FALSE.equals(ShipWaterBoxes.dryAt(boxes, at.x, at.y, at.z))) {
                 continue;
             }
-            Vec3 motion = inward.scale(0.055D + random.nextDouble() * 0.14D).add(0, 0.015D, 0);
+            Vec3 motion = inward.scale(0.035D + strength * (0.18D + random.nextDouble() * 0.15D)).add(0, 0.015D, 0);
             budget -= spawnOpeningParticle(level, toCamera, camera, ModParticles.SHIP_BUBBLE.get(), at, motion);
         }
         return budget;

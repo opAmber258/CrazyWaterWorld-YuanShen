@@ -185,6 +185,7 @@ public final class ShipWaterStateBuilder {
 
         // 破口行 9 个 float：格中心 x/y/z + boxes 里的绝对 float 偏移
         // + 朝舱内方向 + 所在空腔 minY/maxY + 开口类型（0 墙 / 1 舱顶 / 2 舱底）。
+        float[] breachStrengths = new float[state.breaches().size()];
         List<float[]> breachRows = new ArrayList<>();
         for (ShipState.Breach breach : state.breaches()) {
             int pocket = state.simulation().pocketForBreach(breach.pos());
@@ -211,6 +212,8 @@ public final class ShipWaterStateBuilder {
             }
             BlockPos offsetToRoom = target == null ? BlockPos.ZERO : target.subtract(breach.pos());
             int kind = offsetToRoom.getY() < 0 ? 1 : offsetToRoom.getY() > 0 ? 2 : 0;
+            double rate = field.inletRate(breach.pos(), target) / ShipFluidField.DOOR_FLOW_PER_CELL;
+            breachStrengths[breachRows.size()] = (float) Math.min(1.0D, rate);
             breachRows.add(new float[]{
                     breach.pos().getX() + 0.5F, breach.pos().getY() + 0.5F,
                     breach.pos().getZ() + 0.5F,
@@ -230,7 +233,8 @@ public final class ShipWaterStateBuilder {
             offset += 7;
         }
         return new ShipWaterStatePacket(shipId, physical, anchorX, anchorY, anchorZ,
-                flat, breaches, streamRows(field), sideFlowRows(field), dimension);
+                flat, breaches, streamRows(field), sideFlowRows(field), dimension,
+                java.util.Arrays.copyOf(breachStrengths, breachRows.size()));
     }
 
     private static float[] streamRows(ShipFluidField field) {
