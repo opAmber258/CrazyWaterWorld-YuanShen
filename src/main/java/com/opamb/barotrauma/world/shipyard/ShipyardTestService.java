@@ -150,11 +150,16 @@ public final class ShipyardTestService {
         StructureTemplate template = new StructureTemplate();
         template.fillFromWorld(level, new BlockPos(minX, minY, minZ),
                 new Vec3i(sizeX, sizeY, sizeZ), false, Blocks.AIR);
+        int originY = Math.max(ModDimensions.SHIPYARD_TEST_WATER_BOTTOM_Y + 8,
+                Math.min(TEST_Y, ModDimensions.SHIPYARD_TEST_WATER_TOP_Y - sizeY - 6));
         BlockPos origin = new BlockPos(ModDimensions.SHIPYARD_TEST_ORIGIN_X - sizeX / 2,
-                TEST_Y, ModDimensions.SHIPYARD_TEST_ORIGIN_Z - sizeZ / 2);
+                originY, ModDimensions.SHIPYARD_TEST_ORIGIN_Z - sizeZ / 2);
         net.minecraft.nbt.CompoundTag rebasedTag = template.save(new net.minecraft.nbt.CompoundTag());
         ShipyardStructureIO.rebaseBlockEntityTags(rebasedTag,
                 origin.getX() - minX, origin.getY() - minY, origin.getZ() - minZ);
+        // 试航前按本船专属出厂预设自动补齐空反应堆燃料、未接线设备与基础仓库物资（不覆盖玩家已有配置）。
+        ShipyardShipPreset preset = ShipyardShipPreset.resolveForShipId(plot.shipId);
+        ShipyardShipPresetService.applyToStructureTag(rebasedTag, origin, preset, false);
         template.load(level.holderLookup(net.minecraft.core.registries.Registries.BLOCK), rebasedTag);
 
         // 两阶段起航：先把前置清场全部做完，再 placeInWorld + launch，
@@ -192,8 +197,8 @@ public final class ShipyardTestService {
         int sizeY = launch.sizeY();
         int sizeZ = launch.sizeZ();
 
-        // 兼容旧存档：此前生成的试航区块没有水，先在船体周围补一圈海水。
-        fillWater(test, origin, sizeX, sizeZ, 12);
+        // 试航维度采用模组空气海域（OceanEnvironment 假水），放船前清理旧存档可能残留的真实水方块。
+        scrubLegacyWaterAround(test, origin, sizeX, sizeZ, 24);
         launch.template().placeInWorld(test, origin, origin, new StructurePlaceSettings(),
                 test.random, Block.UPDATE_ALL);
 
@@ -377,17 +382,59 @@ public final class ShipyardTestService {
                 spawn.getZ() + 0.5D, 0.0F, 0.0F);
     }
 
-    private static void fillWater(ServerLevel level, BlockPos origin, int sizeX, int sizeZ, int margin) {
-        BlockState water = Blocks.WATER.defaultBlockState();
-        int bottom = Math.max(level.getMinBuildHeight() + 1, origin.getY() - 8);
-        int top = ModDimensions.SHIPYARD_TEST_WATER_TOP_Y;
-        for (int x = origin.getX() - margin; x < origin.getX() + sizeX + margin; x++) {
-            for (int z = origin.getZ() - margin; z < origin.getZ() + sizeZ + margin; z++) {
-                for (int y = bottom; y <= top; y++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    if (level.getBlockState(pos).isAir()) {
-                        level.setBlock(pos, water, Block.UPDATE_CLIENTS);
+    /**
+     * 清理试航维度旧区块里遗留的原版真实水方块，将其转为空气海域（模组假水由 OceanEnvironment 接管）。
+     *
+     * <p>直接按 {@code LevelChunkSection} 扫描并跳过纯空气段，新区块零开销、旧区块微秒级清完。</p>
+     */
+    public static int scrubLegacyWaterInChunk(ServerLevel level, net.minecraft.world.level.chunk.LevelChunk chunk) {
+        if (level == null || chunk == null || !ModDimensions.SHIPYARD_TEST.equals(level.dimension())) {
+            return 0;
+        }
+        BlockState air = Blocks.AIR.defaultBlockState();
+        net.minecraft.world.level.chunk.LevelChunkSection[] sections = chunk.getSections();
+        int minBuildY = chunk.getMinBuildHeight();
+        int removed = 0;
+        for (int si = 0; si < sections.length; si++) {
+            var section = sections[si];
+            if (section == null || section.hasOnlyAir()) {
+                continue;
+            }
+            int baseY = minBuildY + (si << 4);
+            if (baseY > ModDimensions.SHIPYARD_TEST_WATER_TOP_Y) {
+                continue;
+            }
+            for (int ly = 0; ly < 16; ly++) {
+                int worldY = baseY + ly;
+                if (worldY <= minBuildY || worldY > ModDimensions.SHIPYARD_TEST_WATER_TOP_Y) {
+                    continue;
+                }
+                for (int lz = 0; lz < 16; lz++) {
+                    for (int lx = 0; lx < 16; lx++) {
+                        BlockState st = section.getBlockState(lx, ly, lz);
+                        if (st.is(Blocks.WATER) || st.is(Blocks.BUBBLE_COLUMN)) {
+                            section.setBlockState(lx, ly, lz, air, false);
+                            removed++;
+                        }
                     }
+                }
+            }
+        }
+        if (removed > 0) {
+            chunk.setUnsaved(true);
+        }
+        return removed;
+    }
+
+    private static void scrubLegacyWaterAround(ServerLevel level, BlockPos origin, int sizeX, int sizeZ, int margin) {
+        int minCx = (origin.getX() - margin) >> 4;
+        int maxCx = (origin.getX() + sizeX + margin) >> 4;
+        int minCz = (origin.getZ() - margin) >> 4;
+        int maxCz = (origin.getZ() + sizeZ + margin) >> 4;
+        for (int cx = minCx; cx <= maxCx; cx++) {
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                if (level.hasChunk(cx, cz)) {
+                    scrubLegacyWaterInChunk(level, level.getChunk(cx, cz));
                 }
             }
         }
@@ -453,10 +500,10 @@ public final class ShipyardTestService {
 
     public static void tickCleanup() {
         int budget = BATCH_CLEAN_LIMIT;
-        BlockState water = Blocks.WATER.defaultBlockState();
+        BlockState air = Blocks.AIR.defaultBlockState();
         while (budget > 0 && !CLEAN_QUEUE.isEmpty()) {
             CleanTask task = CLEAN_QUEUE.peek();
-            budget -= task.step(budget, water);
+            budget -= task.step(budget, air);
             if (task.done()) {
                 CLEAN_QUEUE.poll();
             }
@@ -490,10 +537,10 @@ public final class ShipyardTestService {
                 * (bounds.maxY() - minY + 1)
                 * (bounds.maxZ() - bounds.minZ() + 1));
         if (volume <= IMMEDIATE_VOLUME_LIMIT) {
-            BlockState water = Blocks.WATER.defaultBlockState();
+            BlockState air = Blocks.AIR.defaultBlockState();
             for (BlockPos pos : BlockPos.betweenClosed(bounds.minX(), minY, bounds.minZ(),
                     bounds.maxX(), bounds.maxY(), bounds.maxZ())) {
-                clearCell(level, pos, water);
+                clearCell(level, pos, air);
             }
             return;
         }
@@ -501,16 +548,13 @@ public final class ShipyardTestService {
                 bounds.maxX(), bounds.maxY(), bounds.maxZ()));
     }
 
-    private static void clearCell(ServerLevel level, BlockPos pos, BlockState water) {
+    private static void clearCell(ServerLevel level, BlockPos pos, BlockState air) {
         BlockState current = level.getBlockState(pos);
-        if (current.isAir()
-                || current.getFluidState().is(net.minecraft.tags.FluidTags.WATER)) {
+        if (current.isAir()) {
             return;
         }
-        // 清船时把海面以下的空间补回水，否则每次试航都会在海底留下空气坑。
-        BlockState replacement = pos.getY() <= ModDimensions.SHIPYARD_TEST_WATER_TOP_Y
-                ? water : Blocks.AIR.defaultBlockState();
-        level.setBlock(pos, replacement, Block.UPDATE_CLIENTS);
+        // 试航维度为空气海域（模组假水），清船及清理旧水统一恢复为空气。
+        level.setBlock(pos, air, Block.UPDATE_CLIENTS);
     }
 
     private static final class CleanTask {

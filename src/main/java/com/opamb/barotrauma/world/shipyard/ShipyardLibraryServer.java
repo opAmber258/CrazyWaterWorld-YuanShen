@@ -230,6 +230,10 @@ public final class ShipyardLibraryServer {
             // 独占创建目标目录，绝不覆盖已有蓝图条目。
             Files.createDirectory(dstDir);
             Files.copy(srcNbt, ShipLibrary.structurePath(newId));
+            Path srcPreset = ShipLibrary.presetPath(srcId);
+            if (Files.isRegularFile(srcPreset)) {
+                Files.copy(srcPreset, ShipLibrary.presetPath(newId));
+            }
             ShipLibrary.Entry copy = new ShipLibrary.Entry(
                     newId, newName, existing.sizeX(), existing.sizeY(), existing.sizeZ(),
                     existing.blocks(), existing.devices(), System.currentTimeMillis(), dstDir,

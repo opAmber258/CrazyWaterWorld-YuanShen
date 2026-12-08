@@ -30,6 +30,16 @@ public final class ShipyardManager {
     private ShipyardManager() {
     }
 
+    /** 试航维度旧存档迁移：加载到残留原版水方块的旧区块时立即洗清为空气海域（模组假水）。 */
+    @SubscribeEvent
+    public static void onShipyardTestChunkLoad(net.minecraftforge.event.level.ChunkEvent.Load event) {
+        if (event.getLevel() instanceof ServerLevel serverLevel
+                && ModDimensions.SHIPYARD_TEST.equals(serverLevel.dimension())
+                && event.getChunk() instanceof net.minecraft.world.level.chunk.LevelChunk levelChunk) {
+            ShipyardTestService.scrubLegacyWaterInChunk(serverLevel, levelChunk);
+        }
+    }
+
     /** 造船厂与试航海域严禁刷出或加载原版怪物/野生生物；造船厂内禁止掉落物（ItemEntity）存在。 */
     @SubscribeEvent
     public static void onEntityJoinShipyard(net.minecraftforge.event.entity.EntityJoinLevelEvent event) {
@@ -96,6 +106,22 @@ public final class ShipyardManager {
         for (net.minecraft.world.entity.Entity entity : discardList) {
             entity.discard();
         }
+        if (isShipyard) {
+            purgeStrayPhysicsShips(level);
+        }
+    }
+
+    /** 清理造船厂编辑维度中任何残留的 VS2 孤儿物理船（编辑维度不允许存在物理船）。 */
+    public static int purgeStrayPhysicsShips(ServerLevel level) {
+        if (level == null || !level.dimension().equals(ModDimensions.SHIPYARD)
+                || !com.opamb.barotrauma.ship.vs.VsSupport.available()) {
+            return 0;
+        }
+        int purged = com.opamb.barotrauma.ship.vs.VsBridge.purgeShipsInLevel(level);
+        if (purged > 0) {
+            BarotraumaMod.LOGGER.info("[shipyard] 已自动清理造船厂维度中残留的 {} 艘 VS2 物理船", purged);
+        }
+        return purged;
     }
 
     public static boolean isStandaloneShipyard(MinecraftServer server) {
@@ -151,6 +177,10 @@ public final class ShipyardManager {
             return;
         }
         purgeUnwantedMobs(level);
+        if (server != null) {
+            // VS2 部分历史刚体在世界首 tick 后才懒加载进 shipWorld，延迟 1 tick 再补清一次确保彻底清除。
+            server.execute(() -> purgeStrayPhysicsShips(level));
+        }
         ShipyardSavedData.Plot plot = ShipyardSavedData.get(level).activePlot(player.getUUID());
         if (plot != null) {
             ShipyardPlot.refreshPlatformLight(level, ShipyardPlot.center(plot), 32);

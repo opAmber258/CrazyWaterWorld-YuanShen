@@ -91,6 +91,9 @@ public final class ShipyardCampaignLauncher {
                         origin.getX() - src[0], origin.getY() - src[1], origin.getZ() - src[2]);
             }
         }
+        // 战役下水前按本船专属出厂预设自动配齐燃料、电量、未连线设备与默认仓库物资。
+        ShipyardShipPreset preset = ShipyardShipPreset.resolveForShipId(shipId);
+        ShipyardShipPresetService.applyToStructureTag(tag, origin, preset, false);
         StructureTemplate template = new StructureTemplate();
         template.load(level.holderLookup(Registries.BLOCK), tag);
 

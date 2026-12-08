@@ -2872,6 +2872,9 @@ public final class VsPilot {
 
     public static String launch(ServerLevel level, Collection<BlockPos> blocks,
                                 @Nullable ShipState shipState, @Nullable BlockPos core) {
+        if (com.opamb.barotrauma.world.ModDimensions.SHIPYARD.equals(level.dimension())) {
+            return "造船厂编辑维度禁止直接装配物理船，请使用试航功能（/barotrauma shipyard test）";
+        }
         // 存在性检查必须用船真正所在的维度（lastLevel），不能用请求所在维度；
         // 否则在另一维度 /launch 被拒绝时，lastLevel 已经被改错，活动船的面板/
         // 几何刷新都会指向错误维度。

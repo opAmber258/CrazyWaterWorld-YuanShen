@@ -74,6 +74,48 @@ public final class VsBridge {
     }
 
     /**
+     * 清理指定维度里残留的所有 VS2 刚体船（含未加载的数据船）。
+     *
+     * <p>用于造船厂编辑维度（{@code barotrauma:shipyard}）清除历史遗留的孤儿物理船：
+     * 物理船方块存在 VS2 船坞坐标，普通地块编辑和清场均无法触及它们。</p>
+     */
+    public static int purgeShipsInLevel(ServerLevel level) {
+        if (level == null) {
+            return 0;
+        }
+        try {
+            VsiServerShipWorld world = VSGameUtilsKt.getShipObjectWorld(level);
+            if (world == null) {
+                return 0;
+            }
+            String dim = VSGameUtilsKt.getDimensionId(level);
+            List<ServerShip> targets = new ArrayList<>();
+            for (ServerShip candidate : world.getAllShips()) {
+                if (dim.equals(candidate.getChunkClaimDimension())) {
+                    targets.add(candidate);
+                }
+            }
+            int deleted = 0;
+            for (ServerShip target : targets) {
+                try {
+                    loadShipChunks(level, target);
+                    ShipAssembler.INSTANCE.deleteShip(level, target, true, false);
+                    deleted++;
+                } catch (Throwable ignored) {
+                    try {
+                        ShipAssembler.INSTANCE.deleteShip(level, target, false, false);
+                        deleted++;
+                    } catch (Throwable ignoredFallback) {
+                    }
+                }
+            }
+            return deleted;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /**
      * 这个方块位置归哪艘 VS2 船管（不在任何船里返回 null）。
      *
      * <p>方块进了刚体之后并没有从世界上消失，而是被搬到船坞区块里——所以

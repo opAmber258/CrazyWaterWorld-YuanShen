@@ -18,6 +18,8 @@ edges:
     condition: when adding a new submarine hull block
   - target: patterns/blockbench-modeling.md
     condition: when building a `java_block`-format model in Blockbench, or debugging an existing Java block model (purple-black textures, UV out of 0–16, item icon showing a block projection)
+  - target: patterns/build-submarine.md
+    condition: when designing, redesigning, visually inspecting, or verifying built-in or procedural submarines using ShipyardBlueprintDsl, ShipyardBlueprintVerifier, and tools/shipyard_blueprint_render.py
   - target: patterns/deliver-model-asset.md
     condition: when delivering a Bedrock-format asset that ships a .geo.json (prop / item / creature / GeckoLib block)
   - target: patterns/cthulhu-post-processing.md
@@ -42,7 +44,7 @@ edges:
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 ---
 
 架构/内容入口：[系统施工](../docs/COOP_SYSTEM_CONSTRUCTION.md) · [内容计划](../docs/CONTENT_IMPLEMENTATION_PLAN.md) · [批准决定](../docs/APPROVED_DECISIONS.md) · [2026-12-11 缺口与排期审计](../docs/content/DEPENDENCY_AUDIT.md)。当前近期顺序 N4 → R4 → M5；种植 W11、宠物 Z7 在第7批整体验收后进入第8批。
