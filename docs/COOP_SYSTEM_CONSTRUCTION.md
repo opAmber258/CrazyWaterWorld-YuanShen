@@ -153,7 +153,7 @@ flowchart TD
 | **N1** 驾驶输入怎样变成实际推力 | H2 E2 | 读取驾驶台/机旁控制、引擎力与朝向，通过 VS2 驱动刚体 | 入口：直接操作。实现见 [ShipState](../src/main/java/com/opamb/barotrauma/ship/ShipState.java) [VsThruster](../src/main/java/com/opamb/barotrauma/ship/vs/VsThruster.java)；测 [EngineForceTest](../src/test/java/com/opamb/barotrauma/ship/EngineForceTest.java)；双端航行 [双端抢修](ROUND_DUO_FLOOD_20261209.md) | 手操交班时输入归属及断电反例 | 甲停手乙接舵，实船按新输入运动；无电时不给额外推力 |
 | **N2** 压载与升沉怎样闭环 | F5 H2 | 计算全艇浮力与本舱压载目标，联动泵和垂直指令 | 入口：直接操作。规则 [ShipPhysics](../src/main/java/com/opamb/barotrauma/ship/ShipPhysics.java) [BallastPumpBlockEntity](../src/main/java/com/opamb/barotrauma/blockentity/BallastPumpBlockEntity.java)；测 [ShipPhysicsTest](../src/test/java/com/opamb/barotrauma/ship/ShipPhysicsTest.java) [AutomationWaterTest](../src/test/java/com/opamb/barotrauma/ship/AutomationWaterTest.java)；历史单机 [项目实测记录](../STATUS.md) | 进水突变、压载不足时的稳态范围 | 相同载荷比较排水与注水运动，失电后不再追随泵目标 |
 | **N3** 声呐如何发现地形、设施和任务物 | W3 H3 E2 | 主动/被动扫描、脉冲、范围、方位投影和目标标签 | 入口：直接操作。实现见 [SonarScan](../src/main/java/com/opamb/barotrauma/sonar/SonarScan.java) [SonarScope](../src/main/java/com/opamb/barotrauma/client/SonarScope.java)；测 [SonarCycleTest](../src/test/java/com/opamb/barotrauma/sonar/SonarCycleTest.java) [SonarPacketTest](../src/test/java/com/opamb/barotrauma/network/SonarPacketTest.java)；旧版单机 [冷区任务](ROUND_5_ACCEPTANCE.md) | 矿标拾取撤标、岩柱下站标和两端投影 | 对照可见回波、边缘目标和无目标，声呐与实际对象使用同一位置 |
-| **N4** 自动驾驶能否在指定点稳住 | N1 N2 N3 | 统一设点、制动、转向和垂向保持，回传真实到点状态 | 入口：直接操作。实现见 [NavigationMotion](../src/main/java/com/opamb/barotrauma/ship/NavigationMotion.java) [ShipState](../src/main/java/com/opamb/barotrauma/ship/ShipState.java) [VsPilot](../src/main/java/com/opamb/barotrauma/ship/vs/VsPilot.java)；测 [NavigationTest](../src/test/java/com/opamb/barotrauma/ship/NavigationTest.java)；旧版单机仅见稳船 [冷区任务](ROUND_5_ACCEPTANCE.md)；旧版锁位仍漂移 [历史试航](../PLAN.md) | 旧版曾出现锁位后仍漂移，后续修正缺持续定点实船证据 | 按开工单一记录误差、速度及状态；真实到点后可交班、撤销或改设航点 |
+| **N4** 自动驾驶能否在指定点稳住 | N1 N2 N3 | 统一设点、制动、转向和垂向保持，回传真实到点状态 | 入口：直接操作。[N4 双端实船验收](N4_STATION_KEEPING_20261209.md)记录正前方接近、越点回位和独立调深各连续保持 30 秒，含接舵与断电。实现见 [NavigationMotion](../src/main/java/com/opamb/barotrauma/ship/NavigationMotion.java) [ShipState](../src/main/java/com/opamb/barotrauma/ship/ShipState.java) [VsPilot](../src/main/java/com/opamb/barotrauma/ship/vs/VsPilot.java)；测 [NavigationTest](../src/test/java/com/opamb/barotrauma/ship/NavigationTest.java) | 儒艮开阔航道通过。更长时间无人值守与其他船体待测 | 船体达到位置、速度和舵令判据后显示保持，可交班或改设航点 |
 | **N5** 靠泊或驶出的按钮何时合法 | N1 W4 H3 | 以实船位置、航向/范围与船员条件识别候选端点，提交转场请求 | 入口：直接操作。实现见 [DockingBay](../src/main/java/com/opamb/barotrauma/world/DockingBay.java) [CampaignManager](../src/main/java/com/opamb/barotrauma/campaign/CampaignManager.java)；测 [DockingBayTest](../src/test/java/com/opamb/barotrauma/world/DockingBayTest.java)；旧版单机/旧双局部 [首航与死亡](FIRST_VOYAGE.md) | 当前版正常驾驶进范围及场外船员反例 | 距离外无结算；入范围后正确区分对接、驶出和折返 |
 
 ### I　物品实例、装备与物流
@@ -346,6 +346,8 @@ flowchart TD
 每一单可单独转给开发者；稳定接口和正常入口直接复用。排期编号表示此计划的建议，30 秒等观察窗口是验证取样选择，游戏参数仍由同版本机制决定。
 
 ### 施工单一　N4　运动中的实船在航点定点保持
+
+**2026-12-09 已验收。** 同版专服与两个客户端实测，含航点坐标、刚体速度、保持时刻和乙接舵。结果见 [N4 双端实船验收](N4_STATION_KEEPING_20261209.md)。
 
 **交付目的。** 船长可以把艇停在安全水域，交给队友值守或离开舵位。这个动作被靠近设施、采矿、返艇和驻守复用。旧版有“锁位后仍漂到 20.6 格”的实测，后续协议 66 加入了控制器回归，但只有“正在稳船”的现场记录。12 月 9 日自动航点驱动艇移动的证据保留。[历史实船现象](../PLAN.md) · [后续复测](ROUND_5_ACCEPTANCE.md) · [近期航行](ROUND_DUO_FLOOD_20261209.md)
 

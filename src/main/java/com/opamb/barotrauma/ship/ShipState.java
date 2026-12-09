@@ -114,6 +114,9 @@ public final class ShipState {
     private int settledChecks;
     private int autopilotDirection;
     private Vec3 navigationAnchor;
+    private Vec3 navigationCoreOffset;
+    private Vec3 navigationHeading;
+    private boolean restoringNavigationHeading;
     private double driveX;
     private double driveZ;
     private double forwardScale;
@@ -650,6 +653,8 @@ public final class ShipState {
         autopilotDirection = 0;
         autopilotTarget = null;
         navigationAnchor = null;
+        navigationCoreOffset = navigationHeading = null;
+        restoringNavigationHeading = false;
         x = clamp(x, -1.0D, 1.0D);
         z = clamp(z, -1.0D, 1.0D);
         verticalInput = clamp(y, -1.0D, 1.0D);
@@ -762,6 +767,8 @@ public final class ShipState {
         autopilotDirection = 0;
         autopilotTarget = null;
         navigationAnchor = null;
+        navigationCoreOffset = navigationHeading = null;
+        restoringNavigationHeading = false;
         neutralizeControls();
     }
 
@@ -776,6 +783,8 @@ public final class ShipState {
         manualPilot = null;
         autopilotTarget = target.immutable();
         navigationAnchor = Vec3.atCenterOf(target);
+        navigationCoreOffset = navigationHeading = null;
+        restoringNavigationHeading = false;
         navigationMode = NavigationMode.TRANSIT;
         settledChecks = 0;
         autopilotDirection = 0;
@@ -825,8 +834,8 @@ public final class ShipState {
         throttleZ = Math.abs(dz) >= 3 ? Integer.signum(dz) : 0;
     }
 
-    /** Called with the transformed core center and actual rigid-body velocity. */
-    public void autopilotStep(Vec3 core, Vec3 velocity, Vec3 forward, double availableAcceleration,
+    /** Called with the transformed core, center of mass and actual rigid-body velocity. */
+    public void autopilotStep(Vec3 core, Vec3 center, Vec3 velocity, Vec3 forward, double availableAcceleration,
                               double commandLimit, double engineAcceleration, double verticalAcceleration,
                               double yawRate) {
         if (!autopilotHold()) {
@@ -842,19 +851,40 @@ public final class ShipState {
         double length = Math.hypot(forward.x, forward.z);
         double ux = length > 1.0E-6D ? forward.x / length : 1.0D;
         double uz = length > 1.0E-6D ? forward.z / length : 0.0D;
+        if (navigationCoreOffset == null) {
+            navigationCoreOffset = core.subtract(center);
+            navigationHeading = new Vec3(ux, 0.0D, uz);
+        }
+        // The core sweeps around the center of mass during a turn. Aim translation
+        // at a fixed point, then restore the heading that puts the core on the mark.
+        Vec3 coreError = navigationAnchor.subtract(core);
+        Vec3 translationError = navigationAnchor.subtract(center).subtract(navigationCoreOffset);
+        double horizontal = Math.hypot(translationError.x, translationError.z);
+        double horizontalSpeed = Math.hypot(velocity.x, velocity.z);
+        restoringNavigationHeading = restoringNavigationHeading
+                ? horizontal <= 0.39D && horizontalSpeed <= 0.055D
+                : horizontal <= NavigationMotion.HEADING_RESTORE_RADIUS
+                    && horizontalSpeed <= NavigationMotion.HORIZONTAL_SETTLED_SPEED;
+        double headingError = Math.atan2(uz * navigationHeading.x - ux * navigationHeading.z,
+                ux * navigationHeading.x + uz * navigationHeading.z);
         NavigationMotion.PhysicalCommand command = NavigationMotion.physical(
-                navigationAnchor.x - core.x, navigationAnchor.y - core.y, navigationAnchor.z - core.z,
+                translationError.x, coreError.y, translationError.z,
                 velocity.x, velocity.y, velocity.z, ux, uz, 6.0D * Math.sqrt(power / 100.0D),
                 availableAcceleration, verticalAcceleration, autopilotDirection);
         autopilotDirection = command.direction();
-        updateStationKeeping(command.stopped() && Math.abs(engineAcceleration) < 0.02D
+        updateStationKeeping(restoringNavigationHeading && Math.abs(headingError) <= NavigationMotion.YAW_DEAD_ZONE
+                && horizontalSpeed <= NavigationMotion.HOLD_HORIZONTAL_SPEED
+                && Math.hypot(coreError.x, coreError.z) <= NavigationMotion.HORIZONTAL_STOP
+                && command.stopped() && Math.abs(engineAcceleration) < 0.02D
                 && Math.abs(yawRate) < 0.05D, 10);
-        helmForward = (int) Math.signum(command.forward());
-        forwardScale = Math.abs(command.forward()) * commandLimit;
-        verticalInput = command.stopped() ? 0.0D
-                : verticalInput + (command.vertical() - verticalInput) * AUTOPILOT_BALLAST_BLEND;
+        double forwardCommand = restoringNavigationHeading
+                ? NavigationMotion.horizontalThrust(-2.3D * (velocity.x * ux + velocity.z * uz), availableAcceleration)
+                : command.forward();
+        helmForward = (int) Math.signum(forwardCommand);
+        forwardScale = Math.abs(forwardCommand) * commandLimit;
+        verticalInput += (command.vertical() - verticalInput) * AUTOPILOT_BALLAST_BLEND;
         throttleY = (int) Math.signum(verticalInput);
-        applyAutopilotYaw(command.yawError());
+        applyAutopilotYaw((restoringNavigationHeading ? headingError : command.yawError()) - yawRate * 1.2D);
     }
 
     public void pauseNavigation() {
@@ -876,19 +906,17 @@ public final class ShipState {
     /**
      * 自动驾驶偏航：把航向误差映射成 0..1 的偏航速率，而不是 ±1 满舵。
      *
-     * <p>满舵 + 15°/s 的舵效会让船在目标航向上左右横跳：刚过线就满舵反打，
-     * 永远在过冲。按误差比例给速率后，航向近似指数收敛，不会来回摇。
-     * 3.4° 以内直接回中，避免在噪声上抖；误差超过 35° 才给满舵。</p>
+     * <p>按预估航向误差给速率，逐步收舵。极小的误差回中，避免受读数噪声影响。</p>
      */
     private void applyAutopilotYaw(double angle) {
         double abs = Math.abs(angle);
-        if (abs < 0.06D) {
+        if (abs <= 0.009D) {
             helmYaw = 0;
             helmYawScale = 0.0D;
             return;
         }
         helmYaw = angle > 0.0D ? 1 : -1;
-        helmYawScale = clamp((abs - 0.06D) / 0.54D, 0.15D, 1.0D);
+        helmYawScale = Math.min(1.0D, abs * 5.35D);
     }
 
     private static double clamp(double v, double min, double max) {
@@ -1214,6 +1242,9 @@ public final class ShipState {
         settledChecks = previous.settledChecks;
         autopilotDirection = previous.autopilotDirection;
         navigationAnchor = previous.navigationAnchor;
+        navigationCoreOffset = previous.navigationCoreOffset;
+        navigationHeading = previous.navigationHeading;
+        restoringNavigationHeading = previous.restoringNavigationHeading;
         autopilotTarget = previous.autopilotTarget;
         driveX = previous.driveX;
         driveZ = previous.driveZ;
@@ -1274,6 +1305,9 @@ public final class ShipState {
         next.settledChecks = settledChecks;
         next.autopilotDirection = autopilotDirection;
         next.navigationAnchor = navigationAnchor;
+        next.navigationCoreOffset = navigationCoreOffset;
+        next.navigationHeading = navigationHeading;
+        next.restoringNavigationHeading = restoringNavigationHeading;
         next.autopilotTarget = autopilotTarget;
         next.driveX = driveX;
         next.driveZ = driveZ;

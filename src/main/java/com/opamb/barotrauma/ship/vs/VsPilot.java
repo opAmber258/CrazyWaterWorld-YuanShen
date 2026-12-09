@@ -1242,7 +1242,7 @@ public final class VsPilot {
                     double lift = VsThruster.verticalAcceleration(state.buoyancyWaterRatio(), vel.y);
                     // Brake translational drift. The steering controller already damps yaw;
                     // feeding the core's own rotational sweep back as drift can sustain a turn.
-                    state.autopilotStep(ap, vel, forward == null ? new Vec3(1.0D, 0.0D, 0.0D) : forward,
+                    state.autopilotStep(ap, now, vel, forward == null ? new Vec3(1.0D, 0.0D, 0.0D) : forward,
                             braking, available.throttle(), pushing, lift, yawRate);
                 } else {
                     state.pauseNavigation();
