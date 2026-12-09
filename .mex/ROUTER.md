@@ -42,7 +42,7 @@ edges:
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-12-07
+last_updated: 2026-12-09
 ---
 
 # Session Bootstrap
@@ -72,6 +72,8 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 这是随 Git 分享的开工阅读入口，不是自动通知；合作者获取包含本提醒的提交后才能看到。
 
 ## Current Project State
+
+- **双人航行抢修（2026-12-09，协议 78）**。儒艮生存副本从驾驶台出航，专服双端核对门流、命中顶甲、格栅、供电排水及两次在途重连。战役按航次和船 ID 恢复安全的舱内落点，并在登录时接上随船拖拽。焊接发生在乙离线期间时，重登同步的破口为零。见 [双人实机验收](../docs/ROUND_DUO_FLOOD_20261209.md)。
 
 - **舱水结算（2026-12-07，协议 78）**。破口按实际海侧状态进水，舱门压差和满舱溢流共用门格预算，泵按本步电网结算。逐舱水量变更标脏，破口气泡读取同步的实际强度。沿用 #117 的分层水量缓存与水包按需发送。见 [舱水验收](../docs/ROUND_SHIP_WATER_FLOW_20261207.md)。
 - **舱内水效与补洞（2026-12-07）**。通海外门沿开口平面合成海色，舱水快照以 100 ms 过渡，水花按落水路径和接收水面生成。焊枪按命中方块的船体归属修理。见 [水色与门洞](../docs/water-visual-20261206/README.md) 和 [水花与气泡](../docs/water-particles-20261207/README.md)。
