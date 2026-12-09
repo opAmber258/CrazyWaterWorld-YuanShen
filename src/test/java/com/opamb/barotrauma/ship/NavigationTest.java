@@ -108,11 +108,71 @@ class NavigationTest {
 
     @Test
     void trimmingBallastAtTargetDoesNotStartAnotherTurn() {
-        var command = NavigationMotion.physical(0.3, -0.7, -0.4, 0.02, 0.1, 0.14, 1, 0, 6, 0.12, 0, 1);
+        var command = NavigationMotion.physical(0.03, -0.7, -0.04, 0, 0.1, 0, 1, 0, 6, 0.12, 0, 1);
         assertEquals(0.0, command.yawError());
         assertEquals(0.0, command.forward());
         assertTrue(command.vertical() < 0);
         assertFalse(command.stopped());
+    }
+
+    @Test
+    void brakesResidualDriftInsideArrivalRadiusAndStaysThere() {
+        ShipState ship = new ShipState(null, new MachineCount(0, 0, 0, 0, 0, 0, 0));
+        ship.holdAt(Vec3.ZERO);
+        double x = 0.42D;
+        double velocity = 0.12D;
+        double acceleration = 0.0D;
+        int holdTicks = 0;
+        for (int tick = 0; tick < 1800; tick++) {
+            ship.autopilotStep(new Vec3(x, 0, 0), new Vec3(x, 0, 0), new Vec3(velocity, 0, 0), FORWARD,
+                    0.36D, 1, acceleration, 0, 0);
+            double requested = ship.helmForward() * ship.engineThrottle(true) * 0.36D;
+            acceleration += (requested - acceleration) * (1.0D - Math.exp(-0.5D));
+            velocity += (acceleration - velocity * Math.abs(velocity) * 0.01D) / 20.0D;
+            x += velocity / 20.0D;
+            assertTrue(Math.abs(x) <= NavigationMotion.HORIZONTAL_STOP);
+            holdTicks = ship.navigationMode() == NavigationMode.HOLD ? holdTicks + 1 : 0;
+        }
+        assertTrue(holdTicks >= 600);
+    }
+
+    @Test
+    void keepsTheOffCenterCoreOnTheMarkAfterTurning() {
+        ShipState ship = new ShipState(null, new MachineCount(0, 0, 0, 0, 0, 0, 0));
+        BlockPos target = new BlockPos(-16, 0, -15);
+        Vec3 mark = Vec3.atCenterOf(target);
+        ship.setAutopilotTarget(target);
+        Vec3 center = new Vec3(0, mark.y, 0);
+        Vec3 velocity = new Vec3(0.95, 0, 0);
+        double heading = 0.0D;
+        double yawRate = 0.0D;
+        double acceleration = 0.0D;
+        int holdTicks = 0;
+        for (int tick = 0; tick < 2400; tick++) {
+            Vec3 bow = new Vec3(Math.cos(heading), 0, Math.sin(heading));
+            Vec3 starboard = new Vec3(-bow.z, 0, bow.x);
+            Vec3 core = center.add(bow.scale(-1.68D)).add(starboard.scale(-4.18D));
+            ship.autopilotStep(core, center, velocity, bow, 0.36D, 1, acceleration, 0, yawRate);
+            double requested = ship.helmForward() * ship.engineThrottle(true) * 0.36D;
+            acceleration += (requested - acceleration) * (1.0D - Math.exp(-0.5D));
+            double surge = velocity.dot(bow);
+            double sway = velocity.dot(starboard);
+            velocity = velocity.add(bow.scale((acceleration - 0.01D * surge * Math.abs(surge)) / 20.0D))
+                    .subtract(starboard.scale(0.05D * sway * Math.abs(sway) / 20.0D));
+            center = center.add(velocity.scale(1.0D / 20.0D));
+            double requestedYawRate = ship.helmYaw() * ship.helmYawScale() * Math.toRadians(15.0D);
+            yawRate += (requestedYawRate - yawRate) * (1.0D - Math.exp(-0.05D / 1.6D));
+            heading -= yawRate / 20.0D;
+            if (ship.navigationMode() == NavigationMode.HOLD) {
+                assertTrue(core.distanceTo(mark) <= NavigationMotion.HORIZONTAL_STOP);
+                if (++holdTicks >= 600) {
+                    return;
+                }
+            } else {
+                holdTicks = 0;
+            }
+        }
+        fail("Did not hold the mark with an off-center core");
     }
 
     @Test
@@ -122,13 +182,13 @@ class NavigationTest {
         Vec3 center = Vec3.atCenterOf(target);
         ship.setAutopilotTarget(target);
         for (int i = 0; i < 10; i++) {
-            ship.autopilotStep(center, Vec3.ZERO, FORWARD, 0.12, 1, 0, 0, 0);
+            ship.autopilotStep(center, center, Vec3.ZERO, FORWARD, 0.12, 1, 0, 0, 0);
         }
         assertEquals(NavigationMode.HOLD, ship.navigationMode());
         assertEquals(target, ship.autopilotTarget());
         assertFalse(ship.throttled());
 
-        ship.autopilotStep(center.add(-2, -1, 0), Vec3.ZERO, FORWARD, 0.12, 1, 0, 0, 0);
+        ship.autopilotStep(center.add(-2, -1, 0), center.add(-2, -1, 0), Vec3.ZERO, FORWARD, 0.12, 1, 0, 0, 0);
         assertEquals(NavigationMode.SETTLING, ship.navigationMode());
         assertEquals(target, ship.autopilotTarget());
         assertTrue(ship.engineThrottle(true) > 0);
@@ -139,19 +199,19 @@ class NavigationTest {
     void lockingWhileMovingBrakesWithoutReportingHold() {
         ShipState ship = new ShipState(null, new MachineCount(0, 0, 0, 0, 0, 0, 0));
         ship.holdAt(Vec3.ZERO);
-        ship.autopilotStep(Vec3.ZERO, new Vec3(6.7 / 3.6, 0, 0), FORWARD, 0.08, 0.7, 0.08, 0, 0);
+        ship.autopilotStep(Vec3.ZERO, Vec3.ZERO, new Vec3(6.7 / 3.6, 0, 0), FORWARD, 0.08, 0.7, 0.08, 0, 0);
         assertEquals(NavigationMode.SETTLING, ship.navigationMode());
         assertEquals(-1, ship.helmForward());
         assertEquals(0.7, ship.engineThrottle(true));
         for (int i = 0; i < 20; i++) {
-            ship.autopilotStep(Vec3.ZERO, Vec3.ZERO, FORWARD, 0.08, 0.7, 0.08, 0, 0);
+            ship.autopilotStep(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, FORWARD, 0.08, 0.7, 0.08, 0, 0);
         }
         assertEquals(NavigationMode.SETTLING, ship.navigationMode());
         for (int i = 0; i < 9; i++) {
-            ship.autopilotStep(Vec3.ZERO, Vec3.ZERO, FORWARD, 0.08, 0.7, 0, 0, 0);
+            ship.autopilotStep(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, FORWARD, 0.08, 0.7, 0, 0, 0);
         }
         assertEquals(NavigationMode.SETTLING, ship.navigationMode());
-        ship.autopilotStep(Vec3.ZERO, Vec3.ZERO, FORWARD, 0.08, 0.7, 0, 0, 0);
+        ship.autopilotStep(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, FORWARD, 0.08, 0.7, 0, 0, 0);
         assertEquals(NavigationMode.HOLD, ship.navigationMode());
     }
 

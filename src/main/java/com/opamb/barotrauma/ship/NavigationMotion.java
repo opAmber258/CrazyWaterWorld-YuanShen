@@ -6,10 +6,16 @@ final class NavigationMotion {
 
     static final double HORIZONTAL_STOP = 0.65D;
     static final double VERTICAL_STOP = 0.45D;
-    private static final double HORIZONTAL_SETTLED_SPEED = 0.15D;
+    static final double HORIZONTAL_SETTLED_SPEED = 0.018D;
+    static final double HOLD_HORIZONTAL_SPEED = 0.012D;
+    static final double HEADING_RESTORE_RADIUS = 0.24D;
+    static final double YAW_DEAD_ZONE = 0.035D;
+    private static final double HORIZONTAL_DEAD_ZONE = 0.10D;
+    private static final double HORIZONTAL_CORRECTION_DEAD_ZONE = 0.001D;
+    private static final double APPROACH_SPEED_PER_METER = 0.14D;
     private static final double DIRECTION_SWITCH = Math.sin(Math.toRadians(15.0D));
     private static final double VERTICAL_SETTLED_SPEED = 0.08D;
-    private static final double ENGINE_RESPONSE = 0.35D;
+    private static final double ENGINE_RESPONSE = 0.45D;
     private static final double HOLD_LOOKAHEAD_SECONDS = 10.0D;
     private static final double HOLD_FULL_COMMAND_METERS = 5.0D;
 
@@ -32,6 +38,11 @@ final class NavigationMotion {
         return Math.abs(error) < 0.04D ? 0.0D : Math.max(-1.0D, Math.min(1.0D, error * gain));
     }
 
+    static double horizontalThrust(double correction, double brakeAcceleration) {
+        return brakeAcceleration <= 0.0D ? 0.0D
+                : Math.max(-1.0D, Math.min(1.0D, correction * 0.65D / brakeAcceleration));
+    }
+
     /** Includes forward and reverse overspeed, including when the destination is already under the boat. */
     static PhysicalCommand physical(double dx, double dy, double dz, double vx, double vy, double vz,
                                     double forwardX, double forwardZ, double horizontalCap,
@@ -51,28 +62,21 @@ final class NavigationMotion {
                 dz - vz * HOLD_LOOKAHEAD_SECONDS);
         double vertical = projectedY / Math.max(HOLD_FULL_COMMAND_METERS,
                 Math.hypot(projectedHorizontal, projectedY));
-        if (horizontal <= HORIZONTAL_STOP && speed <= HORIZONTAL_SETTLED_SPEED) {
-            boolean stopped = Math.abs(dy) <= VERTICAL_STOP && Math.abs(vy) <= VERTICAL_SETTLED_SPEED
-                    && Math.abs(verticalAcceleration) <= 0.06D;
-            return new PhysicalCommand(0.0D, 0.0D, stopped ? 0.0D : vertical, stopped, previousDirection);
-        }
+        boolean stopped = horizontal <= HORIZONTAL_STOP && speed <= HORIZONTAL_SETTLED_SPEED
+                && Math.abs(dy) <= VERTICAL_STOP && Math.abs(vy) <= VERTICAL_SETTLED_SPEED
+                && Math.abs(verticalAcceleration) <= 0.06D;
 
-        double distance = Math.max(0.0D, horizontal - HORIZONTAL_STOP * 0.5D);
-        double stoppingDistance = speed * ENGINE_RESPONSE
-                + speed * speed / (2.0D * Math.max(1.0E-6D, brakeAcceleration));
-        boolean moving = speed > HORIZONTAL_SETTLED_SPEED;
-        boolean brake = horizontal <= HORIZONTAL_STOP * 0.5D || moving && vx * dx + vz * dz > 0.0D
-                && distance <= stoppingDistance;
-        double desired = brake ? 0.0D : desiredSpeed(horizontal, horizontalCap,
-                brakeAcceleration * 0.7D, HORIZONTAL_STOP * 0.5D, ENGINE_RESPONSE);
-        // Steer toward the needed change in velocity. The stern can brake without turning the boat
-        // around, and a sideways drift needs a different heading than the bearing to the target.
+        double distance = Math.max(0.0D, horizontal - HORIZONTAL_DEAD_ZONE);
+        // The requested velocity tends continuously to zero at the waypoint. Even inside the
+        // arrival radius, the engine must cancel residual velocity instead of coasting.
+        double desired = desiredSpeed(horizontal, Math.min(horizontalCap, distance * APPROACH_SPEED_PER_METER),
+                brakeAcceleration * 0.57D, HORIZONTAL_DEAD_ZONE, ENGINE_RESPONSE);
         double scale = desired / Math.max(1.0E-6D, horizontal);
         double correctionX = dx * scale - vx;
         double correctionZ = dz * scale - vz;
         double correction = Math.hypot(correctionX, correctionZ);
-        if (brakeAcceleration <= 0.0D || correction < 0.04D) {
-            return new PhysicalCommand(0.0D, 0.0D, vertical, false, previousDirection);
+        if (brakeAcceleration <= 0.0D || correction < HORIZONTAL_CORRECTION_DEAD_ZONE) {
+            return new PhysicalCommand(0.0D, 0.0D, vertical, stopped, previousDirection);
         }
         double along = correctionX * forwardX + correctionZ * forwardZ;
         double across = forwardZ * correctionX - forwardX * correctionZ;
@@ -84,8 +88,12 @@ final class NavigationMotion {
         }
         double yaw = Math.atan2(across * direction, along * direction);
         double alignment = Math.max(0.0D, along * direction / correction);
-        double forward = thrust(0.0D, -along, 1.0D / Math.max(0.18D, brakeAcceleration)) * alignment;
-        return new PhysicalCommand(forward, yaw, vertical, false, direction);
+        // Avoid driving a sustained turn around the target while yaw is still catching up.
+        // The sixth power keeps strong thrust for braking along the hull axis.
+        double alignmentSquared = alignment * alignment;
+        double forward = alignment == 0.0D ? 0.0D
+                : horizontalThrust(along, brakeAcceleration) * alignmentSquared * alignmentSquared * alignmentSquared;
+        return new PhysicalCommand(forward, yaw, vertical, stopped, direction);
     }
 
     record PhysicalCommand(double forward, double yawError, double vertical, boolean stopped, int direction) {}
