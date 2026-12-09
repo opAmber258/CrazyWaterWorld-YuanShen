@@ -757,6 +757,47 @@ public final class VsPilot {
         return knownInteriorCells.contains(cell);
     }
 
+    /** Resolve a remembered cabin position against current hull and terrain collision. */
+    @Nullable
+    public static Vec3 safeRejoinPosition(ServerLevel level, ServerPlayer player, Vec3 local) {
+        if (lastLevel != level || ship == null || yardOffsetX == Integer.MIN_VALUE
+                || !Double.isFinite(local.x) || !Double.isFinite(local.y) || !Double.isFinite(local.z)) {
+            return null;
+        }
+        // The moving hull can leave the saved feet a few centimeters below the deck plane.
+        Vec3 feet = local.add(0, 0.05D, 0);
+        Vec3 position = toWorld(feet);
+        var standing = player.getDimensions(net.minecraft.world.entity.Pose.STANDING);
+        if ((!isInsideInterior(level, position)
+                && !isInsideInterior(level, position.add(0, standing.height / 2.0, 0)))
+                || !level.getWorldBorder().isWithinBounds(BlockPos.containing(position))
+                || !level.noCollision(player, standing.makeBoundingBox(position))) {
+            return null;
+        }
+
+        // The physical hull lives in the yard; world-space collision alone cannot reject a newly closed door.
+        AABB yardBox = standing.makeBoundingBox(feet.add(yardOffsetX, yardOffsetY, yardOffsetZ));
+        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(yardBox.minX, yardBox.minY, yardBox.minZ),
+                BlockPos.containing(yardBox.maxX, yardBox.maxY, yardBox.maxZ))) {
+            for (AABB shape : level.getBlockState(pos).getCollisionShape(level, pos).toAabbs()) {
+                if (yardBox.intersects(shape.move(pos))) return null;
+            }
+        }
+        return position;
+    }
+
+    /** Start towing on the login tick while the ship is still at the validated position. */
+    public static void resumeAboard(ServerLevel level, ServerPlayer player) {
+        Long shipId = VsState.queryActiveShipId(level);
+        if (shipId == null) return;
+        VsServerDrag.keepDragged(level, player, shipId);
+        if (player.connection != null) {
+            boolean swim = com.opamb.barotrauma.world.AirOceanSwimmer.canUseAirOceanMovement(player)
+                    && com.opamb.barotrauma.world.AirOceanSwimmer.canSwimAtDepth(player, false);
+            ModNetwork.sendToPlayer(player, new com.opamb.barotrauma.network.SwimStatePacket(swim, false, shipId));
+        }
+    }
+
     /** Test both feet and torso so a deck or ladder boundary does not exclude a rider. */
     public static boolean isAboard(ServerLevel level, ServerPlayer player) {
         return player.serverLevel() == level && lastLevel == level

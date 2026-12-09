@@ -34,6 +34,7 @@ public final class CampaignManager {
     private static final String LAST_VOYAGE = "BarotraumaLastVoyage";
     private static final String REJOIN_PENDING = "BarotraumaRejoinPending";
     private static final String LOGGED_OUT_ABOARD = "BarotraumaLoggedOutAboard";
+    private static final String LOGOUT_SHIP_POSITION = "BarotraumaLogoutShipPosition";
     private record PendingDeparture(ServerLevel level, UUID requester, int origin, int destination,
                                     List<String> missions, long earliest, long expires) {}
     private static PendingDeparture pendingDeparture;
@@ -311,6 +312,7 @@ public final class CampaignManager {
         CampaignState state = CampaignState.get(deep);
         RoundState round = state.round();
         Vec3 spawn;
+        boolean restoredAboard = false;
         if (round.connection()) {
             var current = CampaignLevels.regionConnection(round.instanceX(), round.instanceZ());
             var saved = CampaignLevels.regionConnection(player.getBlockX(), player.getBlockZ());
@@ -328,12 +330,16 @@ public final class CampaignManager {
                 tag.remove(REJOIN_PENDING);
                 return false;
             }
-            List<Vec3> positions = VsState.boardingPositions(deep, 1);
-            if (positions.isEmpty()) {
-                tag.putBoolean(REJOIN_PENDING, true);
-                return true;
+            spawn = restoreLogoutPosition(player, deep, voyage);
+            restoredAboard = spawn != null;
+            if (spawn == null) {
+                List<Vec3> positions = VsState.boardingPositions(deep, 1);
+                if (positions.isEmpty()) {
+                    tag.putBoolean(REJOIN_PENDING, true);
+                    return true;
+                }
+                spawn = positions.get(0);
             }
-            spawn = positions.get(0);
         } else if (round.stationNode() >= 0) {
             DockingBay.Site site = CampaignLevels.station(round.stationNode());
             if (!force && site.equals(DockingBay.siteAt(player.getBlockX(), player.getBlockZ()))) return false;
@@ -348,19 +354,29 @@ public final class CampaignManager {
             return false;
         }
         player.stopRiding();
-        if (com.opamb.barotrauma.ship.vs.VsSupport.available()) {
+        // VS2 can already have loaded the saved relative position before Forge fires login.
+        // Skip a second world-space teleport if it already placed the player at this spot.
+        boolean alreadyAtSavedPosition = restoredAboard && player.serverLevel() == deep
+                && player.position().distanceToSqr(spawn) < 0.1D * 0.1D;
+        if (!alreadyAtSavedPosition && VsSupport.available()) {
             com.opamb.barotrauma.ship.vs.VsServerDrag.detach(player);
         }
         if (player.connection != null) {
             if (player.containerMenu != player.inventoryMenu) player.closeContainer();
-            ModNetwork.sendToPlayer(player, new com.opamb.barotrauma.network.SwimStatePacket(
-                    false, false, com.opamb.barotrauma.network.SwimStatePacket.DETACH_FOR_DOCK));
+            if (!alreadyAtSavedPosition) {
+                ModNetwork.sendToPlayer(player, new com.opamb.barotrauma.network.SwimStatePacket(
+                        false, false, com.opamb.barotrauma.network.SwimStatePacket.DETACH_FOR_DOCK));
+            }
         }
-        player.teleportTo(deep, spawn.x, spawn.y, spawn.z, player.getYRot(), player.getXRot());
+        if (!alreadyAtSavedPosition) {
+            player.teleportTo(deep, spawn.x, spawn.y, spawn.z, player.getYRot(), player.getXRot());
+        }
         player.setDeltaMovement(Vec3.ZERO);
+        if (restoredAboard) VsPilot.resumeAboard(deep, player);
         player.fallDistance = 0;
         player.getPersistentData().remove(REJOIN_PENDING);
         player.getPersistentData().remove(LOGGED_OUT_ABOARD);
+        player.getPersistentData().remove(LOGOUT_SHIP_POSITION);
         if (round.isDiving()) board(state, player);
         return true;
     }
@@ -383,12 +399,39 @@ public final class CampaignManager {
     }
 
     static void rememberLogout(ServerPlayer player) {
+        var tag = player.getPersistentData();
+        tag.remove(LOGGED_OUT_ABOARD);
+        tag.remove(LOGOUT_SHIP_POSITION);
         ServerLevel level = player.serverLevel();
-        if (level.dimension().equals(ModDimensions.THE_DEEP)
-                && CampaignState.get(level).round().isDiving()
-                && Boolean.TRUE.equals(VsState.queryInsideCompartment(level, player.position()))) {
-            player.getPersistentData().putBoolean(LOGGED_OUT_ABOARD, true);
+        if (!player.isAlive() || player.isSpectator() || !level.dimension().equals(ModDimensions.THE_DEEP)) {
+            return;
         }
+        RoundState round = CampaignState.get(level).round();
+        if (!round.isDiving() || !VsPilot.isAboard(level, player)) return;
+
+        tag.putBoolean(LOGGED_OUT_ABOARD, true);
+        Long shipId = VsState.queryActiveShipId(level);
+        UUID voyage = round.voyageId();
+        Vec3 local = VsPilot.worldToAssemblyPoint(level, player.position());
+        if (shipId == null || voyage == null || local == null) return;
+        var position = new net.minecraft.nbt.CompoundTag();
+        position.putUUID("Voyage", voyage);
+        position.putLong("Ship", shipId);
+        position.putDouble("X", local.x);
+        position.putDouble("Y", local.y);
+        position.putDouble("Z", local.z);
+        tag.put(LOGOUT_SHIP_POSITION, position);
+    }
+
+    private static Vec3 restoreLogoutPosition(ServerPlayer player, ServerLevel level, UUID voyage) {
+        var position = player.getPersistentData().getCompound(LOGOUT_SHIP_POSITION);
+        Long shipId = VsState.queryActiveShipId(level);
+        if (voyage == null || !position.hasUUID("Voyage") || !voyage.equals(position.getUUID("Voyage"))
+                || shipId == null || shipId != position.getLong("Ship")) {
+            return null;
+        }
+        Vec3 local = new Vec3(position.getDouble("X"), position.getDouble("Y"), position.getDouble("Z"));
+        return VsPilot.safeRejoinPosition(level, player, local);
     }
 
     private static void board(CampaignState state, ServerPlayer player) {
