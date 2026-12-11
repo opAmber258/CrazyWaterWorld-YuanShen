@@ -80,7 +80,7 @@ public final class PsychosisDirector {
         if (!config.masterEnabled()) {
             return Optional.empty();
         }
-        if (active.size() >= config.maxConcurrent()) {
+        while (active.size() >= config.maxConcurrent()) {
             active.remove(0);
         }
         ActiveHallucination effect = create(channel);
@@ -94,13 +94,11 @@ public final class PsychosisDirector {
     }
 
     /**
-     * 切换非空预设后的短暖机（约 2–3.5 秒），避免切完预设干等半分钟才有第一发反馈；
-     * 首轮触发后自动恢复该预设正常的留白冷却节奏。
+     * 切换非空预设后的短暖机（固定 2–3.5 秒，独立于频率倍率），避免切完预设干等或过快连发；
+     * 首轮触发后自动恢复该预设的倍率与自然留白冷却节奏。
      */
     public void primeAfterPreset() {
-        double warmup = 40.0 + random.nextInt(31);
-        double scale = Math.max(1.0, config.frequencyMultiplier() * 0.75);
-        nextAutoTicks = Math.max(15, (int) Math.round(warmup / scale));
+        nextAutoTicks = 40 + random.nextInt(31);
         lastFrequencyMultiplier = config.frequencyMultiplier();
     }
 

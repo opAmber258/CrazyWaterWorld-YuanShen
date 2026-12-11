@@ -52,6 +52,24 @@ final class ShipWaterSnapshots {
         return covered ? Boolean.TRUE : null;
     }
 
+    @org.jetbrains.annotations.Nullable
+    ShipWaterRenderer.DryRoom findFixedDryRoom(Vec3 pos) {
+        if (!Boolean.TRUE.equals(fixedDryAt(pos))) {
+            return null;
+        }
+        for (var snapshot : fixed.values()) {
+            var packet = snapshot.packet();
+            float[] boxes = packet.boxes();
+            int idx = ShipWaterBoxes.dryBoxIndex(boxes, pos.x, pos.y, pos.z);
+            if (idx >= 0) {
+                return new ShipWaterRenderer.DryRoom(packet.shipId(),
+                        boxes[idx], boxes[idx + 1], boxes[idx + 2],
+                        boxes[idx + 3], boxes[idx + 4], boxes[idx + 5]);
+            }
+        }
+        return null;
+    }
+
     ShipWaterStatePacket nearestFixed(Vec3 camera) {
         ShipWaterStatePacket nearest = EMPTY;
         double best = Double.POSITIVE_INFINITY;

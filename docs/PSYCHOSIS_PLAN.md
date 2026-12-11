@@ -2,7 +2,7 @@
 
 > **状态**：M1+M2 增强版（10 通道 + 10 套零撞车预设 + 编辑器高亮/悬停提示）已完成并验收通过（2026-12-11 移除非必需的独立演示地图）；M3 医疗病症并网与 M4/M5 生态叙事待后续展开
 > **参考基线**：`main` @ `c359d81`（PR #126，协议 `PROTOCOL = "79"`，本批次零协议变更）。参考原作《潜渊症》`psychosis` 机制精神，结合 3D 第一人称 Minecraft 与本模组现有底座定制。
-> **核心约束**：创造模式「开发者工具」页签（`ModCreativeTabs.DEV`）仅新增 **1 件统一入口物品** `psychosis_editor`（精神病编辑器），遵循 [.mex/patterns/developer-tools.md](file:///d:/zcodeplayground/barotrauma-mc-mod/.mex/patterns/developer-tools.md) 与 [docs/GUI_SCALING_CONVENTION.md](file:///d:/zcodeplayground/barotrauma-mc-mod/docs/GUI_SCALING_CONVENTION.md)。
+> **核心约束**：创造模式「开发者工具」页签（`ModCreativeTabs.DEV`）仅新增 **1 件统一入口物品** `psychosis_editor`（精神病编辑器），遵循 [.mex/patterns/developer-tools.md](../.mex/patterns/developer-tools.md) 与 [docs/GUI_SCALING_CONVENTION.md](GUI_SCALING_CONVENTION.md)。
 
 ---
 
@@ -36,14 +36,14 @@
 
 | # | 通道 ID | 表现内容（3D 第一人称特化） | 复用的现有模组底座 | 真实感细节 / 破绽设计 |
 |---|---|---|---|---|
-| 1 | `phantom_audio` | 在玩家背后或邻舱播放定点 3D 假音效：舱门开合、铁梯脚步、低氧滴滴声、反应堆警报、低沉金属敲击舱壁声 | [ModSounds.java](file:///d:/zcodeplayground/barotrauma-mc-mod/src/main/java/com/opamb/barotrauma/registry/ModSounds.java)（`DOOR_TOGGLE` / `LADDER_CLIMB` / `LOW_OXYGEN_BEEP` / `REACTOR_ALARM`）+ 少量新增轻量化低语/敲壳音效 | 音源刻意偏移到玩家视野后方 4~10 格，逼人频繁回头 |
-| 2 | `phantom_flood` | 在玩家所在或相邻舱室叠加**虚拟水面盒子**（只渲染水面波纹与折射，不施加真实浮力与溺水伤害），水位在几秒内快速上涨后维持片刻，再悄然退去 | [ShipWaterRenderer.java](file:///d:/zcodeplayground/barotrauma-mc-mod/src/main/java/com/opamb/barotrauma/client/ShipWaterRenderer.java) / [ShipWaterSnapshots.java](file:///d:/zcodeplayground/barotrauma-mc-mod/src/main/java/com/opamb/barotrauma/client/ShipWaterSnapshots.java) 客户端叠层 | 玩家冲过去开排水泵会发现抽不掉，且队友走过“水里”毫无反应 |
-| 3 | `phantom_fire_smoke` | 在附近接线盒、反应堆或墙角刷出仅本机可见的浓烟与橙红电火花/假火光粒子 | [DeviceSmokeParticle.java](file:///d:/zcodeplayground/barotrauma-mc-mod/src/main/java/com/opamb/barotrauma/client/DeviceSmokeParticle.java) + 原版火焰/火花粒子 | 无真实灼烧伤害；靠近到 2 格内或持续 5~10 秒后瞬间烟消云散 |
-| 4 | `phantom_sonar` | 打开声纳/导航终端时，在真实点云之上额外渲染 1~3 个缓慢逼近船体的“幽灵巨兽”回波群与局部噪点畸变 | [ClientSonarCache.java](file:///d:/zcodeplayground/barotrauma-mc-mod/src/main/java/com/opamb/barotrauma/sonar/ClientSonarCache.java) / `SonarRenderer` 渲染阶段叠加 | 假目标只存于客户端渲染层，无法作为真实自动驾驶锁定目标，贴近船壳时凭空消失 |
+| 1 | `phantom_audio` | 在玩家背后或邻舱播放定点 3D 假音效：舱门开合、铁梯脚步、低氧滴滴声、反应堆警报、低沉金属敲击舱壁声 | [ModSounds.java](../src/main/java/com/opamb/barotrauma/registry/ModSounds.java)（`DOOR_TOGGLE` / `LADDER_CLIMB` / `LOW_OXYGEN_BEEP` / `REACTOR_ALARM`）+ 少量新增轻量化低语/敲壳音效 | 音源刻意偏移到玩家视野后方 4~10 格，逼人频繁回头 |
+| 2 | `phantom_flood` | 在玩家所在或相邻舱室叠加**虚拟水面盒子**（只渲染水面波纹与折射，不施加真实浮力与溺水伤害），水位在几秒内快速上涨后维持片刻，再悄然退去 | [ShipWaterRenderer.java](../src/main/java/com/opamb/barotrauma/client/ShipWaterRenderer.java) / [ShipWaterSnapshots.java](../src/main/java/com/opamb/barotrauma/client/ShipWaterSnapshots.java) 客户端叠层 | 玩家冲过去开排水泵会发现抽不掉，且队友走过“水里”毫无反应 |
+| 3 | `phantom_fire_smoke` | 在附近接线盒、反应堆或墙角刷出仅本机可见的浓烟与橙红电火花/假火光粒子 | [DeviceSmokeParticle.java](../src/main/java/com/opamb/barotrauma/client/DeviceSmokeParticle.java) + 原版火焰/火花粒子 | 无真实灼烧伤害；靠近到 2 格内或持续 5~10 秒后瞬间烟消云散 |
+| 4 | `phantom_sonar` | 打开声纳/导航终端时，在真实点云之上额外渲染 1~3 个缓慢逼近船体的“幽灵巨兽”回波群与局部噪点畸变 | [ClientSonarCache.java](../src/main/java/com/opamb/barotrauma/sonar/ClientSonarCache.java) / `SonarRenderer` 渲染阶段叠加 | 假目标只存于客户端渲染层，无法作为真实自动驾驶锁定目标，贴近船壳时凭空消失 |
 | 5 | `phantom_alarm` | 短暂触发 2~4 秒假反应堆熔毁警报声 + 屏幕顶部/边缘微弱红闪警告条 | `ModSounds.REACTOR_ALARM` + 客户端 HUD 叠层 | 切到反应堆面板查看温度一切正常 |
 | 6 | `peripheral_shadow` | **3D 招牌演出**：在玩家视野左右余光区（偏离准星 `38°–68°`、距离 `5–14` 格的可通行格）生成低透明度短暂残影；不画红色眼光或突发特写 | 独立客户端 `PeripheralShadowRenderer`（不生成服务端实体，零物理碰撞） | **转头即逝机制**：一旦玩家准星与黑影夹角 `< 18°` 持续超过 `0.15s`，黑影立刻以烟散/残影消退，或极低概率在视野外下个拐角再现 |
-| 7 | `phantom_breach` | 在附近船壳内壁叠画假裂纹贴花并喷射细微假水雾粒子，制造“船壳快碎了”的错觉 | [HullDamageRenderer.java](file:///d:/zcodeplayground/barotrauma-mc-mod/src/main/java/com/opamb/barotrauma/client/HullDamageRenderer.java) 裂纹渲染层叠加 | 焊枪对着空焊无耐久反馈；玩家离开视野后消失 |
-| 8 | `visual_and_whisper` | 柔和的脉动暗角、轻微镜头呼吸滚转（`≤ 0.65°`）与动作栏偶发“自我怀疑短句”（设备异常、记忆错位，不使用“别回头”或“还有别人”这类直白威胁） | `ViewportEvent` 镜头钩子 + 客户端 HUD + 与 [CthulhuGazeClient.java](file:///d:/zcodeplayground/barotrauma-mc-mod/src/main/java/com/opamb/barotrauma/client/CthulhuGazeClient.java) 互斥协同 | 绝不强抢 `PostChain`；若当前正在播放克苏鲁注视或倒地模糊，自动退让仅保留轻度镜头与幻听 |
+| 7 | `phantom_breach` | 在附近船壳内壁叠画假裂纹贴花并喷射细微假水雾粒子，制造“船壳快碎了”的错觉 | [HullDamageRenderer.java](../src/main/java/com/opamb/barotrauma/client/HullDamageRenderer.java) 裂纹渲染层叠加 | 焊枪对着空焊无耐久反馈；玩家离开视野后消失 |
+| 8 | `visual_and_whisper` | 柔和的脉动暗角、轻微镜头呼吸滚转（`≤ 0.65°`）与动作栏偶发“自我怀疑短句”（设备异常、记忆错位，不使用“别回头”或“还有别人”这类直白威胁） | `ViewportEvent` 镜头钩子 + 客户端 HUD + 与 [CthulhuGazeClient.java](../src/main/java/com/opamb/barotrauma/client/CthulhuGazeClient.java) 互斥协同 | 绝不强抢 `PostChain`；若当前正在播放克苏鲁注视或倒地模糊，自动退让仅保留轻度镜头与幻听 |
 
 ---
 
@@ -52,7 +52,7 @@
 ### 1. 入口与注册规范
 
 - **物品注册**：`ModItems.PSYCHOSIS_EDITOR`（注册名 `barotrauma:psychosis_editor`，16×16 专属像素图标：神经波形/裂纹大脑监视器风格）。
-- **创造模式页签**：**仅加入** `ModCreativeTabs.DEV`（[ModCreativeTabs.java](file:///d:/zcodeplayground/barotrauma-mc-mod/src/main/java/com/opamb/barotrauma/registry/ModCreativeTabs.java) 的「开发者工具」页签），与 `MEDICAL_DEBUGGER`、`BRIGHTNESS_DEBUGGER`、`CTHULHU_TRIGGER` 并列，不污染主页签。
+- **创造模式页签**：**仅加入** `ModCreativeTabs.DEV`（[ModCreativeTabs.java](../src/main/java/com/opamb/barotrauma/registry/ModCreativeTabs.java) 的「开发者工具」页签），与 `MEDICAL_DEBUGGER`、`BRIGHTNESS_DEBUGGER`、`CTHULHU_TRIGGER` 并列，不污染主页签。
 - **物品操作**：
   - **普通右键**：在 `level.isClientSide` 下经 `DistExecutor` 打开 `PsychosisEditorScreen`（严格避免服务端类加载）。
   - **Shift + 右键**：快捷切换「幻觉总开关（静音/恢复）」，便于实机对比与录屏。
@@ -62,7 +62,7 @@
 
 ### 2. 编辑器界面布局（`PsychosisEditorScreen extends ScaledScreen`）
 
-严格遵循 [docs/GUI_SCALING_CONVENTION.md](file:///d:/zcodeplayground/barotrauma-mc-mod/docs/GUI_SCALING_CONVENTION.md)，继承 `ScaledScreen`，基准设计尺寸为 **`580 × 350`**，基类统一完成 `0.30–1.50` 等比缩放与鼠标反算（兼容 3x/4x 高 GUI Scale）。
+严格遵循 [docs/GUI_SCALING_CONVENTION.md](GUI_SCALING_CONVENTION.md)，继承 `ScaledScreen`，基准设计尺寸为 **`580 × 350`**，基类统一完成 `0.30–1.50` 等比缩放与鼠标反算（兼容 3x/4x 高 GUI Scale）。
 
 ```text
 +----------------------------------------------------------------------------------+
@@ -92,12 +92,9 @@
 2. **参数实时生效与热调**：
    - 全局：`强度 (0–100)`、`锁定自衰`、`导演器频率倍率 (0.25× – 4.0×)`、`最大并发幻觉数 (1 – 6)`、`触发后自动关闭面板`。
    - 通道级：独立启用开关、触发权重、持续时长，以及关键个性参数（如假进水水位高度、假声纳目标数量、余光黑影消失视角阈值）。
-3. **内置 5 套一键情景预设**：
-   - `清空 / 恢复正常`（`0%`，立即清场所有活跃幻觉）
-   - `轻度疑神`（`28%`，主打背后假开门、假脚步、轻微耳鸣）
-   - `幽灵进水夜`（`60%`，强化假进水 + 假裂纹 + 假声纳回波）
-   - `深渊窥视`（`88%`，强化余光黑影 + 幻听字幕 + 视觉暗角色差）
-   - `全开压测`（`100%`，频率 `2.5×`、并发 `5`，专测性能与多效果叠加稳定性）
+3. **内置 10 套零撞车一键情景预设**（当前交付规格，分页每页 5 套；初版草案为 5 套、压测 `2.5×`，现已扩展为 10 套、详见第 7.1 节）：
+   - 第 1 页：`CLEAR`（`0%`，清场并恢复默认通道权重）、`SUSPICION`（`28%`，轻度疑神）、`INSTRUMENT_DRIFT`（`45%`，纯工业零灵异）、`ELECTRICAL_FAULT`（`50%`，电气疑云）、`SONAR_CONTACTS`（`58%`，声纳疑影）。
+   - 第 2 页：`GHOST_FLOOD`（`70%`，幽灵进水夜）、`CASCADE_DRILL`（`82%`，故障连锁）、`ABYSSAL_GAZE`（`88%`，深渊窥视）、`DECAY_CYCLE`（`88%→0%`，自然退潮演练）、`STRESS_TEST`（`100%`，频率 `3.5×`、并发 `5`、十通道全开）。
 4. **参数导出（开发便利）**：提供「复制当前配置 JSON」按钮到剪贴板，调出手感最佳的权重和曲线后可直接粘回代码默认常量。
 
 ---
@@ -125,8 +122,8 @@ flowchart LR
 ### 关键工程约束
 
 - **零破坏接入**：
-  - **M1 / M2 阶段（纯本地实验切片）**：所有幻觉与编辑器参数均为客户端本地调试状态（类似 `BrightnessDebuggerScreen` 模式），**不需要改动 `ModNetwork.PROTOCOL`（保持 `"73"`）**，也不会在存档写入脏数据。
-  - **M3 阶段（接入医疗病症与联机同步）**：在 `AfflictionType` 注册 `PSYCHOSIS` 并追加 `PsychosisEditorPacket` 到 `ModNetwork.register()` 末尾，协议号按规则升至 `"74"`，服务端统一校验 `isCreative() || hasPermissions(2)`。
+  - **M1 / M2 阶段（纯本地实验切片）**：所有幻觉与编辑器参数均为客户端本地调试状态（类似 `BrightnessDebuggerScreen` 模式），**不需要改动 `ModNetwork.PROTOCOL`（保持当前基线 `"79"`）**，也不会在存档写入脏数据。
+  - **M3 阶段（接入医疗病症与联机同步）**：在 `AfflictionType` 注册 `PSYCHOSIS` 并追加 `PsychosisEditorPacket` 到 `ModNetwork.register()` 末尾，协议号按 M3 实施时的当前基线递增（基于当前 `"79"` 起跳），服务端统一校验 `isCreative() || hasPermissions(2)`。
 - **生命周期与防泄漏（PR #117 审计红线）**：
   - `PsychosisClientState` 在 `ClientPlayerNetworkEvent.LoggingOut`、切换维度、客户端停服时必须调用 `clearAll()`，清空所有活跃幻觉实例、虚拟水盒与黑影缓存。
   - 活跃幻觉列表强制有界（硬上限 `≤ 8`），每 tick 过期即剔除，无常驻区块或实体强引用。
@@ -162,7 +159,7 @@ flowchart LR
 ### L1 自动化单测（纯逻辑，零 MC 渲染依赖）
 - `PsychosisDirectorTest`：验证激活阈值（`< 10%` 不自动触发）、强度分段解锁、并发上限钳位、频率倍率缩放与冷却递减、手动触发不受随机冷却阻塞。
 - `PeripheralShadowMathTest`：验证余光生成夹角区间（`38°–68°`）、准星直视判定（`< 18°`）与 `0.15s` 消散计时状态机。
-- `PsychosisPresetTest`：验证 5 套内置预设参数合法性、JSON 导出格式与重置默认完整性。
+- `PsychosisPresetTest`：验证 10 套内置预设参数合法性（含 `STRESS_TEST` 的 `3.5×` 频率与十通道全开）、JSON 导出格式与重置默认完整性。
 - `PsychosisPresentationTest`：验证五条幻听保持设备异常/记忆错位的自我怀疑方向，并固定中英文对应关系。
 
 ### 实机客户端验收
@@ -191,6 +188,6 @@ flowchart LR
 
 ### 7.2 后续演进路径（M3 → M4 → M5）
 
-- **M3（医疗病症正式并网，协议升至 74）**：按原作最新正式版（`1.15.34.1`）核对 `psychosis` / `psychosisresistance` / `haloperidol` 数值 → 注册 `AfflictionType.PSYCHOSIS` 与氟哌啶醇治疗链路（商店/诊所/配方）→ 补 `carriesPsychosisEditor` 创造豁免 → 支持真实病症驱动与服务端同步切换。
+- **M3（医疗病症正式并网，协议按实施时基线递增，当前基线 `"79"`）**：按原作最新正式版（`1.15.34.1`）核对 `psychosis` / `psychosisresistance` / `haloperidol` 数值 → 注册 `AfflictionType.PSYCHOSIS` 与氟哌啶醇治疗链路（商店/诊所/配方）→ 补 `carriesPsychosisEditor` 创造豁免 → 支持真实病症驱动与服务端同步切换。
 - **M4（生态触发源 × 短因果剧本）**：打通「观察者（Watcher）× `cthulhu_gaze`」联动触发源与通用 `PsychosisSources` 接口；导演器支持 2–3 步轻量因果剧本（如异响→假裂纹→假进水、电压跌落→机器假烟火→反应堆假高温）。
 - **M5（高阶联机心理博弈）**：假水密门开合错觉、医疗面板假病症（疑病症诱发资源误用）、联机假无线电/广播与舷窗外深海巨影掠过。

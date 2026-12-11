@@ -31,6 +31,34 @@ public final class ShipWaterBoxes {
     }
 
     /**
+     * 查找包含 {@code (x, y, z)} 且当前无真实积水（所有覆盖盒均干燥）的水盒起点偏移。
+     *
+     * <p>沿用与 {@link #dryAt} 一致的包含端点区间 {@code [min, max + 1)}，
+     * 避免逐列水盒（{@code minX == maxX}、{@code minZ == maxZ}）误拒方块中心；
+     * 若任意重叠盒已在淹没该点或底面已有真实积水，则直接返回 {@code -1}。</p>
+     */
+    public static int dryBoxIndex(float[] boxes, double x, double y, double z) {
+        if (boxes == null || boxes.length < 7 || !Boolean.TRUE.equals(dryAt(boxes, x, y, z))) {
+            return -1;
+        }
+        int matched = -1;
+        for (int i = 0; i + 6 < boxes.length; i += 7) {
+            if (x < boxes[i] || x >= boxes[i + 3] + 1.0D
+                    || y < boxes[i + 1] || y >= boxes[i + 4] + 1.0D
+                    || z < boxes[i + 2] || z >= boxes[i + 5] + 1.0D) {
+                continue;
+            }
+            if (!(boxes[i + 6] <= boxes[i + 1] + 0.15F)) {
+                return -1;
+            }
+            if (matched < 0) {
+                matched = i;
+            }
+        }
+        return matched;
+    }
+
+    /**
      * 玩家脚位置所在的水盒里，是否有 {@code height} 格的站立空间。
      *
      * @return {@code null}=脚不在任何水盒里（不在船里）；{@code true}=能站；

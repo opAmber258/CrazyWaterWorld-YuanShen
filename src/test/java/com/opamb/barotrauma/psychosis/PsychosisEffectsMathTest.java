@@ -36,7 +36,14 @@ class PsychosisEffectsMathTest {
 
         double tempLow = PsychosisEffectsMath.phantomReactorTempOffset(1.0F, 0.35, 10L, 0.0);
         double tempHigh = PsychosisEffectsMath.phantomReactorTempOffset(1.0F, 1.0, 10L, 0.0);
-        assertTrue(tempHigh > tempLow && tempLow >= 1400.0);
+        double tempJittered = PsychosisEffectsMath.phantomReactorTempOffset(1.0F, 0.75, 10L, 0.45);
+        double tempBase = PsychosisEffectsMath.phantomReactorTempOffset(1.0F, 0.75, 10L, 0.0);
+        assertTrue(tempHigh > tempLow && tempLow >= 18.0 && tempHigh <= 50.0,
+                "假反应堆温度偏移应贴合 0–100 面板量程: low=" + tempLow + ", high=" + tempHigh);
+        double normalReactorTemp = 50.0;
+        assertTrue(normalReactorTemp + tempLow > 70.0 && normalReactorTemp + tempHigh < 100.0,
+                "普通读数叠加偏移后应越过 70 临界热量且保留表条余量");
+        assertNotEquals(tempBase, tempJittered, "包络满载时仍应保留可见指针抖动");
 
         int depth = PsychosisEffectsMath.phantomDepthOffsetMeters(1.0F, 0.8, 17L);
         assertTrue(depth >= 300 && depth <= 650, "假深度漂移应明显推高深度感: " + depth);

@@ -91,6 +91,13 @@ class PsychosisDirectorTest {
         }
         assertEquals(6, director.activeCount());
         assertTrue(director.activeCount() <= PsychosisConfig.HARD_ACTIVE_CAP);
+
+        // 降低并发上限后再手动触发：必须一次清理掉全部超额旧效果，不得停留在 6/2 或 3/2
+        config.setMaxConcurrent(2);
+        var afterLower = director.triggerManual(PsychosisChannel.PHANTOM_ALARM).orElseThrow();
+        assertEquals(2, director.activeCount());
+        assertTrue(director.active().stream().anyMatch(effect -> effect.id() == afterLower.id()));
+
         director.clearActive();
         assertTrue(director.active().isEmpty());
     }
@@ -183,7 +190,7 @@ class PsychosisDirectorTest {
         PsychosisDirector director = new PsychosisDirector(config, new Random(41));
         director.primeAfterPreset();
         int primed = director.nextAutoTicks();
-        assertTrue(primed >= 15 && primed <= 70, "预设暖机应在 0.75–3.5 秒内给出第一发反馈: " + primed);
+        assertTrue(primed >= 40 && primed <= 70, "预设暖机应在 2.0–3.5 秒内给出第一发反馈: " + primed);
         boolean fired = false;
         for (int i = 0; i < 80; i++) {
             if (!director.tick().isEmpty()) {
@@ -193,5 +200,13 @@ class PsychosisDirectorTest {
         }
         assertTrue(fired, "暖机时间内应触发第一发幻觉");
         assertTrue(director.nextAutoTicks() >= 200, "首触发后应恢复自然留白节奏: " + director.nextAutoTicks());
+
+        // 高倍率预设（STRESS_TEST 3.5x）首发暖机同样必须遵守 2.0–3.5 秒（40–70 tick）下限
+        PsychosisPreset.STRESS_TEST.apply(config);
+        director.clearActive();
+        director.primeAfterPreset();
+        int stressPrimed = director.nextAutoTicks();
+        assertTrue(stressPrimed >= 40 && stressPrimed <= 70,
+                "STRESS_TEST 首发暖机不得低于 2 秒下限: " + stressPrimed);
     }
 }

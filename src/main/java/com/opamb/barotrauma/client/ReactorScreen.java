@@ -112,8 +112,8 @@ public class ReactorScreen extends ScaledContainerScreen<ReactorMenu> {
         double fission = Math.min(100.0D, data(ReactorMenu.DATA_FISSION) / 10.0D
                 + com.opamb.barotrauma.client.psychosis.PsychosisClient.phantomFissionOffset());
         double turbine = data(ReactorMenu.DATA_TURBINE) / 10.0D;
-        double temperature = data(ReactorMenu.DATA_TEMPERATURE) / 10.0D
-                + com.opamb.barotrauma.client.psychosis.PsychosisClient.phantomReactorTempOffset();
+        double temperature = Math.min(100.0D, data(ReactorMenu.DATA_TEMPERATURE) / 10.0D
+                + com.opamb.barotrauma.client.psychosis.PsychosisClient.phantomReactorTempOffset());
         double fuel = data(ReactorMenu.DATA_FUEL) / 10.0D;
         int load = data(ReactorMenu.DATA_LOAD);
         int output = data(ReactorMenu.DATA_OUTPUT);

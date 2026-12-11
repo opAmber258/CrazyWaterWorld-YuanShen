@@ -1118,7 +1118,7 @@
   "psychosis.auto_close": "Close on trigger",
   "psychosis.keep_open": "Stay on trigger",
   "psychosis.preset.clear": "Clear / Normal",
-  "psychosis.preset.clear.desc": "Clear · 0% | Stops all active hallucinations while keeping channel weights",
+  "psychosis.preset.clear.desc": "Clear · 0% | Stops all active hallucinations and restores default channel weights",
   "psychosis.preset.suspicion": "Suspicion",
   "psychosis.preset.suspicion.desc": "Suspicion · 28% | Rear door/hull sounds + mild telemetry blip + whisper",
   "psychosis.preset.instrument_drift": "Instrument Drift",
@@ -1177,5 +1177,6 @@
   "psychosis.whisper.pump": "Did the pump stop for a moment?",
   "psychosis.whisper.not_alone": "I could have sworn this room looked different.",
   "psychosis.no_breach_surface": "No nearby hull surface for a phantom breach",
+  "psychosis.no_dry_room": "No dry ship compartment here for a phantom flood",
   "psychosis.preset_page": "Presets %s / %s"
 }

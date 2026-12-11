@@ -67,4 +67,31 @@ class ShipWaterBoxesTest {
         assertTrue(Double.isNaN(ShipWaterBoxes.floorDistance(
                 THREE_HIGH, 5.0D, 0.0D, 5.0D)));
     }
+
+    @Test
+    @DisplayName("干舱匹配遵守包含端点 [min, max+1) 并拒绝已进水或重叠浸没盒")
+    void dryBoxIndexMatchesInclusiveColumnAndRejectsFlooded() {
+        float[] singleDryColumn = {10, 60, 20, 10, 62, 20, 60};
+        assertEquals(0, ShipWaterBoxes.dryBoxIndex(singleDryColumn, 10.5D, 61.6D, 20.5D),
+                "逐列干水盒的方块中心 (10.5, 61.6, 20.5) 应命中");
+        assertEquals(-1, ShipWaterBoxes.dryBoxIndex(singleDryColumn, 11.0D, 61.6D, 20.5D),
+                "上界 maxX + 1.0 不属于本盒");
+        assertEquals(-1, ShipWaterBoxes.dryBoxIndex(singleDryColumn, 9.99D, 61.6D, 20.5D),
+                "下界 minX 外不属于本盒");
+
+        float[] submergedColumn = {10, 60, 20, 10, 62, 20, 62.2F};
+        assertEquals(-1, ShipWaterBoxes.dryBoxIndex(submergedColumn, 10.5D, 61.6D, 20.5D),
+                "水面高于眼睛的已进水盒不得通过干舱门控");
+
+        float[] partialFloodColumn = {10, 60, 20, 10, 62, 20, 61.0F};
+        assertEquals(-1, ShipWaterBoxes.dryBoxIndex(partialFloodColumn, 10.5D, 61.6D, 20.5D),
+                "舱底已有真实积水的盒不得当作干舱");
+
+        float[] overlappingFlooded = {
+                10, 60, 20, 10, 62, 20, 60.0F,
+                10, 60, 20, 10, 62, 20, 62.0F
+        };
+        assertEquals(-1, ShipWaterBoxes.dryBoxIndex(overlappingFlooded, 10.5D, 61.6D, 20.5D),
+                "重叠盒中存在真实水面时不得通过干舱门控");
+    }
 }

@@ -1118,7 +1118,7 @@
   "psychosis.auto_close": "触发后收起",
   "psychosis.keep_open": "触发后停留",
   "psychosis.preset.clear": "清空 / 恢复",
-  "psychosis.preset.clear.desc": "清空 · 0%｜停止全部活跃幻觉，保留通道默认权重",
+  "psychosis.preset.clear.desc": "清空 · 0%｜停止全部活跃幻觉，并恢复默认通道权重",
   "psychosis.preset.suspicion": "轻度疑神",
   "psychosis.preset.suspicion.desc": "轻度疑神 · 28%｜背后舱门/水压异响 + 偶发低氧微跳 + 轻独白",
   "psychosis.preset.instrument_drift": "仪表疑云",
@@ -1177,5 +1177,6 @@
   "psychosis.whisper.pump": "泵刚才是不是停了一下？",
   "psychosis.whisper.not_alone": "我记得这里刚才明明不是这样的。",
   "psychosis.no_breach_surface": "准星或附近没有可叠加假裂纹的船壳",
+  "psychosis.no_dry_room": "当前位置不在干燥船舱内，无法触发假进水",
   "psychosis.preset_page": "预设 %s / %s"
 }

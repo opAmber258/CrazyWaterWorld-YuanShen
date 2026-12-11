@@ -52,14 +52,14 @@ public final class PsychosisEffectsMath {
         return (float) Math.max(0.0, Math.min(0.90, shape * clampedDepth));
     }
 
-    /** 反应堆假温度漂移（°C）：足够把正常反应堆推入临界热量红灯区。 */
+    /** 反应堆假温度漂移（面板 0–100 量程）：足以把正常 45–55 读数推过 70 点亮临界热量，同时保留表条可见抖动。 */
     public static double phantomReactorTempOffset(float envelope, double severity, long seed, double seconds) {
         if (envelope <= 0.0F || severity <= 0.0) {
             return 0.0;
         }
         double sev = clampUnit(severity);
-        double jitter = 0.86 + 0.14 * Math.sin(seconds * 5.2 + (seed & 63L));
-        return (1600.0 + 1800.0 * sev) * envelope * jitter;
+        double jitter = 0.84 + 0.16 * Math.sin(seconds * 5.2 + (seed & 63L));
+        return (20.0 + 24.0 * sev) * envelope * jitter;
     }
 
     /** 反应堆裂变速率假指针抖动（百分比点）。 */

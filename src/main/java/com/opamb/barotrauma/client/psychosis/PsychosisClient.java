@@ -1,8 +1,10 @@
 package com.opamb.barotrauma.client.psychosis;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.client.ShipWaterRenderer;
 import com.opamb.barotrauma.client.SonarScreen;
 import com.opamb.barotrauma.client.TurretClient;
+import com.opamb.barotrauma.network.ShipWaterStatePacket;
 import com.opamb.barotrauma.psychosis.PeripheralShadowMath;
 import com.opamb.barotrauma.psychosis.PsychosisChannel;
 import com.opamb.barotrauma.psychosis.PsychosisConfig;
@@ -39,8 +41,6 @@ import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import org.joml.Matrix4d;
-import org.joml.Vector3d;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -68,7 +68,6 @@ public final class PsychosisClient {
     private static final double SONAR_PING_TICKS = 28.0;
 
     private static ResourceLocation lastDimension;
-    private static RoomSnapshot lastObservedRoom;
     private static PsychosisPreset activePreset = PsychosisPreset.CLEAR;
 
     private PsychosisClient() {
@@ -83,13 +82,38 @@ public final class PsychosisClient {
     }
 
     public static boolean trigger(PsychosisChannel channel) {
+        if (!CONFIG.masterEnabled()) {
+            return false;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        ClientLevel level = mc.level;
+        if (player == null || level == null) {
+            return false;
+        }
+        // 先验证并解析必要锚点，确认能绑定后再提交到导演器替换旧效果，避免绑定失败却误删已有幻觉。
+        BlockPos preResolvedBreach = null;
+        RoomSnapshot preResolvedFlood = null;
+        if (channel == PsychosisChannel.PHANTOM_BREACH) {
+            preResolvedBreach = findBreachAnchor(level, player);
+            if (preResolvedBreach == null) {
+                player.displayClientMessage(Component.translatable("psychosis.no_breach_surface"), true);
+                return false;
+            }
+        } else if (channel == PsychosisChannel.PHANTOM_FLOOD) {
+            preResolvedFlood = resolveFloodRoom(level, player, true);
+            if (preResolvedFlood == null) {
+                player.displayClientMessage(Component.translatable("psychosis.no_dry_room"), true);
+                return false;
+            }
+        }
+
         var started = DIRECTOR.triggerManual(channel);
         if (started.isEmpty()) {
             return false;
         }
         ActiveEffectAccess.removeOldestDataIfNeeded();
-        bind(started.get(), true);
-        return true;
+        return bind(started.get(), true, preResolvedBreach, preResolvedFlood);
     }
 
     public static PsychosisPreset activePreset() {
@@ -143,7 +167,6 @@ public final class PsychosisClient {
         CONFIG.resetDefaults();
         activePreset = PsychosisPreset.CLEAR;
         lastDimension = null;
-        lastObservedRoom = null;
     }
 
     public static boolean hasActive(PsychosisChannel channel) {
@@ -237,7 +260,6 @@ public final class PsychosisClient {
         ResourceLocation dimension = mc.level.dimension().location();
         if (!dimension.equals(lastDimension)) {
             clearActive();
-            lastObservedRoom = null;
             lastDimension = dimension;
         }
         if (mc.isPaused()) {
@@ -258,7 +280,7 @@ public final class PsychosisClient {
             return true;
         });
         for (var effect : started) {
-            bind(effect, false);
+            bind(effect, false, null, null);
         }
         for (var effect : DIRECTOR.active()) {
             tickEffect(mc, player, effect);
@@ -268,9 +290,8 @@ public final class PsychosisClient {
     private static boolean isContextEligible(Minecraft mc, LocalPlayer player, PsychosisChannel channel) {
         return switch (channel) {
             case PHANTOM_SONAR -> mc.screen instanceof SonarScreen;
-            case PHANTOM_FLOOD -> lastObservedRoom != null
-                    && mc.level != null
-                    && mc.level.getGameTime() - lastObservedRoom.observedAtTick() <= 40L;
+            case PHANTOM_FLOOD -> mc.level != null
+                    && ShipWaterRenderer.findDryRoomAt(mc.level, player.getEyePosition()) != null;
             case PHANTOM_BREACH -> mc.level != null && findBreachAnchor(mc.level, player) != null;
             default -> true;
         };
@@ -358,56 +379,24 @@ public final class PsychosisClient {
 
     /**
      * 将虚拟水盒只追加到本帧的渲染输入；原始网络数组干湿判据完全不动。
-     * 触发后将假水永久锚定到当时所在船只的固定舱室，避免玩家走动时“随身瞬移”或跨船重绘。
+     * 舱室快照已在触发瞬间按玩家当前位置核对并锁定，后续渲染只消费该快照，不再重新选舱或随玩家瞬移。
      */
-    public static float[] withPhantomWater(long shipId, float[] realBoxes, Matrix4d toCamera, long gameTime) {
-        Vector3d localEye = null;
-        try {
-            localEye = new Matrix4d(toCamera).invert().transformPosition(new Vector3d());
-            if (!Double.isFinite(localEye.x) || !Double.isFinite(localEye.y) || !Double.isFinite(localEye.z)) {
-                localEye = null;
-            }
-        } catch (RuntimeException ignored) {
-            localEye = null;
-        }
-        RoomSnapshot matchedRoom = localEye == null ? null : matchDryRoom(shipId, realBoxes, localEye, gameTime);
-        if (matchedRoom != null) {
-            lastObservedRoom = matchedRoom;
-        }
-
+    public static float[] withPhantomWater(long shipId, float[] realBoxes) {
         var flood = newest(PsychosisChannel.PHANTOM_FLOOD);
         if (flood == null) {
             return realBoxes;
         }
         EffectData data = EFFECTS.get(flood.id());
-        if (data == null) {
+        if (data == null || data.floodRoom == null || data.floodRoom.shipId() != shipId) {
             return realBoxes;
-        }
-        // 首次进入渲染时一次性锁定锚定舱室（后续整段生命周期不再跟随玩家移动）。
-        if (data.floodRoom == null) {
-            if (matchedRoom != null) {
-                data.floodRoom = matchedRoom;
-            } else if (lastObservedRoom != null && gameTime - lastObservedRoom.observedAtTick() <= 40L
-                    && lastObservedRoom.shipId() == shipId) {
-                data.floodRoom = lastObservedRoom;
-            } else if (data.manual && localEye != null && realBoxes.length == 0) {
-                // 仅在手动测试且不在船内时，才在触发原地锚定一小块固定演示水面（仍不随玩家移动）。
-                double minX = Math.floor(localEye.x) - 1.5;
-                double minZ = Math.floor(localEye.z) - 1.5;
-                double minY = Math.floor(localEye.y - 1.6);
-                data.floodRoom = new RoomSnapshot(shipId, minX, minY, minZ,
-                        minX + 3.0, minY + 3.0, minZ + 3.0, gameTime);
-            }
         }
         RoomSnapshot room = data.floodRoom;
-        if (room == null || room.shipId() != shipId) {
-            return realBoxes;
-        }
 
         float parameter = (float) CONFIG.channel(PsychosisChannel.PHANTOM_FLOOD).parameter();
         float rise = Math.min(1.0F, flood.progress() * 2.8F);
         float recede = Math.min(1.0F, flood.remainingTicks() / 35.0F);
-        float maxHeight = (float) Math.min(room.maxY() - room.minY() - 0.1,
+        double ceilingHeight = Math.max(0.25, room.maxY() + 1.0 - room.minY() - 0.15);
+        float maxHeight = (float) Math.min(ceilingHeight,
                 CONFIG.channel(PsychosisChannel.PHANTOM_FLOOD).floodHeight());
         float surface = (float) (room.minY() + Math.max(0.08F, maxHeight * rise * recede));
         surface += (float) (Math.sin(flood.progress() * 22.0F) * 0.015F * parameter);
@@ -424,16 +413,21 @@ public final class PsychosisClient {
         return expanded;
     }
 
-    private static RoomSnapshot matchDryRoom(long shipId, float[] realBoxes, Vector3d localEye, long gameTime) {
-        for (int i = 0; i + 6 < realBoxes.length; i += 7) {
-            if (localEye.x >= realBoxes[i] - 0.05 && localEye.x <= realBoxes[i + 3] + 0.05
-                    && localEye.z >= realBoxes[i + 2] - 0.05 && localEye.z <= realBoxes[i + 5] + 0.05
-                    && localEye.y >= realBoxes[i + 1] - 0.5 && localEye.y <= realBoxes[i + 4] + 2.0) {
-                return new RoomSnapshot(shipId,
-                        realBoxes[i], realBoxes[i + 1], realBoxes[i + 2],
-                        realBoxes[i + 3], realBoxes[i + 4], realBoxes[i + 5],
-                        gameTime);
-            }
+    private static RoomSnapshot resolveFloodRoom(ClientLevel level, LocalPlayer player, boolean manual) {
+        ShipWaterRenderer.DryRoom dryRoom = ShipWaterRenderer.findDryRoomAt(level, player.getEyePosition());
+        if (dryRoom != null) {
+            return new RoomSnapshot(dryRoom.shipId(),
+                    dryRoom.minX(), dryRoom.minY(), dryRoom.minZ(),
+                    dryRoom.maxX(), dryRoom.maxY(), dryRoom.maxZ());
+        }
+        if (manual && ShipWaterRenderer.canUseEmptyFloodDemo(level, player.position())) {
+            Vec3 pos = player.position();
+            double minX = Math.floor(pos.x) - 1.0;
+            double minZ = Math.floor(pos.z) - 1.0;
+            double minY = Math.floor(pos.y);
+            return new RoomSnapshot(ShipWaterStatePacket.empty().shipId(),
+                    minX, minY, minZ,
+                    minX + 2.0, minY + 2.0, minZ + 2.0);
         }
         return null;
     }
@@ -516,13 +510,17 @@ public final class PsychosisClient {
     }
 
     public static List<PhantomBreach> phantomBreaches() {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null) {
+            return List.of();
+        }
         List<PhantomBreach> out = new ArrayList<>(2);
         for (var effect : DIRECTOR.active()) {
             if (effect.channel() != PsychosisChannel.PHANTOM_BREACH) {
                 continue;
             }
             EffectData data = EFFECTS.get(effect.id());
-            if (data != null && data.anchor != null) {
+            if (data != null && data.anchor != null && isBreachSurface(level, data.anchor)) {
                 out.add(new PhantomBreach(data.anchor,
                         4 + Math.min(5, (int) (effect.progress() * 6.0F))));
             }
@@ -544,14 +542,15 @@ public final class PsychosisClient {
         return out;
     }
 
-    private static void bind(PsychosisDirector.ActiveHallucination effect, boolean manual) {
+    private static boolean bind(PsychosisDirector.ActiveHallucination effect, boolean manual,
+                                BlockPos preResolvedBreach, RoomSnapshot preResolvedFlood) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null) {
             DIRECTOR.cancel(effect.id());
-            return;
+            return false;
         }
-        EffectData data = new EffectData(effect.seed(), manual);
+        EffectData data = new EffectData(effect.seed());
         data.anchor = player.blockPosition();
         switch (effect.channel()) {
             case PHANTOM_AUDIO -> bindAudio(mc, player, effect, data);
@@ -564,6 +563,14 @@ public final class PsychosisClient {
                             SoundSource.PLAYERS, 0.22F, 0.98F, data);
                 }
             }
+            case PHANTOM_FLOOD -> {
+                data.floodRoom = preResolvedFlood != null
+                        ? preResolvedFlood
+                        : resolveFloodRoom(mc.level, player, manual);
+                if (data.floodRoom == null) {
+                    DIRECTOR.cancel(effect.id());
+                }
+            }
             case PHANTOM_ALARM -> bindAlarm(mc, player, data);
             case PHANTOM_FIRE_SMOKE -> data.anchor = findFireAnchor(mc.level, player);
             case PERIPHERAL_SHADOW -> {
@@ -573,7 +580,9 @@ public final class PsychosisClient {
                 }
             }
             case PHANTOM_BREACH -> {
-                data.anchor = findBreachAnchor(mc.level, player);
+                data.anchor = preResolvedBreach != null
+                        ? preResolvedBreach
+                        : findBreachAnchor(mc.level, player);
                 if (data.anchor == null) {
                     DIRECTOR.cancel(effect.id());
                     if (manual) {
@@ -586,7 +595,10 @@ public final class PsychosisClient {
         }
         if (DIRECTOR.active().stream().anyMatch(active -> active.id() == effect.id())) {
             EFFECTS.put(effect.id(), data);
+            return true;
         }
+        data.stopSounds(mc);
+        return false;
     }
 
     /** 10% 轻度阶段专用：仅播放微妙的舱门/铁梯/低氧/船壳金属呻吟与水压异响，不再混入反应堆熔毁警报。 */
@@ -716,6 +728,10 @@ public final class PsychosisClient {
     }
 
     private static void tickBreach(Minecraft mc, PsychosisDirector.ActiveHallucination effect, EffectData data) {
+        if (mc.level == null || data.anchor == null || !isBreachSurface(mc.level, data.anchor)) {
+            cancel(effect.id());
+            return;
+        }
         if (effect.remainingTicks() % 4 != 0) {
             return;
         }
@@ -925,7 +941,7 @@ public final class PsychosisClient {
     }
 
     private static boolean isBreachSurface(ClientLevel level, BlockPos pos) {
-        return ModShipBlocks.isShipBlock(level.getBlockState(pos));
+        return ModShipBlocks.isRepairableHull(level.getBlockState(pos));
     }
 
     private static BlockPos toShipAwareBlockPos(ClientLevel level, Vec3 worldPoint) {
@@ -975,20 +991,18 @@ public final class PsychosisClient {
     }
 
     private record RoomSnapshot(long shipId, double minX, double minY, double minZ,
-                                double maxX, double maxY, double maxZ, long observedAtTick) {
+                                double maxX, double maxY, double maxZ) {
     }
 
     private static final class EffectData {
         private final Random random;
-        private final boolean manual;
         private final List<SoundInstance> sounds = new ArrayList<>(1);
         private BlockPos anchor;
         private RoomSnapshot floodRoom;
         private int lookTicks;
 
-        private EffectData(long seed, boolean manual) {
+        private EffectData(long seed) {
             this.random = new Random(seed);
-            this.manual = manual;
         }
 
         private void stopSounds(Minecraft mc) {
