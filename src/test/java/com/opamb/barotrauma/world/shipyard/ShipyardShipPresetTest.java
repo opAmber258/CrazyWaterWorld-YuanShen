@@ -107,4 +107,59 @@ class ShipyardShipPresetTest {
                         ShipyardShipPreset.minimal(), true);
         assertEquals(1, forced.fuelRodsLoaded(), "覆盖模式应按 minimal 预设刷新为 1 根燃料棒");
     }
+
+    @Test
+    void autoWiringNeverCreatesCycleWithExistingDownstreamJunctionBox() {
+        // R(0,2,0) 无上级，A(5,2,0) 已手工连向 B(6,2,0)，B(6,2,0) 无上级；
+        // 补线后必须保留 A->B 并让 B 连向已连通根的 R，不得生成 B->A 环路。
+        CompoundTag tag = new CompoundTag();
+        ListTag size = new ListTag();
+        size.add(net.minecraft.nbt.IntTag.valueOf(10));
+        size.add(net.minecraft.nbt.IntTag.valueOf(6));
+        size.add(net.minecraft.nbt.IntTag.valueOf(6));
+        tag.put("size", size);
+
+        ListTag palette = new ListTag();
+        CompoundTag jbEntry = new CompoundTag();
+        jbEntry.putString("Name", "barotrauma:junction_box");
+        palette.add(jbEntry);
+        tag.put("palette", palette);
+
+        BlockPos origin = new BlockPos(0, 64, 0);
+        BlockPos posR = new BlockPos(0, 2, 0);
+        BlockPos posA = new BlockPos(5, 2, 0);
+        BlockPos posB = new BlockPos(6, 2, 0);
+
+        ListTag blocks = new ListTag();
+        blocks.add(makeBlockTag(posR, 0, null));
+        CompoundTag nbtA = new CompoundTag();
+        nbtA.putString("id", "barotrauma:junction_box");
+        nbtA.putLong("PowerBox", origin.offset(posB).asLong());
+        blocks.add(makeBlockTag(posA, 0, nbtA));
+        blocks.add(makeBlockTag(posB, 0, null));
+        tag.put("blocks", blocks);
+
+        ShipyardShipPresetService.applyToStructureTag(tag, origin, ShipyardShipPreset.minimal(), false);
+
+        Map<BlockPos, ShipyardBlueprintVerifier.ParsedCell> grid = ShipyardBlueprintVerifier.parseGrid(tag);
+        BlockPos parentA = BlockPos.of(grid.get(posA).nbt().getLong("PowerBox")).subtract(origin);
+        BlockPos parentB = BlockPos.of(grid.get(posB).nbt().getLong("PowerBox")).subtract(origin);
+        assertEquals(posB, parentA, "已有手工连线 A->B 必须保留");
+        assertEquals(posR, parentB, "B 必须连向已确认连通根节点的 R，不得反向连向 A 成环");
+        assertFalse(grid.get(posR).nbt().contains("PowerBox", Tag.TAG_LONG), "主根 R 不应生成上级指针");
+    }
+
+    private static CompoundTag makeBlockTag(BlockPos pos, int state, CompoundTag nbt) {
+        CompoundTag b = new CompoundTag();
+        ListTag p = new ListTag();
+        p.add(net.minecraft.nbt.IntTag.valueOf(pos.getX()));
+        p.add(net.minecraft.nbt.IntTag.valueOf(pos.getY()));
+        p.add(net.minecraft.nbt.IntTag.valueOf(pos.getZ()));
+        b.put("pos", p);
+        b.putInt("state", state);
+        if (nbt != null) {
+            b.put("nbt", nbt);
+        }
+        return b;
+    }
 }

@@ -155,6 +155,22 @@ public class SupercapacitorBlockEntity extends BlockEntity
         return WEAPON_MAX_OUTPUT_KW;
     }
 
+    /** 服务端预设应用接口：同时更新方块实体与模拟中的权威储能值，避免下一 tick 被模拟旧值覆盖。 */
+    public void setPresetCharge(ServerLevel level, double targetKwm) {
+        this.chargeKwm = Mth.clamp(targetKwm, 0.0D, CAPACITY_KWM);
+        ShipState ship = resolveShip(level, worldPosition);
+        BlockPos cell = assemblyPos(worldPosition);
+        if (ship != null && ship.tracksHullBlock(cell)) {
+            boolean connected = this.boundBox != null && ship.tracksHullBlock(this.boundBox)
+                    && ship.simulation().boxConnected(this.boundBox);
+            ship.simulation().reportStorage(cell, this.chargeKwm, CAPACITY_KWM,
+                    0.0D, connected ? this.rechargeKw : 0.0D,
+                    this.boundBox, this.condition, EFFICIENCY);
+        }
+        syncChargeLevel(level, worldPosition, getBlockState());
+        setChanged();
+    }
+
     @Override
     public void consumeWeaponCharge(ServerLevel level, double amount) {
         chargeKwm = Math.max(0, chargeKwm - amount);

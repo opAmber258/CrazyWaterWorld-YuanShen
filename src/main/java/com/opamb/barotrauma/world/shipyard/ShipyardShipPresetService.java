@@ -27,8 +27,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -175,49 +177,95 @@ public final class ShipyardShipPresetService {
         int cratesStocked = 0;
         int cabinetsStocked = 0;
 
-        // 1) 自动补齐缺失的接线盒级联与用电器连线（不覆盖已有手工连线）
+        // 1) 自动补齐缺失的接线盒级联与用电器连线（仅选已确认连通根节点的上级，避免成环；用空间桶索引限控耗时）
+        final int maxAutoWires = 4096;
+        SpatialPosIndex jbIndex = new SpatialPosIndex();
         if (preset.autoWireMissingPower() && !junctionBoxes.isEmpty()) {
-            Set<BlockPos> rooted = new HashSet<>();
-            // 已有上级指针的接线盒或第 0 个接线盒作为主根
-            BlockEntry primaryJb = junctionBoxes.get(0);
+            Set<BlockPos> allJbSet = new HashSet<>(junctionBoxes.size() * 2);
+            Map<BlockPos, BlockPos> existingParent = new HashMap<>(junctionBoxes.size() * 2);
+            Map<BlockPos, List<BlockPos>> childrenByParent = new HashMap<>();
             for (BlockEntry jb : junctionBoxes) {
+                allJbSet.add(jb.pos);
                 CompoundTag nbt = ensureNbt(jb.blockTag, "barotrauma:junction_box");
                 if (!nbt.contains("Condition", Tag.TAG_DOUBLE)) {
                     nbt.putDouble("Condition", 100.0D);
                 }
                 if (nbt.contains("PowerBox", Tag.TAG_LONG)) {
-                    rooted.add(jb.pos);
+                    BlockPos raw = BlockPos.of(nbt.getLong("PowerBox"));
+                    BlockPos localParent = raw.subtract(origin);
+                    existingParent.put(jb.pos, localParent);
+                    childrenByParent.computeIfAbsent(localParent, ignored -> new ArrayList<>()).add(jb.pos);
                 }
             }
-            rooted.add(primaryJb.pos);
+
+            Set<BlockPos> rooted = new HashSet<>(junctionBoxes.size() * 2);
+            SpatialPosIndex rootedIndex = new SpatialPosIndex();
+            Deque<BlockPos> propagate = new ArrayDeque<>();
+
+            // 指向接线盒集合外部（例如直连反应堆）的节点天然已连通根
+            for (Map.Entry<BlockPos, BlockPos> pe : existingParent.entrySet()) {
+                if (!allJbSet.contains(pe.getValue()) && rooted.add(pe.getKey())) {
+                    rootedIndex.add(pe.getKey());
+                    propagate.add(pe.getKey());
+                }
+            }
+            // 若无外部根，选首个无上级指针的接线盒为主根（回退第 0 个）
+            BlockEntry primaryJb = null;
             for (BlockEntry jb : junctionBoxes) {
-                if (jb == primaryJb) {
+                if (!existingParent.containsKey(jb.pos)) {
+                    primaryJb = jb;
+                    break;
+                }
+            }
+            if (primaryJb == null) {
+                primaryJb = junctionBoxes.get(0);
+            }
+            if (rooted.isEmpty() && rooted.add(primaryJb.pos)) {
+                rootedIndex.add(primaryJb.pos);
+                propagate.add(primaryJb.pos);
+            }
+            propagateRooted(propagate, childrenByParent, rooted, rootedIndex);
+
+            for (BlockEntry jb : junctionBoxes) {
+                if (powerLinksAdded >= maxAutoWires) {
+                    break;
+                }
+                if (rooted.contains(jb.pos) || existingParent.containsKey(jb.pos)) {
                     continue;
                 }
                 CompoundTag nbt = ensureNbt(jb.blockTag, "barotrauma:junction_box");
-                if (!nbt.contains("PowerBox", Tag.TAG_LONG)) {
-                    BlockPos upstream = nearestPos(jb.pos, rooted);
-                    if (upstream != null) {
-                        nbt.putLong("PowerBox", origin.offset(upstream).asLong());
-                        rooted.add(jb.pos);
-                        powerLinksAdded++;
+                BlockPos upstream = rootedIndex.nearest(jb.pos);
+                if (upstream != null) {
+                    nbt.putLong("PowerBox", origin.offset(upstream).asLong());
+                    powerLinksAdded++;
+                    if (rooted.add(jb.pos)) {
+                        rootedIndex.add(jb.pos);
+                        propagate.add(jb.pos);
+                        propagateRooted(propagate, childrenByParent, rooted, rootedIndex);
                     }
                 }
             }
+            for (BlockPos r : rooted) {
+                jbIndex.add(r);
+            }
         }
-
-        List<BlockPos> jbPositions = junctionBoxes.stream().map(e -> e.pos).toList();
+        if (jbIndex.isEmpty()) {
+            for (BlockEntry jb : junctionBoxes) {
+                jbIndex.add(jb.pos);
+            }
+        }
 
         // 2) 逐设备应用燃料、供电、电量、泵、照明、装填与容器预设
         for (BlockEntry e : entries) {
             String id = e.id;
             Map<String, String> props = e.props;
 
-            // 自动补齐主控用电器 PowerBox
-            if (preset.autoWireMissingPower() && !jbPositions.isEmpty() && isMasterPowerDevice(id, props)) {
+            // 自动补齐主控用电器 PowerBox（优先接入已连通根节点的接线盒，并受单次预算上限保护）
+            if (preset.autoWireMissingPower() && !jbIndex.isEmpty()
+                    && powerLinksAdded < maxAutoWires && isMasterPowerDevice(id, props)) {
                 CompoundTag nbt = ensureNbt(e.blockTag, beIdFor(id));
                 if (!nbt.contains("PowerBox", Tag.TAG_LONG)) {
-                    BlockPos nearest = nearestPos(e.pos, jbPositions);
+                    BlockPos nearest = jbIndex.nearest(e.pos);
                     if (nearest != null) {
                         nbt.putLong("PowerBox", origin.offset(nearest).asLong());
                         powerLinksAdded++;
@@ -488,10 +536,20 @@ public final class ShipyardShipPresetService {
                 }
             }
             if (b.contains("nbt", Tag.TAG_COMPOUND)) {
+                CompoundTag beTag = b.getCompound("nbt");
                 BlockEntity be = level.getBlockEntity(worldPos);
                 if (be != null) {
-                    be.load(b.getCompound("nbt"));
-                    be.setChanged();
+                    be.load(beTag);
+                    // 储能设备由 ShipSimulation 持有权威电量：通过服务端接口同步写入模拟，避免下一 tick 被旧值覆盖。
+                    if (be instanceof com.opamb.barotrauma.blockentity.BatteryBlockEntity bat
+                            && beTag.contains("ChargeKwm", Tag.TAG_DOUBLE)) {
+                        bat.setPresetCharge(level, beTag.getDouble("ChargeKwm"));
+                    } else if (be instanceof com.opamb.barotrauma.blockentity.SupercapacitorBlockEntity cap
+                            && beTag.contains("ChargeKwm", Tag.TAG_DOUBLE)) {
+                        cap.setPresetCharge(level, beTag.getDouble("ChargeKwm"));
+                    } else {
+                        be.setChanged();
+                    }
                     level.sendBlockUpdated(worldPos, level.getBlockState(worldPos),
                             level.getBlockState(worldPos), Block.UPDATE_CLIENTS);
                 }
@@ -817,6 +875,112 @@ public final class ShipyardShipPresetService {
             sb.append('|').append(e.getKey()).append('=').append(e.getValue());
         }
         return sb.toString();
+    }
+
+    private static void propagateRooted(Deque<BlockPos> queue,
+                                        Map<BlockPos, List<BlockPos>> childrenByParent,
+                                        Set<BlockPos> rooted,
+                                        SpatialPosIndex rootedIndex) {
+        while (!queue.isEmpty()) {
+            BlockPos cur = queue.poll();
+            List<BlockPos> children = childrenByParent.get(cur);
+            if (children == null) {
+                continue;
+            }
+            for (BlockPos child : children) {
+                if (rooted.add(child)) {
+                    rootedIndex.add(child);
+                    queue.add(child);
+                }
+            }
+        }
+    }
+
+    /** 8×8×8 网格空间桶索引：避免大规模蓝图补线退化为 O(N×M) 全表距离扫描。 */
+    private static final class SpatialPosIndex {
+        private static final int SHIFT = 3; // cell size = 8
+        private static final int CELL = 1 << SHIFT;
+        private final Map<Long, List<BlockPos>> buckets = new HashMap<>();
+        private int minCx = Integer.MAX_VALUE, maxCx = Integer.MIN_VALUE;
+        private int minCy = Integer.MAX_VALUE, maxCy = Integer.MIN_VALUE;
+        private int minCz = Integer.MAX_VALUE, maxCz = Integer.MIN_VALUE;
+        private int count;
+
+        void add(BlockPos pos) {
+            int cx = pos.getX() >> SHIFT;
+            int cy = pos.getY() >> SHIFT;
+            int cz = pos.getZ() >> SHIFT;
+            buckets.computeIfAbsent(packCell(cx, cy, cz), ignored -> new ArrayList<>(4)).add(pos);
+            if (cx < minCx) minCx = cx;
+            if (cx > maxCx) maxCx = cx;
+            if (cy < minCy) minCy = cy;
+            if (cy > maxCy) maxCy = cy;
+            if (cz < minCz) minCz = cz;
+            if (cz > maxCz) maxCz = cz;
+            count++;
+        }
+
+        boolean isEmpty() {
+            return count == 0;
+        }
+
+        BlockPos nearest(BlockPos from) {
+            if (count == 0) {
+                return null;
+            }
+            int fx = from.getX() >> SHIFT;
+            int fy = from.getY() >> SHIFT;
+            int fz = from.getZ() >> SHIFT;
+            int maxSpan = Math.max(
+                    Math.max(Math.abs(fx - minCx), Math.abs(maxCx - fx)),
+                    Math.max(
+                            Math.max(Math.abs(fy - minCy), Math.abs(maxCy - fy)),
+                            Math.max(Math.abs(fz - minCz), Math.abs(maxCz - fz))));
+            BlockPos best = null;
+            double bestDistSq = Double.MAX_VALUE;
+            int stopRing = maxSpan;
+            for (int r = 0; r <= stopRing; r++) {
+                int x0 = Math.max(minCx, fx - r);
+                int x1 = Math.min(maxCx, fx + r);
+                int y0 = Math.max(minCy, fy - r);
+                int y1 = Math.min(maxCy, fy + r);
+                int z0 = Math.max(minCz, fz - r);
+                int z1 = Math.min(maxCz, fz + r);
+                for (int cx = x0; cx <= x1; cx++) {
+                    for (int cy = y0; cy <= y1; cy++) {
+                        for (int cz = z0; cz <= z1; cz++) {
+                            if (r > 0 && Math.abs(cx - fx) < r && Math.abs(cy - fy) < r && Math.abs(cz - fz) < r) {
+                                continue;
+                            }
+                            List<BlockPos> list = buckets.get(packCell(cx, cy, cz));
+                            if (list == null) {
+                                continue;
+                            }
+                            for (BlockPos p : list) {
+                                double d = p.distSqr(from);
+                                if (d < bestDistSq) {
+                                    bestDistSq = d;
+                                    best = p;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (best != null) {
+                    int maxNeededRing = (int) Math.ceil(Math.sqrt(bestDistSq) / CELL) + 1;
+                    if (maxNeededRing < stopRing) {
+                        stopRing = maxNeededRing;
+                    }
+                }
+            }
+            return best;
+        }
+
+        private static long packCell(int cx, int cy, int cz) {
+            return (((long) cx & 0x1FFFFFL) << 42)
+                    | (((long) cy & 0x1FFFFFL) << 21)
+                    | ((long) cz & 0x1FFFFFL);
+        }
     }
 
     private static int parseIntSafe(String s, int fallback) {

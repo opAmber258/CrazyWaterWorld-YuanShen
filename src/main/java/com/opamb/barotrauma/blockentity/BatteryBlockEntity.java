@@ -278,6 +278,19 @@ public class BatteryBlockEntity extends BlockEntity
         return dugongStock ? 650.0D : MAX_OUTPUT_KW;
     }
 
+    /** 服务端预设应用接口：同时更新方块实体与模拟中的权威储能值，避免下一 tick 被模拟旧值覆盖。 */
+    public void setPresetCharge(ServerLevel level, double targetKwm) {
+        this.chargeKwm = Mth.clamp(targetKwm, 0.0D, capacityKwm());
+        ShipState ship = resolveShip(level, worldPosition);
+        BlockPos cell = assemblyPos(worldPosition);
+        if (ship != null && ship.tracksHullBlock(cell)) {
+            ship.simulation().reportStorage(cell, this.chargeKwm, capacityKwm(),
+                    weaponMaxOutputKw(), this.rechargeKw, this.boundBox, this.condition);
+        }
+        syncChargeLevel(level, worldPosition, getBlockState());
+        setChanged();
+    }
+
     @Override
     public void consumeWeaponCharge(ServerLevel level, double amount) {
         chargeKwm = Math.max(0, chargeKwm - amount);

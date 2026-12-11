@@ -156,7 +156,10 @@ public final class ShipyardBlueprintVerifier {
     }
 
     public static Report verify(String id, String name, ShipyardBlueprintDsl dsl, BlockPos walkStart) {
-        CompoundTag tag = dsl.toTag();
+        return verify(id, name, dsl, dsl.toTag(), walkStart);
+    }
+
+    public static Report verify(String id, String name, ShipyardBlueprintDsl dsl, CompoundTag tag, BlockPos walkStart) {
         Map<BlockPos, ParsedCell> grid = parseGrid(tag);
         List<String> violations = new ArrayList<>();
 
@@ -661,12 +664,20 @@ public final class ShipyardBlueprintVerifier {
 
     private static boolean isClimbable(Map<BlockPos, ParsedCell> grid, BlockPos pos) {
         ParsedCell c = grid.get(pos);
-        return c != null && ("barotrauma:iron_ladder".equals(c.id()) || "barotrauma:hatch_ladder".equals(c.id()));
+        return c != null && ("barotrauma:iron_ladder".equals(c.id()) || isHatchLadderMiddle(c));
     }
 
     private static boolean isHatchLadder(Map<BlockPos, ParsedCell> grid, BlockPos pos) {
-        ParsedCell c = grid.get(pos);
-        return c != null && "barotrauma:hatch_ladder".equals(c.id());
+        return isHatchLadderMiddle(grid.get(pos));
+    }
+
+    /** 对齐 HatchLadderBlock：仅 part=middle（或缺省默认中片）允许攀爬与跨舱口转移，left/right 侧片不可攀爬。 */
+    private static boolean isHatchLadderMiddle(ParsedCell c) {
+        if (c == null || !"barotrauma:hatch_ladder".equals(c.id())) {
+            return false;
+        }
+        String part = c.props().get("part");
+        return part == null || "middle".equals(part);
     }
 
     private static List<String> findUnreachableDevices(Map<BlockPos, ParsedCell> grid, Set<BlockPos> walkable) {
@@ -709,11 +720,11 @@ public final class ShipyardBlueprintVerifier {
                                                 Map<BlockPos, ParsedCell> grid,
                                                 int originY) {
         int reactors = 0, oxygens = 0, engines = 0, pumps = 0, ballasts = 0, sonars = 0;
-        List<BlockPos> reactorPositions = new ArrayList<>();
+        Map<BlockPos, Double> reactorConditions = new LinkedHashMap<>();
         Map<BlockPos, BlockPos> boxParents = new LinkedHashMap<>();
         Map<BlockPos, BlockPos> consumerBoxes = new LinkedHashMap<>();
         Map<BlockPos, Double> consumerLoads = new LinkedHashMap<>();
-        List<BlockPos> oxygenGenPositions = new ArrayList<>();
+        Map<BlockPos, Double> oxygenGenConditions = new LinkedHashMap<>();
         Map<BlockPos, Integer> ventCompartments = new LinkedHashMap<>();
 
         Map<BlockPos, Integer> cellToComp = new HashMap<>();
@@ -735,15 +746,17 @@ public final class ShipyardBlueprintVerifier {
                 BlockPos raw = BlockPos.of(c.nbt().getLong("PowerBox"));
                 boxLocal = new BlockPos(raw.getX(), raw.getY() - originY, raw.getZ());
             }
+            double condition = c.nbt().contains("Condition", Tag.TAG_DOUBLE)
+                    ? c.nbt().getDouble("Condition") : 100.0D;
             switch (id) {
                 case "barotrauma:reactor" -> {
                     reactors++;
-                    reactorPositions.add(pos);
+                    reactorConditions.put(pos, condition);
                 }
                 case "barotrauma:junction_box" -> boxParents.put(pos, boxLocal);
                 case "barotrauma:oxygen_generator" -> {
                     oxygens++;
-                    oxygenGenPositions.add(pos);
+                    oxygenGenConditions.put(pos, condition);
                     consumerBoxes.put(pos, boxLocal);
                     consumerLoads.put(pos, 500.0D);
                 }
@@ -799,20 +812,36 @@ public final class ShipyardBlueprintVerifier {
         ShipSimulation sim = new ShipSimulation(geom,
                 new MachineCount(reactors, oxygens, engines, pumps, ballasts, 1, sonars));
 
+        // 从低于 95% 门槛的 94.5% 初始含氧起步，验证制氧机 + 通风口真实产氧恢复而非初始满氧
+        Map<BlockPos, Double> lowOxygenSeed = new HashMap<>();
+        for (ShipGeometry.Compartment comp : geom.compartments()) {
+            for (BlockPos cell : comp.cells()) {
+                lowOxygenSeed.put(cell, 94.5D);
+            }
+        }
+        sim.seedOxygenByCell(lowOxygenSeed, geom);
+
         // 跑 100 tick（5 秒）稳态供电与维生仿真
         for (int t = 0; t < 100; t++) {
             for (Map.Entry<BlockPos, BlockPos> jb : boxParents.entrySet()) {
                 sim.reportJunctionBox(jb.getKey(), 100.0D, jb.getValue());
             }
-            for (BlockPos rPos : reactorPositions) {
-                sim.reportReactor(rPos, 0.0D, 3500.0D, 3500.0D, 3000.0D, false, false);
+            for (Map.Entry<BlockPos, Double> rEntry : reactorConditions.entrySet()) {
+                boolean healthy = rEntry.getValue() > 0.0D;
+                double maxKw = healthy ? 3500.0D : 0.0D;
+                double temp = healthy ? 3000.0D : 0.0D;
+                sim.reportReactor(rEntry.getKey(), 0.0D, maxKw, maxKw, temp, false, false);
             }
             for (Map.Entry<BlockPos, BlockPos> cb : consumerBoxes.entrySet()) {
                 double kw = consumerLoads.getOrDefault(cb.getKey(), 50.0D);
                 sim.reportConsumer(cb.getKey(), kw, 0.5D, cb.getValue());
             }
-            for (BlockPos o2Pos : oxygenGenPositions) {
-                sim.reportOxygenSource(o2Pos, 400.0D);
+            for (Map.Entry<BlockPos, Double> o2Entry : oxygenGenConditions.entrySet()) {
+                boolean healthy = o2Entry.getValue() > 0.0D;
+                boolean powered = t == 0 || sim.consumerVoltage(o2Entry.getKey()) >= 0.5D;
+                if (healthy && powered) {
+                    sim.reportOxygenSource(o2Entry.getKey(), 400.0D);
+                }
             }
             for (Map.Entry<BlockPos, Integer> vent : ventCompartments.entrySet()) {
                 sim.reportVent(vent.getKey(), vent.getValue(), true);

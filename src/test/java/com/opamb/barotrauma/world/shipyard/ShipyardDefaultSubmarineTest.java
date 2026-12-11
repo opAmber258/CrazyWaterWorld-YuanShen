@@ -155,4 +155,49 @@ class ShipyardDefaultSubmarineTest {
         ShipyardStructureIO.migrateLegacyPalette(tag);
         assertEquals("barotrauma:sonar", tag.getList("palette", Tag.TAG_COMPOUND).getCompound(0).getString("Name"));
     }
+
+    @Test
+    void verifierRejectsDamagedReactorAndMissingOxygenGenerator() {
+        ShipyardBlueprintDsl dsl = ShipyardDefaultSubmarineBuilder.buildBlueprint();
+
+        // 负例 1：把反应堆 Condition 改为 0，仿真不得再上报 3500 kW 额定出力
+        CompoundTag brokenReactorTag = dsl.toTag();
+        ListTag blocks1 = brokenReactorTag.getList("blocks", Tag.TAG_COMPOUND);
+        boolean patchedReactor = false;
+        for (int i = 0; i < blocks1.size(); i++) {
+            CompoundTag b = blocks1.getCompound(i);
+            if (b.contains("nbt", Tag.TAG_COMPOUND)
+                    && "barotrauma:reactor".equals(b.getCompound("nbt").getString("id"))) {
+                b.getCompound("nbt").putDouble("Condition", 0.0D);
+                patchedReactor = true;
+            }
+        }
+        assertTrue(patchedReactor);
+        ShipyardBlueprintVerifier.Report brokenReactorReport = ShipyardBlueprintVerifier.verify(
+                ShipyardDefaultSubmarineBuilder.ID, ShipyardDefaultSubmarineBuilder.NAME,
+                dsl, brokenReactorTag, ShipyardDefaultSubmarineBuilder.WALK_START);
+        assertFalse(brokenReactorReport.passed(), "损坏反应堆（Condition=0）必须验收失败");
+        assertTrue(brokenReactorReport.simVoltage() < 0.95D,
+                () -> "损坏反应堆应上报零出力导致电压不足，实际=" + brokenReactorReport.simVoltage());
+
+        // 负例 2：移除唯一制氧机，低氧起步后应无法恢复到 95% 门槛
+        CompoundTag noOxygenTag = dsl.toTag();
+        ListTag blocks2 = noOxygenTag.getList("blocks", Tag.TAG_COMPOUND);
+        int removedO2 = 0;
+        for (int i = blocks2.size() - 1; i >= 0; i--) {
+            CompoundTag b = blocks2.getCompound(i);
+            if (b.contains("nbt", Tag.TAG_COMPOUND)
+                    && "barotrauma:oxygen_generator".equals(b.getCompound("nbt").getString("id"))) {
+                blocks2.remove(i);
+                removedO2++;
+            }
+        }
+        assertEquals(1, removedO2);
+        ShipyardBlueprintVerifier.Report noO2Report = ShipyardBlueprintVerifier.verify(
+                ShipyardDefaultSubmarineBuilder.ID, ShipyardDefaultSubmarineBuilder.NAME,
+                dsl, noOxygenTag, ShipyardDefaultSubmarineBuilder.WALK_START);
+        assertFalse(noO2Report.passed(), "缺少制氧机时维生验收必须失败");
+        assertTrue(noO2Report.minCompartmentOxygenPct() < 95.0D,
+                () -> "无制氧机时最低含氧量不应通过 95% 门槛，实际=" + noO2Report.minCompartmentOxygenPct());
+    }
 }

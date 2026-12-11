@@ -31,14 +31,16 @@ public final class ShipyardBuiltins {
         if (ensured) {
             return;
         }
-        ensured = true;
-        installDefaultFlagship();
-        installOne("sample_scout_minnow", "侦察艇 · 鲦鱼", "侦察", 13, 6, 7);
-        installOne("sample_cargo_mule", "货运艇 · 骡子", "货运", 19, 7, 9);
-        installOne("sample_gunboat_orca", "炮艇 · 虎鲸", "战斗", 23, 8, 9);
+        boolean allOk = installDefaultFlagship();
+        allOk &= installOne("sample_scout_minnow", "侦察艇 · 鲦鱼", "侦察", 13, 6, 7);
+        allOk &= installOne("sample_cargo_mule", "货运艇 · 骡子", "货运", 19, 7, 9);
+        allOk &= installOne("sample_gunboat_orca", "炮艇 · 虎鲸", "战斗", 23, 8, 9);
+        if (allOk) {
+            ensured = true;
+        }
     }
 
-    private static void installDefaultFlagship() {
+    private static boolean installDefaultFlagship() {
         String id = ShipyardDefaultSubmarineBuilder.ID;
         Path dir = ShipLibrary.directory(id);
         Path structureFile = dir.resolve(ShipLibrary.STRUCTURE_FILE);
@@ -47,7 +49,7 @@ public final class ShipyardBuiltins {
         if (Files.isRegularFile(structureFile) && Files.isRegularFile(metaFile)
                 && Files.isRegularFile(presetFile)
                 && isUpToDateBuiltin(structureFile)) {
-            return;
+            return true;
         }
         try {
             Files.createDirectories(dir);
@@ -55,11 +57,9 @@ public final class ShipyardBuiltins {
             nbt.putInt("BaroBuiltinVersion", BUILTIN_VERSION);
             ShipyardShipPreset preset = ShipyardShipPreset.tritonCruiser();
             ShipyardShipPresetService.applyToStructureTag(nbt, null, preset, false);
-            Path tmp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
-            NbtIo.writeCompressed(nbt, tmp.toFile());
-            ShipLibrary.moveReplace(tmp, structureFile);
-            ShipyardShipPreset.writeToDir(dir, preset);
-
+            if (!ShipyardShipPreset.writeToDir(dir, preset)) {
+                return false;
+            }
             int blocks = nbt.getList("blocks", 10).size();
             ShipLibrary.Entry entry = new ShipLibrary.Entry(
                     id,
@@ -71,8 +71,18 @@ public final class ShipyardBuiltins {
                     ShipyardDefaultSubmarineBuilder.deviceSummary(),
                     System.currentTimeMillis() + 10_000L,
                     dir, "", "系统默认", true, ShipyardDefaultSubmarineBuilder.TAG, true, -1, "");
-            ShipLibrary.writeMeta(dir, entry);
+            if (!ShipLibrary.writeMeta(dir, entry)) {
+                return false;
+            }
+            // 结构文件（含新版本号）最后落盘：仅当预设与元数据均提交成功后才升级版本号，失败时下次可重试。
+            Path tmp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
+            NbtIo.writeCompressed(nbt, tmp.toFile());
+            ShipLibrary.moveReplace(tmp, structureFile);
+            return Files.isRegularFile(structureFile)
+                    && Files.isRegularFile(metaFile)
+                    && Files.isRegularFile(presetFile);
         } catch (IOException | RuntimeException ignored) {
+            return false;
         }
     }
 
@@ -80,7 +90,7 @@ public final class ShipyardBuiltins {
         ensured = false;
     }
 
-    private static void installOne(String id, String name, String tag, int sx, int sy, int sz) {
+    private static boolean installOne(String id, String name, String tag, int sx, int sy, int sz) {
         Path dir = ShipLibrary.directory(id);
         Path structureFile = dir.resolve(ShipLibrary.STRUCTURE_FILE);
         Path metaFile = dir.resolve(ShipLibrary.META_FILE);
@@ -88,7 +98,7 @@ public final class ShipyardBuiltins {
         if (Files.isRegularFile(structureFile) && Files.isRegularFile(metaFile)
                 && Files.isRegularFile(presetFile)
                 && isUpToDateBuiltin(structureFile)) {
-            return;
+            return true;
         }
         try {
             Files.createDirectories(dir);
@@ -103,17 +113,24 @@ public final class ShipyardBuiltins {
             devices.put("bulkhead_door", 1);
             ShipyardShipPreset preset = ShipyardShipPreset.defaultForShip(id, tag, devices);
             ShipyardShipPresetService.applyToStructureTag(nbt, null, preset, false);
-            Path tmp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
-            NbtIo.writeCompressed(nbt, tmp.toFile());
-            ShipLibrary.moveReplace(tmp, structureFile);
-            ShipyardShipPreset.writeToDir(dir, preset);
-
+            if (!ShipyardShipPreset.writeToDir(dir, preset)) {
+                return false;
+            }
             int blocks = nbt.getList("blocks", 10).size();
             ShipLibrary.Entry entry = new ShipLibrary.Entry(
                     id, name, sx, sy, sz, blocks, devices,
                     System.currentTimeMillis(), dir, "", "系统模板", true, tag, true, -1, "");
-            ShipLibrary.writeMeta(dir, entry);
-        } catch (IOException ignored) {
+            if (!ShipLibrary.writeMeta(dir, entry)) {
+                return false;
+            }
+            Path tmp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
+            NbtIo.writeCompressed(nbt, tmp.toFile());
+            ShipLibrary.moveReplace(tmp, structureFile);
+            return Files.isRegularFile(structureFile)
+                    && Files.isRegularFile(metaFile)
+                    && Files.isRegularFile(presetFile);
+        } catch (IOException | RuntimeException ignored) {
+            return false;
         }
     }
 
