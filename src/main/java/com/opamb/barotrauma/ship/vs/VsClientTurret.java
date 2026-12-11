@@ -4,6 +4,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4d;
 import org.joml.Matrix4dc;
 import org.joml.Vector3d;
 import org.valkyrienskies.core.api.ships.ClientShip;
@@ -25,6 +26,38 @@ public final class VsClientTurret {
             return new Vec3(world.x, world.y, world.z);
         }
         return point;
+    }
+
+    /** 船坞坐标 → 当前世界坐标的只读矩阵；固定方块船返回单位矩阵。 */
+    public static Matrix4d shipToWorld(ClientLevel level, BlockPos pos) {
+        Matrix4d result = new Matrix4d();
+        if (!VsSupport.available()) return result;
+        ClientShip ship = VSGameUtilsKt.getLoadedShipManagingPos(level, pos);
+        if (ship != null) {
+            result.set(ship.getRenderTransform().getShipToWorld());
+        }
+        return result;
+    }
+
+    /** 若世界坐标落在一艘已加载物理船的活跃区块内，返回其船坞局部坐标；否则返回 null。 */
+    public static Vec3 worldToShip(ClientLevel level, Vec3 worldPoint) {
+        if (!VsSupport.available()) return null;
+        var ships = VSGameUtilsKt.getShipObjectWorld(level);
+        if (ships == null) return null;
+        for (ClientShip ship : ships.getLoadedShips()) {
+            var transform = ship.getRenderTransform();
+            if (transform.getPositionInWorld().distanceSquared(worldPoint.x, worldPoint.y, worldPoint.z) > 160.0 * 160.0) {
+                continue;
+            }
+            var local = transform.getWorldToShip().transformPosition(
+                    new Vector3d(worldPoint.x, worldPoint.y, worldPoint.z));
+            int cx = Math.floorDiv((int) Math.floor(local.x), 16);
+            int cz = Math.floorDiv((int) Math.floor(local.z), 16);
+            if (ship.getActiveChunksSet().contains(cx, cz)) {
+                return new Vec3(local.x, local.y, local.z);
+            }
+        }
+        return null;
     }
 
     public static Vec3 directionToWorld(ClientLevel level, BlockPos pos, Vec3 direction) {

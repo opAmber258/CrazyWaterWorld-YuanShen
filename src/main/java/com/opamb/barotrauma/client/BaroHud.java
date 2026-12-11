@@ -117,7 +117,9 @@ public final class BaroHud {
 
         ClientMedicalCache.Snapshot snapshot =
                 ClientMedicalCache.snapshot(minecraft.player.getUUID());
-        float vitality = snapshot == null ? 100f : snapshot.vitality();
+        float realVitality = snapshot == null ? 100f : snapshot.vitality();
+        float phantomDrop = com.opamb.barotrauma.client.psychosis.PsychosisClient.phantomVitalityDrop();
+        float vitality = phantomDrop > 0f ? Math.max(8f, realVitality - phantomDrop) : realVitality;
 
         float delta = frameDelta();
         updateAnimation(vitality, delta);
@@ -271,10 +273,18 @@ public final class BaroHud {
     private static void drawStatusIcons(GuiGraphics graphics, Minecraft minecraft,
                                         ClientMedicalCache.Snapshot snapshot,
                                         int width, int height, float s) {
-        if (snapshot == null) {
+        String phantomId = com.opamb.barotrauma.client.psychosis.PsychosisClient.phantomStatusId();
+        if (snapshot == null && phantomId == null) {
             return;
         }
-        List<Status> statuses = collectStatuses(snapshot);
+        List<Status> statuses = snapshot == null ? new ArrayList<>() : new ArrayList<>(collectStatuses(snapshot));
+        if (phantomId != null) {
+            Status phantom = describe(phantomId);
+            boolean exists = statuses.stream().anyMatch(st -> st.label().equals(phantom.label()));
+            if (!exists) {
+                statuses.add(0, phantom);
+            }
+        }
         if (statuses.isEmpty()) {
             return;
         }

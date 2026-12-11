@@ -416,6 +416,14 @@ public final class ShipWaterRenderer {
     private static WaterStats drawWater(RenderLevelStageEvent event, ClientLevel level,
                                         ShipWaterStatePacket data, float[] boxes, float dt,
                                         float seconds, ClientShip ship, Vec3 cameraPos) {
+        WaterPlacement placement = waterPlacement(data, ship == null ? null : ship.getRenderTransform(), cameraPos);
+        Matrix4d toCamera = placement.toCamera();
+        BlockPos packetToShipyard = placement.offset();
+        // 只扩展本帧渲染数组。dryAt/氧气/移动仍读取原始 ShipWaterStatePacket。
+        if (RENDER_WATER) {
+            boxes = com.opamb.barotrauma.client.psychosis.PsychosisClient.withPhantomWater(
+                    data.shipId(), boxes, toCamera, level.getGameTime());
+        }
         if (boxes.length < BOX_STRIDE) {
             boolean sea = UnderwaterEffects.isOpenOcean(level, cameraPos);
             var ocean = sea || ShipWaterMaterial.hasSeaDoors()
@@ -424,9 +432,6 @@ public final class ShipWaterRenderer {
                     : new ShipWaterMaterial.Result(0, 0, false);
             return new WaterStats(0, 0, 0, ocean.refracted(), false, sea);
         }
-        WaterPlacement placement = waterPlacement(data, ship == null ? null : ship.getRenderTransform(), cameraPos);
-        Matrix4d toCamera = placement.toCamera();
-        BlockPos packetToShipyard = placement.offset();
 
         float[] renderBoxes = withOpenBreaches(level, packetToShipyard, boxes, data.breaches());
         float[] sideFlows = sideFlowsAtOpenings(level, packetToShipyard, data.sideFlows());

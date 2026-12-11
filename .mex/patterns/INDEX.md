@@ -32,6 +32,7 @@ Lookup table for all pattern files in this directory. Check here before starting
 | [deliver-model-asset.md](deliver-model-asset.md) | Delivering a Bedrock-format model asset that ships a geo.json (prop / item / creature / GeckoLib block) — Java `java_block` models use blockbench-modeling.md |
 | [developer-tools.md](developer-tools.md) | Adding a creative-tab debug item, its screen, or a server-validated edit packet |
 | [original-fidelity.md](original-fidelity.md) | Restoring a gameplay rule from the original Barotrauma: pinning the reference version, reading original data/source, listing differences from the mod's player entry point, three-tier acceptance, or deciding whether a deviation needs approval |
+| [psychosis.md](psychosis.md) | Tuning the Psychosis Editor, local hallucination director, eight client-only effects, or their lifecycle/render seams |
 | [publish.md](publish.md) | Publishing changes (走流程 / `/publish`): art-only checks → direct main push; code/shared tools/policies → MEX bookkeeping and PR |
 | [run-tests.md](run-tests.md) | Building and running the L1/L2/L3 verification layers |
 | [ship-fluid-field.md](ship-fluid-field.md) | Changing in-ship flooding, water boxes, pump auto thresholds, or diagnosing dry-room-as-ocean / water-inside-walls / pump flapping |

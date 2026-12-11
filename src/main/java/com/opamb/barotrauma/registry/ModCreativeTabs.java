@@ -137,6 +137,8 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.CPU_6700X3D.get());
                         // 克苏鲁的注视：只有一个触发器，预设与弱/中/强档位在面板里选
                         output.accept(ModItems.CTHULHU_TRIGGER.get());
+                        // 精神病编辑器：仅本机幻觉与导演调参，不接入真实病症。
+                        output.accept(ModItems.PSYCHOSIS_EDITOR.get());
 // 舰载炮塔原型：右键进入炮塔视角
                         output.accept(ModItems.TURRET.get());
                         // 自由瞄准炮塔原型：拖动准心引导视角

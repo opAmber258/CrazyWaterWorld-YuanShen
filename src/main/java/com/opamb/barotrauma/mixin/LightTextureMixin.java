@@ -1,15 +1,19 @@
 package com.opamb.barotrauma.mixin;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.opamb.barotrauma.client.DeepBrightnessDebug;
 import com.opamb.barotrauma.client.FlashlightRenderer;
 import com.opamb.barotrauma.client.VanillaLightingClient;
+import com.opamb.barotrauma.client.psychosis.PsychosisClient;
 import com.opamb.barotrauma.world.ModDimensions;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.dimension.DimensionType;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Constant;
@@ -27,6 +31,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(LightTexture.class)
 public class LightTextureMixin {
+
+    @Shadow @Final private NativeImage lightPixels;
 
     // Keep a neutral material sample of roughly 14/255 in a dark compartment.
     @Unique private static final float CABIN_AMBIENT_MIX = 0.074F;
@@ -47,6 +53,34 @@ public class LightTextureMixin {
         float materialFloor = Mth.lerp(FlashlightRenderer.cabinLight(mc, mc.gameRenderer.getMainCamera()),
                 oceanFloor, CABIN_AMBIENT_MIX);
         this.barotrauma$frameMaterialFloor = Math.max(materialFloor, DeepBrightnessDebug.ambientMix());
+    }
+
+    /**
+     * 精神错乱「假灯光电压跌落」：在最终光图上传前对 16×16 像素做轻微冷色压暗与镇流器频闪。
+     * 仅客户端本地生效，不改服务端方块光、不占 PostChain，支持全维度（深海/试航/主世界）。
+     */
+    @Inject(method = "updateLightTexture",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/client/renderer/texture/DynamicTexture;upload()V"))
+    private void barotrauma$applyPsychosisBrownout(float partialTicks, CallbackInfo ci) {
+        float dim = PsychosisClient.brownoutDimFactor();
+        if (dim <= 0.001F || this.lightPixels == null) {
+            return;
+        }
+        float keep = Math.max(0.08F, 1.0F - dim);
+        float keepR = keep * 0.90F;
+        float keepG = keep * 0.95F;
+        float keepB = Math.min(1.0F, keep * 1.06F);
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                int abgr = this.lightPixels.getPixelRGBA(x, y);
+                int a = (abgr >>> 24) & 0xFF;
+                int b = Math.max(6, Math.min(255, Math.round(((abgr >>> 16) & 0xFF) * keepB)));
+                int g = Math.max(5, Math.min(255, Math.round(((abgr >>> 8) & 0xFF) * keepG)));
+                int r = Math.max(5, Math.min(255, Math.round((abgr & 0xFF) * keepR)));
+                this.lightPixels.setPixelRGBA(x, y, (a << 24) | (b << 16) | (g << 8) | r);
+            }
+        }
     }
 
     @ModifyConstant(method = "updateLightTexture",

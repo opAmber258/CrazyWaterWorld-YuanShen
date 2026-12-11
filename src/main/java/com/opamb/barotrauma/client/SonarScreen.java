@@ -367,7 +367,9 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
         int hx = ClientSonarCache.headingX();
         int hz = ClientSonarCache.headingZ();
         String heading = hx == 0 && hz == 0 ? "—" : String.format("%03d°", bearingDegrees(hx, hz));
-        instrument(graphics, 47, y, "深度", ClientSonarCache.depth() + " m");
+        int shownDepth = ClientSonarCache.depth()
+                + com.opamb.barotrauma.client.psychosis.PsychosisClient.phantomDepthOffsetMeters();
+        instrument(graphics, 47, y, "深度", shownDepth + " m");
         instrument(graphics, 121, y, "航速", String.format(java.util.Locale.ROOT, "%.1f km/h",
                 ClientSonarCache.speedTenths() / 10.0D));
         instrument(graphics, 195, y, "垂速", String.format(java.util.Locale.ROOT, "%+.1f km/h",
@@ -410,6 +412,9 @@ public class SonarScreen extends ScaledContainerScreen<SonarMenu> {
             double camera = camDistanceOf(viewRange);
             drawWavefront(graphics, cx, cy, view, viewRange);
             scope.drawEchoes(graphics, cx, cy, camera, view, sonarTime, renderDelta, zoom);
+            // 精神病假回波只进入本屏绘制，不写 ClientSonarCache，也不能被点成导航目标。
+            com.opamb.barotrauma.client.psychosis.PsychosisClient.renderPhantomSonar(
+                    graphics, cx, cy, FIELD_R, sonarTime);
             drawHullOutline(graphics, cx, cy, frame, view, camera);
             drawWaypoint(graphics, cx, cy, view, camera, viewRange);
             drawBeaconObjective(graphics, cx, cy, view, camera, viewRange);
