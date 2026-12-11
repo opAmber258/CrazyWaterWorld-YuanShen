@@ -1692,6 +1692,8 @@ public final class ShipyardEditorScreen extends ScaledScreen {
 
         g.fill(x0 + 12, y0 + 12, x0 + 15, y0 + 24, 0xFF55D98C);
         g.drawString(font, "船厂完整性与潜艇预算报告", x0 + 20, y0 + 14, t.text, false);
+        drawChip(g, mx, my, x0 + w - 368, y0 + 10, 84, 18, "应用出厂预设", false, 0xFF55D98C);
+        drawChip(g, mx, my, x0 + w - 278, y0 + 10, 84, 18, "捕获本船预设", false, t.accent);
         drawChip(g, mx, my, x0 + w - 188, y0 + 10, 86, 18,
                 ShipyardClient.floodPreviewEnabled() ? "✓ 模拟进水中" : "模拟进水预览",
                 ShipyardClient.floodPreviewEnabled(), t.cyan);
@@ -2688,6 +2690,18 @@ public final class ShipyardEditorScreen extends ScaledScreen {
         int x0 = edgeLeft() + 6;
         int y0 = contentTop();
         int w = screenDesignW() - 12;
+        if (inBox(mx, my, x0 + w - 368, y0 + 10, 84, 18)) {
+            if (minecraft != null && minecraft.player != null && minecraft.player.connection != null) {
+                minecraft.player.connection.sendCommand("barotrauma shipyard preset apply");
+            }
+            return true;
+        }
+        if (inBox(mx, my, x0 + w - 278, y0 + 10, 84, 18)) {
+            if (minecraft != null && minecraft.player != null && minecraft.player.connection != null) {
+                minecraft.player.connection.sendCommand("barotrauma shipyard preset capture");
+            }
+            return true;
+        }
         if (inBox(mx, my, x0 + w - 188, y0 + 10, 86, 18)) {
             ShipyardClient.toggleFloodPreview();
             workspaceTab = WorkspaceTab.BUILD;

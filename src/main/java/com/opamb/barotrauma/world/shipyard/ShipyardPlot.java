@@ -124,7 +124,8 @@ public final class ShipyardPlot {
             }
         }
 
-        // 清理旧工程残留的训练人偶/炮台交互盒/掉落物实体
+        // 清理旧工程残留的训练人偶/炮台交互盒/掉落物实体与孤儿 VS2 物理船
+        ShipyardManager.purgeStrayPhysicsShips(level);
         net.minecraft.world.phys.AABB plotBox = new net.minecraft.world.phys.AABB(
                 clearMinX - 2, clearMinY - 2, clearMinZ - 2,
                 clearMaxX + 3, clearMaxY + 3, clearMaxZ + 3);

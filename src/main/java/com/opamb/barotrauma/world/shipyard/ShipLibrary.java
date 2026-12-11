@@ -118,6 +118,10 @@ public final class ShipLibrary {
         return directory(id).resolve(STRUCTURE_FILE);
     }
 
+    public static Path presetPath(String id) {
+        return directory(id).resolve(ShipyardShipPreset.FILE_NAME);
+    }
+
     public static Entry readMeta(Path dir) {
         Path meta = dir.resolve(META_FILE);
         if (!Files.isRegularFile(meta)) {

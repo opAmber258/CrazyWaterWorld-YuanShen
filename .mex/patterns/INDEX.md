@@ -25,6 +25,7 @@ Lookup table for all pattern files in this directory. Check here before starting
 |---------|----------|
 | [add-ship-block.md](add-ship-block.md) | Adding a new submarine hull block, including registration, resources, and `isShipBlock` coverage |
 | [blockbench-modeling.md](blockbench-modeling.md) | Building a `java_block`-format Java block model in Blockbench, or debugging one (purple-black textures, UV out of 0–16, item icon rendering as a block projection) — not for Bedrock geo.json assets |
+| [build-submarine.md](build-submarine.md) | Designing, iterating, visually inspecting, or verifying built-in / procedural submarines via the semantic shipyard DSL, verifier, and multi-view blueprint renderer |
 | [cthulhu-post-processing.md](cthulhu-post-processing.md) | Adding or tuning a Cthulhu-gaze visual preset, its shader mode, effect icon, or fade behavior |
 | [debug-hull-damage.md](debug-hull-damage.md) | Diagnosing missing hull durability, damage bars, welding, or “block won’t break” |
 | [debug-ship-water.md](debug-ship-water.md) | Diagnosing dry ships, missing flooding, or missing water visuals |

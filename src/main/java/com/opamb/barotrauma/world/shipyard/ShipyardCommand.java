@@ -91,6 +91,18 @@ public final class ShipyardCommand {
                                                     StringArgumentType.getString(ctx, "id"),
                                                     player.blockPosition().offset(0, -1, 0), true) ? 1 : 0;
                                         }))))
+                .then(Commands.literal("preset")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.literal("info").executes(ctx -> presetInfo(ctx.getSource().getPlayerOrException())))
+                        .then(Commands.literal("capture").executes(ctx -> presetCapture(ctx.getSource().getPlayerOrException())))
+                        .then(Commands.literal("apply")
+                                .executes(ctx -> presetApply(ctx.getSource().getPlayerOrException(), null, false))
+                                .then(Commands.argument("profile", StringArgumentType.word())
+                                        .executes(ctx -> presetApply(ctx.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(ctx, "profile"), false))
+                                        .then(Commands.literal("overwrite")
+                                                .executes(ctx -> presetApply(ctx.getSource().getPlayerOrException(),
+                                                        StringArgumentType.getString(ctx, "profile"), true))))))
                 .then(Commands.literal("save")
                         .requires(source -> source.hasPermission(2))
                         .then(Commands.argument("name", StringArgumentType.greedyString())
@@ -121,6 +133,101 @@ public final class ShipyardCommand {
                     }
                     return 1;
                 }));
+    }
+
+    private static int presetInfo(ServerPlayer player) {
+        ServerLevel shipyard = player.getServer() == null ? null : player.getServer().getLevel(ModDimensions.SHIPYARD);
+        if (shipyard == null) {
+            return 0;
+        }
+        ShipyardSavedData.Plot plot = ShipyardSavedData.get(shipyard).activePlot(player.getUUID());
+        if (plot == null) {
+            player.displayClientMessage(Component.literal("请先进入造船厂地块。"), false);
+            return 0;
+        }
+        ShipyardShipPreset preset = ShipyardShipPreset.resolveForShipId(plot.shipId);
+        String label = plot.shipId == null || plot.shipId.isBlank() ? "未保存工程（默认）" : plot.shipId;
+        player.displayClientMessage(Component.literal("[出厂预设 · " + label + "] " + preset.describeShort()), false);
+        return 1;
+    }
+
+    private static int presetApply(ServerPlayer player, String profileOrShip, boolean overwrite) {
+        ServerLevel shipyard = player.getServer() == null ? null : player.getServer().getLevel(ModDimensions.SHIPYARD);
+        if (shipyard == null || !player.level().dimension().equals(ModDimensions.SHIPYARD)) {
+            player.displayClientMessage(Component.literal("请在造船厂编辑维度内执行此命令。"), false);
+            return 0;
+        }
+        ShipyardSavedData data = ShipyardSavedData.get(shipyard);
+        ShipyardSavedData.Plot plot = data.activePlot(player.getUUID());
+        if (plot == null || !plot.canEdit(player.getUUID())) {
+            player.displayClientMessage(Component.literal("当前无权编辑该造船厂地块。"), false);
+            return 0;
+        }
+        ShipyardShipPreset preset;
+        if (profileOrShip == null || profileOrShip.isBlank()) {
+            preset = ShipyardShipPreset.resolveForShipId(plot.shipId);
+        } else {
+            ShipyardShipPreset byProfile = ShipyardShipPreset.byProfileName(profileOrShip);
+            if (byProfile != null) {
+                preset = byProfile;
+            } else if (ShipLibrary.validId(profileOrShip)
+                    && java.nio.file.Files.isDirectory(ShipLibrary.directory(profileOrShip))) {
+                preset = ShipyardShipPreset.resolveForShipId(profileOrShip);
+            } else {
+                player.displayClientMessage(Component.literal(
+                        "未知的预设档位或船库 ID：" + profileOrShip
+                                + "（已知档位：cruiser / scout / cargo / gunboat / minimal）"), false);
+                return 0;
+            }
+        }
+        ShipyardShipPresetService.ApplySummary summary =
+                ShipyardShipPresetService.applyToPlotInWorld(shipyard, plot, preset, overwrite);
+        plot.dirty = true;
+        data.setDirty();
+        ShipyardServer.schedule(player, shipyard, plot);
+        player.displayClientMessage(Component.literal("✓ 已应用出厂状态预设（" + preset.profile()
+                + (overwrite ? " · 覆盖模式" : " · 保护已有物资") + "）：" + summary.describe()), false);
+        return 1;
+    }
+
+    private static int presetCapture(ServerPlayer player) {
+        ServerLevel shipyard = player.getServer() == null ? null : player.getServer().getLevel(ModDimensions.SHIPYARD);
+        if (shipyard == null || !player.level().dimension().equals(ModDimensions.SHIPYARD)) {
+            player.displayClientMessage(Component.literal("请在造船厂编辑维度内执行此命令。"), false);
+            return 0;
+        }
+        ShipyardSavedData.Plot plot = ShipyardSavedData.get(shipyard).activePlot(player.getUUID());
+        if (plot == null || !plot.canEdit(player.getUUID())) {
+            player.displayClientMessage(Component.literal("当前无权编辑该造船厂地块。"), false);
+            return 0;
+        }
+        if (plot.shipId == null || plot.shipId.isBlank() || !ShipLibrary.validId(plot.shipId)) {
+            player.displayClientMessage(Component.literal("请先将当前潜艇保存到船库，再捕获为该船专属出厂预设。"), false);
+            return 0;
+        }
+        java.nio.file.Path dir = ShipLibrary.directory(plot.shipId);
+        ShipLibrary.Entry existing = java.nio.file.Files.isDirectory(dir) ? ShipLibrary.readMeta(dir) : null;
+        if (existing == null) {
+            player.displayClientMessage(Component.literal("船库中未找到条目 " + plot.shipId + "，请先保存后再捕获预设。"), false);
+            return 0;
+        }
+        if (existing.sample()) {
+            player.displayClientMessage(Component.literal("系统只读模板不允许覆盖出厂预设，请先在船库中克隆为个人船只再捕获。"), false);
+            return 0;
+        }
+        boolean isOwner = !existing.ownerUuid().isEmpty()
+                && existing.ownerUuid().equals(player.getUUID().toString());
+        if (!isOwner && !player.hasPermissions(2)) {
+            player.displayClientMessage(Component.literal("无权修改他人船库条目的出厂预设。"), false);
+            return 0;
+        }
+        ShipyardShipPreset captured = ShipyardShipPresetService.captureFromPlotInWorld(
+                shipyard, plot, "custom:" + plot.shipId);
+        boolean ok = ShipyardShipPreset.writeToDir(dir, captured);
+        player.displayClientMessage(Component.literal(ok
+                ? "✓ 已捕获当前船的燃料/电力/仓库状态为专属预设（" + plot.shipId + "/state-preset.json）：" + captured.describeShort()
+                : "写入出厂预设失败。"), false);
+        return ok ? 1 : 0;
     }
 
     private static int invite(ServerPlayer owner, ServerPlayer target, ShipyardSavedData.Plot.Role role) {

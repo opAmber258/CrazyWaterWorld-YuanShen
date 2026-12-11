@@ -116,6 +116,18 @@ public class LightBlockEntity extends BlockEntity implements PowerConsumer {
         if (!(level instanceof ServerLevel server) || be.isRemoved()) {
             return;
         }
+        // 造船厂编辑维度停跑电网模拟，按满电压预览已开启的灯具，避免密闭下层舱室在装修时漆黑一片。
+        if (com.opamb.barotrauma.world.ModDimensions.SHIPYARD.equals(server.dimension())) {
+            be.onShip = false;
+            be.powered = true;
+            be.brightness = be.lit ? 1.0F : 0.0F;
+            int emitted = be.emittedLevel();
+            if (state.getValue(LightBlock.LIGHT) != emitted) {
+                be.pendingLightTicks = 0;
+                level.setBlock(pos, state.setValue(LightBlock.LIGHT, emitted), Block.UPDATE_ALL);
+            }
+            return;
+        }
         ShipState ship = be.resolveShip(server, pos);
         boolean nextOnShip = false;
         double nextBrightness = be.kind().powerKw() > 0.0D && be.boundBox != null ? 0.0D : 1.0D;

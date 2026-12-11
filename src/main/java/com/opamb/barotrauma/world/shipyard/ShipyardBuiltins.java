@@ -19,6 +19,9 @@ import java.util.Map;
  */
 public final class ShipyardBuiltins {
 
+    /** 内置模板结构版本号：调色板、方块 ID、旗舰模板或出厂预设更新时递增，自动覆盖旧盘面上的过期模板。 */
+    public static final int BUILTIN_VERSION = 7;
+
     private static volatile boolean ensured;
 
     private ShipyardBuiltins() {
@@ -28,31 +31,78 @@ public final class ShipyardBuiltins {
         if (ensured) {
             return;
         }
-        ensured = true;
-        installOne("sample_scout_minnow", "侦察艇 · 鲦鱼", "侦察", 13, 6, 7);
-        installOne("sample_cargo_mule", "货运艇 · 骡子", "货运", 19, 7, 9);
-        installOne("sample_gunboat_orca", "炮艇 · 虎鲸", "战斗", 23, 8, 9);
+        boolean allOk = installDefaultFlagship();
+        allOk &= installOne("sample_scout_minnow", "侦察艇 · 鲦鱼", "侦察", 13, 6, 7);
+        allOk &= installOne("sample_cargo_mule", "货运艇 · 骡子", "货运", 19, 7, 9);
+        allOk &= installOne("sample_gunboat_orca", "炮艇 · 虎鲸", "战斗", 23, 8, 9);
+        if (allOk) {
+            ensured = true;
+        }
+    }
+
+    private static boolean installDefaultFlagship() {
+        String id = ShipyardDefaultSubmarineBuilder.ID;
+        Path dir = ShipLibrary.directory(id);
+        Path structureFile = dir.resolve(ShipLibrary.STRUCTURE_FILE);
+        Path metaFile = dir.resolve(ShipLibrary.META_FILE);
+        Path presetFile = dir.resolve(ShipyardShipPreset.FILE_NAME);
+        if (Files.isRegularFile(structureFile) && Files.isRegularFile(metaFile)
+                && Files.isRegularFile(presetFile)
+                && isUpToDateBuiltin(structureFile)) {
+            return true;
+        }
+        try {
+            Files.createDirectories(dir);
+            CompoundTag nbt = ShipyardDefaultSubmarineBuilder.buildTag();
+            nbt.putInt("BaroBuiltinVersion", BUILTIN_VERSION);
+            ShipyardShipPreset preset = ShipyardShipPreset.tritonCruiser();
+            ShipyardShipPresetService.applyToStructureTag(nbt, null, preset, false);
+            if (!ShipyardShipPreset.writeToDir(dir, preset)) {
+                return false;
+            }
+            int blocks = nbt.getList("blocks", 10).size();
+            ShipLibrary.Entry entry = new ShipLibrary.Entry(
+                    id,
+                    ShipyardDefaultSubmarineBuilder.NAME,
+                    ShipyardDefaultSubmarineBuilder.SIZE_X,
+                    ShipyardDefaultSubmarineBuilder.SIZE_Y,
+                    ShipyardDefaultSubmarineBuilder.SIZE_Z,
+                    blocks,
+                    ShipyardDefaultSubmarineBuilder.deviceSummary(),
+                    System.currentTimeMillis() + 10_000L,
+                    dir, "", "系统默认", true, ShipyardDefaultSubmarineBuilder.TAG, true, -1, "");
+            if (!ShipLibrary.writeMeta(dir, entry)) {
+                return false;
+            }
+            // 结构文件（含新版本号）最后落盘：仅当预设与元数据均提交成功后才升级版本号，失败时下次可重试。
+            Path tmp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
+            NbtIo.writeCompressed(nbt, tmp.toFile());
+            ShipLibrary.moveReplace(tmp, structureFile);
+            return Files.isRegularFile(structureFile)
+                    && Files.isRegularFile(metaFile)
+                    && Files.isRegularFile(presetFile);
+        } catch (IOException | RuntimeException ignored) {
+            return false;
+        }
     }
 
     public static void resetForTests() {
         ensured = false;
     }
 
-    private static void installOne(String id, String name, String tag, int sx, int sy, int sz) {
+    private static boolean installOne(String id, String name, String tag, int sx, int sy, int sz) {
         Path dir = ShipLibrary.directory(id);
-        if (Files.isRegularFile(dir.resolve(ShipLibrary.STRUCTURE_FILE))
-                && Files.isRegularFile(dir.resolve(ShipLibrary.META_FILE))) {
-            return;
+        Path structureFile = dir.resolve(ShipLibrary.STRUCTURE_FILE);
+        Path metaFile = dir.resolve(ShipLibrary.META_FILE);
+        Path presetFile = dir.resolve(ShipyardShipPreset.FILE_NAME);
+        if (Files.isRegularFile(structureFile) && Files.isRegularFile(metaFile)
+                && Files.isRegularFile(presetFile)
+                && isUpToDateBuiltin(structureFile)) {
+            return true;
         }
         try {
             Files.createDirectories(dir);
             CompoundTag nbt = buildSubmarineTag(sx, sy, sz);
-            Path tmp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
-            NbtIo.writeCompressed(nbt, tmp.toFile());
-            Files.move(tmp, dir.resolve(ShipLibrary.STRUCTURE_FILE),
-                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-
-            int blocks = nbt.getList("blocks", 10).size();
             Map<String, Integer> devices = new LinkedHashMap<>();
             devices.put("sonar", 1);
             devices.put("reactor", 1);
@@ -61,11 +111,35 @@ public final class ShipyardBuiltins {
             devices.put("ballast_pump", 1);
             devices.put("drain_pump", 1);
             devices.put("bulkhead_door", 1);
+            ShipyardShipPreset preset = ShipyardShipPreset.defaultForShip(id, tag, devices);
+            ShipyardShipPresetService.applyToStructureTag(nbt, null, preset, false);
+            if (!ShipyardShipPreset.writeToDir(dir, preset)) {
+                return false;
+            }
+            int blocks = nbt.getList("blocks", 10).size();
             ShipLibrary.Entry entry = new ShipLibrary.Entry(
                     id, name, sx, sy, sz, blocks, devices,
                     System.currentTimeMillis(), dir, "", "系统模板", true, tag, true, -1, "");
-            ShipLibrary.writeMeta(dir, entry);
-        } catch (IOException ignored) {
+            if (!ShipLibrary.writeMeta(dir, entry)) {
+                return false;
+            }
+            Path tmp = dir.resolve(ShipLibrary.STRUCTURE_FILE + ".tmp");
+            NbtIo.writeCompressed(nbt, tmp.toFile());
+            ShipLibrary.moveReplace(tmp, structureFile);
+            return Files.isRegularFile(structureFile)
+                    && Files.isRegularFile(metaFile)
+                    && Files.isRegularFile(presetFile);
+        } catch (IOException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isUpToDateBuiltin(Path structureFile) {
+        try {
+            CompoundTag existing = ShipyardStructureIO.readLimited(structureFile);
+            return existing.getInt("BaroBuiltinVersion") >= BUILTIN_VERSION;
+        } catch (IOException | RuntimeException ignored) {
+            return false;
         }
     }
 
@@ -122,6 +196,7 @@ public final class ShipyardBuiltins {
         root.put("entities", new ListTag());
         root.putInt("DataVersion", 3465);
         root.putInt("BaroSchema", 2);
+        root.putInt("BaroBuiltinVersion", BUILTIN_VERSION);
         root.putIntArray("BaroOrigin", new int[]{0, 64, 0});
         return root;
     }

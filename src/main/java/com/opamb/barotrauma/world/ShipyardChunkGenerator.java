@@ -97,13 +97,8 @@ public class ShipyardChunkGenerator extends ChunkGenerator {
                 int top = Math.min(floorY, maxBuildY - 1);
                 fillYRange(sections, minBuildY, minBuildY, top, stone);
             }
-            // 试航维度需要真实水体：VS2 浮力/进水/压力都依赖水方块。
-            if (waterTopY >= minY) {
-                BlockState water = Blocks.WATER.defaultBlockState();
-                int bottom = Math.max(minBuildY, floorY >= minY ? floorY + 1 : minBuildY);
-                int top = Math.min(waterTopY, maxBuildY - 1);
-                fillYRange(sections, minBuildY, bottom, top, water);
-            }
+            // 试航维度与深海维度一致，统一使用模组空气海域（OceanEnvironment 假水），
+            // 不再填充原版真实水方块（保留 water_top_y 字段仅用于兼容旧存档 level.dat 反序列化）。
             if (barrierFloorY >= minBuildY && barrierFloorY < maxBuildY) {
                 BlockState barrier = Blocks.BARRIER.defaultBlockState();
                 fillYRange(sections, minBuildY, barrierFloorY, barrierFloorY, barrier);
@@ -170,16 +165,12 @@ public class ShipyardChunkGenerator extends ChunkGenerator {
 
     @Override
     public int getSeaLevel() {
-        return waterTopY >= minY ? waterTopY : minY;
+        return minY;
     }
 
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level,
                              RandomState randomState) {
-        // 和 getBaseColumn/fillFromNoise 保持一致：有水时以水面为地表高度。
-        if (waterTopY >= minY) {
-            return waterTopY + 1;
-        }
         return floorY >= minY ? floorY + 1 : minY;
     }
 
@@ -187,12 +178,10 @@ public class ShipyardChunkGenerator extends ChunkGenerator {
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor level, RandomState randomState) {
         BlockState[] states = new BlockState[height];
         BlockState stone = Blocks.STONE.defaultBlockState();
-        BlockState water = Blocks.WATER.defaultBlockState();
         BlockState air = Blocks.AIR.defaultBlockState();
         for (int i = 0; i < states.length; i++) {
             int y = minY + i;
-            states[i] = floorY >= y ? stone
-                    : waterTopY >= y && waterTopY >= minY ? water : air;
+            states[i] = floorY >= y ? stone : air;
         }
         return new NoiseColumn(minY, states);
     }

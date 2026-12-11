@@ -159,6 +159,10 @@ public final class ShipyardStructureIO {
                 if (hadOriginal) {
                     Files.deleteIfExists(backup);
                 }
+                if (!Files.isRegularFile(dir.resolve(ShipyardShipPreset.FILE_NAME))) {
+                    ShipyardShipPreset.writeToDir(dir,
+                            ShipyardShipPreset.defaultForShip(id, entry.tag(), counts.devices()));
+                }
                 return true;
             } catch (IOException | RuntimeException ignored) {
                 if (movedNewStructure) {
@@ -277,31 +281,41 @@ public final class ShipyardStructureIO {
     }
 
     public static boolean load(ServerLevel level, ShipyardSavedData.Plot plot, String id) {
+        if (id != null && id.startsWith("sample_")) {
+            ShipyardBuiltins.ensureInstalled();
+        }
         Path file = ShipLibrary.structurePath(id);
         if (!Files.isRegularFile(file)) {
+            com.opamb.barotrauma.BarotraumaMod.LOGGER.warn("[shipyard] load failed for {}: structure file missing", id);
             return false;
         }
         try {
             if (Files.size(file) > MAX_FILE_BYTES) {
+                com.opamb.barotrauma.BarotraumaMod.LOGGER.warn("[shipyard] load failed for {}: file exceeds size limit", id);
                 return false;
             }
             CompoundTag tag = readLimited(file);
+            migrateLegacyPalette(tag);
             if (tag.contains("BaroSchema", Tag.TAG_INT) && tag.getInt("BaroSchema") > 2) {
+                com.opamb.barotrauma.BarotraumaMod.LOGGER.warn("[shipyard] load failed for {}: unsupported BaroSchema={}", id, tag.getInt("BaroSchema"));
                 return false;
             }
             Vec3i size = tagSize(tag);
             if (!validSize(size.getX(), size.getY(), size.getZ())) {
+                com.opamb.barotrauma.BarotraumaMod.LOGGER.warn("[shipyard] load failed for {}: invalid size {}", id, size);
                 return false;
             }
             // 载入后必须仍落在地块可编辑范围内，否则船体一半会落在权限边界外。
             if (size.getX() > 2 * ShipyardServer.PLOT_RADIUS + 1
                     || size.getZ() > 2 * ShipyardServer.PLOT_RADIUS + 1
                     || size.getY() > ShipyardServer.PLOT_RADIUS + 1) {
+                com.opamb.barotrauma.BarotraumaMod.LOGGER.warn("[shipyard] load failed for {}: size {} exceeds plot", id, size);
                 return false;
             }
             BlockPos origin = new BlockPos(plot.originX() - size.getX() / 2, plot.originY(),
                     plot.originZ() - size.getZ() / 2);
             if (!validStructureTag(tag, size, origin, plot)) {
+                com.opamb.barotrauma.BarotraumaMod.LOGGER.warn("[shipyard] load failed for {}: structure tag validation rejected", id);
                 return false;
             }
             if (tag.contains("BaroOrigin", Tag.TAG_INT_ARRAY)) {
@@ -310,6 +324,9 @@ public final class ShipyardStructureIO {
                     rebaseBlockEntityTags(tag, origin.getX() - src[0], origin.getY() - src[1], origin.getZ() - src[2]);
                 }
             }
+            // 按本船专属出厂预设补齐未配置的燃料/电力/连线/空仓物资（不覆盖已手工配置的物品与连线）。
+            ShipyardShipPreset preset = ShipyardShipPreset.resolveForShipId(id);
+            ShipyardShipPresetService.applyToStructureTag(tag, origin, preset, false);
             StructureTemplate template = new StructureTemplate();
             template.load(level.holderLookup(Registries.BLOCK), tag);
             // 先备份旧船，放置中途失败时回滚；太大的地块跳过备份但仍有前面的 NBT 校验。
@@ -372,8 +389,20 @@ public final class ShipyardStructureIO {
                 plot.shipId = meta.id();
             }
             return true;
-        } catch (IOException | RuntimeException | StackOverflowError ignored) {
+        } catch (IOException | RuntimeException | StackOverflowError err) {
+            com.opamb.barotrauma.BarotraumaMod.LOGGER.warn("[shipyard] load failed for {}: {}", id, err.toString());
             return false;
+        }
+    }
+
+    /** 兼容早期模板/蓝图中的历史方块 ID（如 barotrauma:ship_core → barotrauma:sonar）。 */
+    static void migrateLegacyPalette(CompoundTag tag) {
+        ListTag palette = tag.getList("palette", Tag.TAG_COMPOUND);
+        for (int i = 0; i < palette.size(); i++) {
+            CompoundTag entry = palette.getCompound(i);
+            if ("barotrauma:ship_core".equals(entry.getString("Name"))) {
+                entry.putString("Name", "barotrauma:sonar");
+            }
         }
     }
 
@@ -416,6 +445,7 @@ public final class ShipyardStructureIO {
             String name = entry.getString("Name");
             ResourceLocation location = ResourceLocation.tryParse(name);
             if (location == null || !BuiltInRegistries.BLOCK.containsKey(location)) {
+                com.opamb.barotrauma.BarotraumaMod.LOGGER.warn("[shipyard] reject structure palette entry: unregistered block {}", name);
                 return false;
             }
             Block block = BuiltInRegistries.BLOCK.get(location);
@@ -426,6 +456,7 @@ public final class ShipyardStructureIO {
                     || ModShipBlocks.isEquipment(state)
                     || ShipyardServer.isScaffold(state);
             if (!allowedState[i]) {
+                com.opamb.barotrauma.BarotraumaMod.LOGGER.warn("[shipyard] reject structure palette entry: disallowed block {}", name);
                 return false;
             }
         }
@@ -493,6 +524,7 @@ public final class ShipyardStructureIO {
 
     private static void clearAbovePlatform(ServerLevel level, ShipyardSavedData.Plot plot,
                                            BlockPos origin, Vec3i size) {
+        ShipyardManager.purgeStrayPhysicsShips(level);
         // 先吸收并取消该地块残留的异步清场范围，避免快速连续载入（大船 A → 小船 C）时丢弃 A 的外围清理。
         int[] prevPending = ShipyardServer.takePendingClearBounds(plot.index);
         int minX = Math.min(plot.minX, origin.getX()) - 1;
