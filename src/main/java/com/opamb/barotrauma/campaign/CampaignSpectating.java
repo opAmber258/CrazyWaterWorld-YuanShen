@@ -84,23 +84,16 @@ public final class CampaignSpectating {
     }
 
     static void onLogin(ServerPlayer player, ServerLevel deep) {
-        if (!pending(player) && multiplayer(player.server) && ironman()) {
-            var world = CampaignCheckpoint.worldDirectory(player.server);
-            try {
-                if (CampaignCheckpoint.ironmanDeath(world, player.getUUID())) {
-                    var data = new CompoundTag();
-                    data.putBoolean("permanent", true);
-                    data.putBoolean("decided", true);
-                    data.putBoolean("wait", true);
-                    player.getPersistentData().put(DEATH, data);
-                    player.setGameMode(GameType.SPECTATOR);
-                    Vec3 position = CampaignManager.returnToShipPosition(deep);
-                    if (position == null) position = Vec3.atBottomCenterOf(deep.getSharedSpawnPos());
-                    move(player, deep, position);
-                }
-            } catch (IOException e) {
-                BarotraumaMod.LOGGER.error("[campaign] Could not read Ironman death for {}", player.getUUID(), e);
-            }
+        if (!pending(player) && ironmanObserver(player)) {
+            var data = new CompoundTag();
+            data.putBoolean("permanent", true);
+            data.putBoolean("decided", true);
+            data.putBoolean("wait", true);
+            player.getPersistentData().put(DEATH, data);
+            player.setGameMode(GameType.SPECTATOR);
+            Vec3 position = CampaignManager.returnToShipPosition(deep);
+            if (position == null) position = Vec3.atBottomCenterOf(deep.getSharedSpawnPos());
+            move(player, deep, position);
         }
         if (pending(player)) {
             if (player.isAlive() && !player.isSpectator()) {
@@ -113,8 +106,26 @@ public final class CampaignSpectating {
         }
     }
 
+    static boolean ironmanObserver(ServerPlayer player) {
+        if (multiplayer(player.server) && ironman()) {
+            try {
+                return CampaignCheckpoint.ironmanDeath(CampaignCheckpoint.worldDirectory(player.server),
+                        player.getUUID());
+            } catch (IOException e) {
+                BarotraumaMod.LOGGER.error("[campaign] Could not read Ironman death for {}", player.getUUID(), e);
+                // A storage failure cannot grant control to an Ironman player whose death cannot be checked.
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean wasKilled(ServerPlayer player) {
+        return pending(player) && !death(player).getBoolean("endedAlive");
+    }
+
     static boolean holdEndedRound(ServerPlayer player) {
-        if (!multiplayer(player.server) || player.isSpectator() || !player.isAlive()
+        if (!multiplayer(player.server) || CampaignLobby.waiting(player) || player.isSpectator() || !player.isAlive()
                 || !player.serverLevel().dimension().equals(ModDimensions.THE_DEEP)
                 || CampaignState.get(player.serverLevel()).round().phase() != RoundPhase.FAILED) return false;
         markEnded(player);
@@ -123,7 +134,7 @@ public final class CampaignSpectating {
     }
 
     static void sync(ServerPlayer player) {
-        if (!pending(player)) return;
+        if (!pending(player) || CampaignLobby.waiting(player)) return;
         var deep = player.server.getLevel(ModDimensions.THE_DEEP);
         if (deep == null) return;
         if (!player.isAlive()) {
@@ -135,14 +146,24 @@ public final class CampaignSpectating {
             return;
         }
         boolean ended = CampaignState.get(deep).round().phase() == RoundPhase.FAILED;
+        if (ended && CampaignLobby.enabled(player.server)) {
+            CampaignLobby.open(player, deep);
+            return;
+        }
         send(player, multiplayer(player.server)
                 ? (ended ? State.MULTIPLAYER_SUMMARY : State.MULTIPLAYER)
                 : (ended ? State.SOLO_SUMMARY : State.SOLO));
     }
 
     public static boolean handle(ServerPlayer player, Action action, int targetId) {
-        if (!pending(player) || !player.isAlive() || !player.isSpectator() || !multiplayer(player.server)) return false;
         var deep = player.server.getLevel(ModDimensions.THE_DEEP);
+        if (action == Action.JOIN_CAMPAIGN || action == Action.RESTORE_CHECKPOINT) {
+            if (deep == null || !CampaignLobby.enabled(player.server)) return false;
+            return action == Action.JOIN_CAMPAIGN ? CampaignLobby.join(player, deep)
+                    : CampaignLobby.restoreFromLobby(player, deep);
+        }
+        if (CampaignLobby.waiting(player)) return false;
+        if (!pending(player) || !player.isAlive() || !player.isSpectator() || !multiplayer(player.server)) return false;
         if (deep == null || player.serverLevel() != deep
                 || CampaignState.get(deep).round().phase() == RoundPhase.FAILED) return false;
         if (action == Action.LOOK_AT_CREW) {
@@ -187,12 +208,19 @@ public final class CampaignSpectating {
         boolean multiplayer = multiplayer(server);
         boolean ableToAct = crew.stream().anyMatch(player -> player.isAlive() && !pending(player)
                 && (!multiplayer || !MedicalEvents.isIncapacitated(player)));
-        // Do not fail an empty server or a session that has only ordinary spectators.
-        if (runtime.timing.updateWipe(now, !crew.isEmpty(), ableToAct, multiplayer)) {
+        long roundSerial = CampaignState.get(deep).roundSerial();
+        boolean hasCurrentCrew = crew.stream().anyMatch(player -> countsForWipe(death(player), roundSerial));
+        // A restored Ironman observer did not participate in this round.
+        if (runtime.timing.updateWipe(now, hasCurrentCrew, ableToAct, multiplayer)) {
             endRound(deep, crew);
         } else if (now % 20 == 0) {
             crew.forEach(CampaignSpectating::sync);
         }
+    }
+
+    static boolean countsForWipe(CompoundTag death, long currentRound) {
+        return !death.getBoolean("permanent") || (death.contains("round", Tag.TAG_LONG)
+                && death.getLong("round") == currentRound);
     }
 
     private static void endRound(ServerLevel deep, List<ServerPlayer> crew) {
@@ -237,7 +265,7 @@ public final class CampaignSpectating {
 
     private static List<ServerPlayer> connectedCrew(ServerLevel deep) {
         return deep.getServer().getPlayerList().getPlayers().stream()
-                .filter(player -> player.serverLevel() == deep
+                .filter(player -> player.serverLevel() == deep && !CampaignLobby.waiting(player)
                         && (!player.isSpectator() || pending(player))).toList();
     }
 
@@ -310,7 +338,8 @@ public final class CampaignSpectating {
         boolean active = state == State.MULTIPLAYER;
         boolean summary = state == State.SOLO_SUMMARY || state == State.MULTIPLAYER_SUMMARY;
         boolean host = player.server.isSingleplayerOwner(player.getGameProfile());
-        boolean canLoad = summary && host && CampaignCheckpoint.available(CampaignCheckpoint.worldDirectory(player.server));
+        boolean canLoad = summary && host && CampaignCheckpoint.enabled(player.server)
+                && CampaignCheckpoint.available(CampaignCheckpoint.worldDirectory(player.server));
         var data = death(player);
         Component cause = data.contains("cause", Tag.TAG_STRING) ? Component.Serializer.fromJson(data.getString("cause")) : null;
         var deep = player.server.getLevel(ModDimensions.THE_DEEP);

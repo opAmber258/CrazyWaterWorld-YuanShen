@@ -6,6 +6,8 @@
   "refmap": "barotrauma.refmap.json",
   "mixins": [
     "CampaignSpectatorPacketsMixin",
+    "DedicatedCampaignLoadMixin",
+    "CommandSourceStackAccessor",
     "AbstractContainerMenuAccessor",
     "BlockItemPlacementMixin",
     "CoilgunCollisionMixin",

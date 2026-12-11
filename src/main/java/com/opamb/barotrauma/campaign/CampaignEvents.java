@@ -28,6 +28,7 @@ public final class CampaignEvents {
 
     @SubscribeEvent
     public static void stopped(ServerStoppedEvent event) {
+        CampaignLobby.stopped(event.getServer());
         CampaignManager.clearPendingDeparture();
         CampaignLevels.setServerMap(null);
     }
@@ -41,6 +42,10 @@ public final class CampaignEvents {
                     var state = CampaignState.get(deep);
                     state.initializeMap(deep.getSeed(), Boolean.getBoolean("barotrauma.legacyCampaignFixture"));
                     CampaignLevels.setServerMap(state.map());
+                    if (CampaignLobby.enabled(player.server)) {
+                        CampaignLobby.open(player, deep);
+                        return;
+                    }
                 }
                 MissionCargo.clearExpiredInventory(deep, player);
                 CampaignSpectating.onLogin(player, deep);
@@ -61,7 +66,9 @@ public final class CampaignEvents {
 
     @SubscribeEvent
     public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) CampaignManager.rememberLogout(player);
+        if (event.getEntity() instanceof ServerPlayer player && !CampaignLobby.waiting(player)) {
+            CampaignManager.rememberLogout(player);
+        }
     }
 
     @SubscribeEvent

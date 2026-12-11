@@ -111,7 +111,7 @@ public final class CrewSpectatorClient {
     public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         var mc = Minecraft.getInstance();
-        if (mc.player == null) return;
+        if (mc.player == null || CampaignLobbyClient.status().open()) return;
         if (publishPort >= 0 && mc.getSingleplayerServer() != null) {
             mc.getSingleplayerServer().publishServer(publishMode, publishCommands, publishPort);
             publishPort = -1;

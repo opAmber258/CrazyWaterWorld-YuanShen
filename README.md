@@ -1,5 +1,7 @@
 # Barotrauma（Minecraft 1.20.1 / Forge）
 
+2026-12-11 规划入口：[批准决定](docs/APPROVED_DECISIONS.md) · [系统施工](docs/COOP_SYSTEM_CONSTRUCTION.md) · [内容施工与分类验收](docs/CONTENT_IMPLEMENTATION_PLAN.md) · [依赖修订](docs/content/DEPENDENCY_AUDIT.md)。九轮试玩范围保留；种植和宠物新增为第7批整体验收后的第8批，不提前阻塞双人主战役。
+
 《潜渊症 Barotrauma》风格的 Minecraft 模组。已实现深海空气海域、VS2 物理船、声纳、船内进水和水下生存；注册链路、资源与三层测试都在仓库内。
 
 ```

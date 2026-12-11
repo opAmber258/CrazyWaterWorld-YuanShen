@@ -45,6 +45,9 @@ edges:
 last_updated: 2026-12-09
 ---
 
+架构/内容入口：[系统施工](../docs/COOP_SYSTEM_CONSTRUCTION.md) · [内容计划](../docs/CONTENT_IMPLEMENTATION_PLAN.md) · [批准决定](../docs/APPROVED_DECISIONS.md) · [2026-12-11 缺口与排期审计](../docs/content/DEPENDENCY_AUDIT.md)。当前近期顺序 N4 → R4 → M5；种植 W11、宠物 Z7 在第7批整体验收后进入第8批。
+
+
 # Session Bootstrap
 
 If you haven't already read `AGENTS.md`, read it now — it contains the project identity, non-negotiables, and commands.
@@ -276,7 +279,8 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 - **起始哨站（2026-11-27）**。主站与首航出发端由码头通廊、工程、潜水设备、行政、补给和生活舱段组成。站内干区贴合舱段。柜组缺 GeckoLib 模型时仍显示备用外形。见 [舱体与柜组排查](../PLAN.md#起始站舱体重做与柜组缺模型)。
 - **阵亡与观战（2026-11-30）**。多人可立即复活或继续观战，默认 F8 打开观战面板并返回潜艇，协议 53。
 - **生成海图（2026-11-30）**。默认新档按种子生成六带海图、初始锁边及终局连接。寒冷深穴可出航，其他群系已记录预设但尚无三维地形。固定图旧档和早期生成档从保存的槽位恢复。1.15.33.2 低敌意样本 126 个地点、196 条边经原作存档对照。见[海图生成任务记录](../docs/CAMPAIGN_MAP_GENERATION.md)。
-- **战役首航 0→1**。固化货运、随船补给、离线结算及重启继续。死亡与复活由服务端根据轮次模式、队列及存活玩家判定。单人团灭约 5 秒后显示船员结算，可加载上一战役存档。联机团灭后的快照恢复入口当前仅接局域网房主。见[首航回归](../docs/FIRST_VOYAGE.md)。
+- **战役首航 0→1**。固化货运、随船补给、离线结算及重启继续。死亡与复活由服务端根据轮次模式、队列及存活玩家判定。单人团灭约 5 秒后显示船员结算，可加载上一战役存档。见[首航回归](../docs/FIRST_VOYAGE.md)。
+- **专服战役大厅与团灭恢复 R4**。协议 79。登录先进入大厅，主动加入才恢复角色控制。团灭时由 4 级 OP 或本地控制台确认恢复，正常停机后使用原启动方式，专服在取得世界锁前一次性装入检查点。硬核禁用，铁人阵亡记录保留。双端实测和存档对照见 [R4 验收记录](../docs/R4_DEDICATED_CHECKPOINT_RECOVERY.md)。
 - **航行关对接入口贴岩（2026-11-27）**。两端入口上方岩壁降到顶盖，旧航段读档或离港时补齐。见 [入口地形与迁移](../PLAN.md#2026-11-27-航行关的对接入口贴合岩壁)。
 - **寒冷深穴关卡转场（2026-11-27）**。站区与航行关分开，同一海图连线双向复用地形。到站前检查船体落位，再迁移设备、乘员及散货并结算。返港与无人出口按各自端点结束航程。见 [战役关卡核对](../PLAN.md#2026-11-27-战役关卡转场实装)。
 - **靠泊后人在远海（2026-11-27）**。测试存档已在 B 站恢复船体，玩家却被旧船的移动状态带离泊位。靠泊时先清理两端随船状态，再传送乘员。见 [排查和验证](../PLAN.md#2026-11-27-对接乘员定位与驾驶台重绘)。
@@ -353,7 +357,7 @@ For every task, follow this loop:
 
 纯美术资产发布的 VERIFY 使用对应格式的交付检查，GROW 以资产 README、validation 与 Discussion 登记完成，不为每个资产重复更新全局 ROUTER。共享约定、工具或项目能力变化仍执行下方完整流程。
 
-还原类任务（按原作核对玩法、数值、触发条件）先按 `patterns/original-fidelity.md`：锚定参考版本并写进任务记录，同一次任务全程用同一版本；证据顺序是游戏数据 `Content/**/*.xml` → 反编译 `Barotrauma.dll` → Wiki 交叉验证；差异从模组玩家入口往下读到执行点；验收分「代码核对 / 自动测试 / 实机玩家入口走通」三档，占位要标出来。原作规则明确就直接做，只有证据冲突会改变玩法、或必须新增第三项改编时才把具体分歧拿出来问。
+还原类任务（按原作核对玩法、数值、触发条件）先按 `patterns/original-fidelity.md`：锚定参考版本并写进任务记录，同一次任务全程用同一版本；证据顺序是游戏数据 `Content/**/*.xml` → 反编译 `Barotrauma.dll` → Wiki 交叉验证；差异从模组玩家入口往下读到执行点；验收分「代码核对 / 自动测试 / 实机玩家入口走通」三档，占位要标出来。原作规则明确就直接做，只有证据冲突会改变玩法、或必须引入批准决定表尚未覆盖的新改编时才把具体分歧拿出来问。
 
 1. **CONTEXT** — Load the relevant context file(s) from the routing table above. Check `patterns/INDEX.md` for a matching pattern. If one exists, follow it.
 2. **BUILD** — Do the work. If a pattern exists, follow its Steps. If you are about to deviate from an established pattern, say so before writing any code — state the deviation and why.

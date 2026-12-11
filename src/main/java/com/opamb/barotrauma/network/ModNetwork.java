@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.network;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
@@ -60,12 +61,15 @@ public final class ModNetwork {
     // 76：潜水服架取用与归架。
     // 77：潜水装备供氧、头灯与双手持物反馈。
     // 78：舱水同步包携带每处破口的实际流量强度。
-    private static final String PROTOCOL = "78";
+    // 79：专服战役大厅与检查点恢复。
+    private static final String PROTOCOL = "79";
+    private static final ResourceLocation MAIN_CHANNEL = new ResourceLocation(BarotraumaMod.MOD_ID, "main");
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            new ResourceLocation(BarotraumaMod.MOD_ID, "main"),
+            MAIN_CHANNEL,
             () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
 
     private static int nextId;
+    private static int crewActionId;
 
     private ModNetwork() {
     }
@@ -247,9 +251,13 @@ CHANNEL.messageBuilder(LightColorPacket.class, nextId++, net.minecraftforge.netw
         CHANNEL.messageBuilder(CrewSpectatorStatePacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(CrewSpectatorStatePacket::encode).decoder(CrewSpectatorStatePacket::decode)
                 .consumerNetworkThread(CrewSpectatorStatePacket::handle).add();
-        CHANNEL.messageBuilder(CrewSpectatorActionPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
+        crewActionId = nextId++;
+        CHANNEL.messageBuilder(CrewSpectatorActionPacket.class, crewActionId, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(CrewSpectatorActionPacket::encode).decoder(CrewSpectatorActionPacket::decode)
                 .consumerNetworkThread(CrewSpectatorActionPacket::handle).add();
+        CHANNEL.messageBuilder(CampaignLobbyPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(CampaignLobbyPacket::encode).decoder(CampaignLobbyPacket::decode)
+                .consumerNetworkThread(CampaignLobbyPacket::handle).add();
         CHANNEL.messageBuilder(ShipyardLogPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(ShipyardLogPacket::encode).decoder(ShipyardLogPacket::decode)
                 .consumerNetworkThread(ShipyardLogPacket::handle).add();
@@ -261,6 +269,15 @@ CHANNEL.messageBuilder(LightColorPacket.class, nextId++, net.minecraftforge.netw
         CHANNEL.messageBuilder(ShipyardInteractPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(ShipyardInteractPacket::encode).decoder(ShipyardInteractPacket::decode)
                 .consumerNetworkThread(ShipyardInteractPacket::handle).add();
+    }
+
+    public static boolean isMainChannel(ResourceLocation channel) {
+        return MAIN_CHANNEL.equals(channel);
+    }
+
+    public static boolean isCrewAction(FriendlyByteBuf payload) {
+        // Forge 47 writes a one-byte discriminator. Peek without advancing the buffer.
+        return payload.isReadable() && payload.getUnsignedByte(payload.readerIndex()) == crewActionId;
     }
 
     public static <MSG> void sendToAll(MSG message) {

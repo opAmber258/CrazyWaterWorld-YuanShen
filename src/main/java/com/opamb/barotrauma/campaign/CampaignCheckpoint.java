@@ -16,9 +16,11 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Comparator;
 import java.util.UUID;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
 import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 /** A campaign save, independent of Minecraft's live autosave. */
@@ -52,14 +54,21 @@ public final class CampaignCheckpoint {
             capture(worldDirectory(server));
             BarotraumaMod.LOGGER.info("[campaign] Saved campaign checkpoint");
         } catch (IOException e) {
-            BarotraumaMod.LOGGER.error("[campaign] Could not save single-player checkpoint", e);
+            BarotraumaMod.LOGGER.error("[campaign] Could not save campaign checkpoint", e);
         }
     }
 
-    private static Path storage(Path world) throws IOException {
+    static Path storage(Path world) throws IOException {
+        return storageRoot(world).resolve(identity(world).toString());
+    }
+
+    static Path storageRoot(Path world) {
+        return world.getParent().resolve(".barotrauma-checkpoints").resolve(world.getFileName());
+    }
+
+    static UUID identity(Path world) throws IOException {
         try {
-            UUID id = UUID.fromString(Files.readString(world.resolve(WORLD_ID)).strip());
-            return world.getParent().resolve(".barotrauma-checkpoints").resolve(world.getFileName()).resolve(id.toString());
+            return UUID.fromString(Files.readString(world.resolve(WORLD_ID)).strip());
         } catch (IllegalArgumentException e) {
             throw new IOException("Invalid campaign world ID", e);
         }
@@ -126,16 +135,22 @@ public final class CampaignCheckpoint {
     public static Path prepareRestore(Path world) throws IOException {
         Path work = storage(world);
         Path staged = Files.createTempDirectory(work, "restore-");
-        try (var zip = new ZipInputStream(Files.newInputStream(work.resolve("checkpoint.zip")))) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
+        try (var zip = new ZipFile(work.resolve("checkpoint.zip").toFile())) {
+            var entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
                 Path file = staged.resolve(entry.getName()).normalize();
                 if (!file.startsWith(staged) || file.equals(staged)
                         || file.equals(staged.resolve(SESSION_LOCK)) || entry.isDirectory()) {
                     throw new IOException("Invalid checkpoint entry: " + entry.getName());
                 }
                 Files.createDirectories(file.getParent());
-                Files.copy(zip, file);
+                var crc = new CRC32();
+                try (var input = new CheckedInputStream(zip.getInputStream(entry), crc)) {
+                    if (Files.copy(input, file) != entry.getSize() || crc.getValue() != entry.getCrc()) {
+                        throw new IOException("Damaged checkpoint entry: " + entry.getName());
+                    }
+                }
             }
             if (!Files.isRegularFile(staged.resolve(LEVEL_DATA))
                     || Files.mismatch(world.resolve(WORLD_ID), staged.resolve(WORLD_ID)) != -1) {
@@ -154,14 +169,27 @@ public final class CampaignCheckpoint {
 
     /** Call only after the server has closed the world and released its session lock. */
     public static void installRestore(Path world, Path staged) throws IOException {
+        requireUnlocked(world);
+        preserveServerConfig(world, staged);
+        Path backup = storage(world).resolve("before-reload");
+        discardStage(backup);
+        moveRestoredWorld(world, staged, backup);
+    }
+
+    static void requireUnlocked(Path world) throws IOException {
         try {
             if (DirectoryLock.isLocked(world)) throw new IOException("The campaign world is still running");
         } catch (OverlappingFileLockException e) {
             throw new IOException("The campaign world is still running", e);
         }
+    }
+
+    static void replaceWorld(Path world, Path staged, Path backup) throws IOException {
         preserveServerConfig(world, staged);
-        Path backup = storage(world).resolve("before-reload");
-        discardStage(backup);
+        moveRestoredWorld(world, staged, backup);
+    }
+
+    private static void moveRestoredWorld(Path world, Path staged, Path backup) throws IOException {
         Files.move(world, backup, StandardCopyOption.ATOMIC_MOVE);
         try {
             Files.move(staged, world, StandardCopyOption.ATOMIC_MOVE);

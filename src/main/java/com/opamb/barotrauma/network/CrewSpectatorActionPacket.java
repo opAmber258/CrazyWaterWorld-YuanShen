@@ -7,7 +7,7 @@ import net.minecraftforge.network.NetworkEvent;
 import java.util.function.Supplier;
 
 public record CrewSpectatorActionPacket(Action action, int targetId) {
-    public enum Action { WAIT, RESPAWN, LOOK_AT_CREW }
+    public enum Action { WAIT, RESPAWN, LOOK_AT_CREW, JOIN_CAMPAIGN, RESTORE_CHECKPOINT }
 
     public CrewSpectatorActionPacket(Action action) {
         this(action, -1);
