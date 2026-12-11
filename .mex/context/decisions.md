@@ -29,6 +29,9 @@ mex:
       note: when a decision relates to technology choice
 ---
 
+2026-12-11 规划入口：[批准决定](../../docs/APPROVED_DECISIONS.md) · [系统施工](../../docs/COOP_SYSTEM_CONSTRUCTION.md) · [内容施工与分类验收](../../docs/CONTENT_IMPLEMENTATION_PLAN.md) · [依赖修订](../../docs/content/DEPENDENCY_AUDIT.md)。九轮试玩范围保留；种植和宠物新增为第7批整体验收后的第8批，不提前阻塞双人主战役。
+
+
 # Decisions
 
 ## Decision Log

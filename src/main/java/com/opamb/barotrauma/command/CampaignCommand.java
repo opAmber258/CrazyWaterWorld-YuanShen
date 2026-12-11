@@ -5,6 +5,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.opamb.barotrauma.campaign.CampaignManager;
+import com.opamb.barotrauma.campaign.CampaignLobby;
 import com.opamb.barotrauma.campaign.CampaignMap;
 import com.opamb.barotrauma.campaign.CampaignState;
 import com.opamb.barotrauma.campaign.MapNode;
@@ -38,6 +39,8 @@ public final class CampaignCommand {
                 .then(CampaignAcceptanceCommand.teleportNode())
                 .then(Commands.literal("status").executes(CampaignCommand::status))
                 .then(Commands.literal("map").executes(CampaignCommand::map))
+                .then(Commands.literal("restore-checkpoint").requires(CampaignLobby::canUseRecoveryCommand)
+                        .executes(ctx -> CampaignLobby.restoreFromCommand(ctx.getSource())))
                 .then(Commands.literal("travel").requires(source -> source.hasPermission(2))
                         .then(Commands.argument("node",
                                         IntegerArgumentType.integer(0))

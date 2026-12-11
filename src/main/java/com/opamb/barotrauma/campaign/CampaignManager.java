@@ -534,6 +534,7 @@ public final class CampaignManager {
     public static void tick(MinecraftServer server) {
         ServerLevel deep = server.getLevel(ModDimensions.THE_DEEP);
         if (deep == null) return;
+        CampaignLobby.tick(deep);
         continueBorderJump(deep);
         continueDeparture(deep);
         CampaignState state = CampaignState.wallet(deep);

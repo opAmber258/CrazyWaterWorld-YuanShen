@@ -106,9 +106,13 @@ public final class DeepSeaEvents {
     /** 第一次进服的玩家直接送进哨站，并把重生点设在那里。 */
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
+        if (event.getEntity() instanceof ServerPlayer player
+                && !com.opamb.barotrauma.campaign.CampaignLobby.enabled(player.server)) {
+            enterCampaign(player);
         }
+    }
+
+    public static void enterCampaign(ServerPlayer player) {
         MinecraftServer server = player.getServer();
         if (server == null || com.opamb.barotrauma.world.shipyard.ShipyardManager.isStandaloneShipyard(server)) {
             return;
