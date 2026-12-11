@@ -206,6 +206,36 @@ public final class ShipWaterRenderer {
         return physical == null ? snapshots.fixedDryAt(pos) : physical;
     }
 
+    /** 客户端假进水触发时锁定的只读干舱水盒快照（不修改真实水面包）。 */
+    public record DryRoom(long shipId, float minX, float minY, float minZ,
+                          float maxX, float maxY, float maxZ) {}
+
+    /** 按玩家当前世界坐标只读查询所在干舱（先物理船后方块船）；不在干舱或已进水返回 null。 */
+    @org.jetbrains.annotations.Nullable
+    public static DryRoom findDryRoomAt(ClientLevel level, Vec3 worldPos) {
+        if (!RENDER_WATER || level == null || snapshotLevel != level) {
+            return null;
+        }
+        DryRoom physical = com.opamb.barotrauma.ship.vs.VsClientCompartments
+                .findDryRoom(level, worldPos, snapshots.physical());
+        if (physical != null) {
+            return physical;
+        }
+        return snapshots.findFixedDryRoom(worldPos);
+    }
+
+    /** 仅在无船水盒的海洋测试环境允许手动假进水原地锚定演示水面。 */
+    public static boolean canUseEmptyFloodDemo(ClientLevel level, Vec3 worldPos) {
+        if (!RENDER_WATER || level == null || !OceanEnvironment.isOceanDimension(level)) {
+            return false;
+        }
+        if (snapshotLevel != level) {
+            return true;
+        }
+        return snapshots.physical().boxes().length < BOX_STRIDE
+                && snapshots.nearestFixed(worldPos).boxes().length < BOX_STRIDE;
+    }
+
     /** 物理船舱室判断供潜行防掉边使用。 */
     public static boolean isInsidePhysicalCompartment(Level level, Vec3 pos) {
         return snapshotLevel == level && com.opamb.barotrauma.ship.vs.VsClientCompartments
@@ -416,6 +446,14 @@ public final class ShipWaterRenderer {
     private static WaterStats drawWater(RenderLevelStageEvent event, ClientLevel level,
                                         ShipWaterStatePacket data, float[] boxes, float dt,
                                         float seconds, ClientShip ship, Vec3 cameraPos) {
+        WaterPlacement placement = waterPlacement(data, ship == null ? null : ship.getRenderTransform(), cameraPos);
+        Matrix4d toCamera = placement.toCamera();
+        BlockPos packetToShipyard = placement.offset();
+        // 只扩展本帧渲染数组。dryAt/氧气/移动仍读取原始 ShipWaterStatePacket。
+        if (RENDER_WATER) {
+            boxes = com.opamb.barotrauma.client.psychosis.PsychosisClient.withPhantomWater(
+                    data.shipId(), boxes);
+        }
         if (boxes.length < BOX_STRIDE) {
             boolean sea = UnderwaterEffects.isOpenOcean(level, cameraPos);
             var ocean = sea || ShipWaterMaterial.hasSeaDoors()
@@ -424,9 +462,6 @@ public final class ShipWaterRenderer {
                     : new ShipWaterMaterial.Result(0, 0, false);
             return new WaterStats(0, 0, 0, ocean.refracted(), false, sea);
         }
-        WaterPlacement placement = waterPlacement(data, ship == null ? null : ship.getRenderTransform(), cameraPos);
-        Matrix4d toCamera = placement.toCamera();
-        BlockPos packetToShipyard = placement.offset();
 
         float[] renderBoxes = withOpenBreaches(level, packetToShipyard, boxes, data.breaches());
         float[] sideFlows = sideFlowsAtOpenings(level, packetToShipyard, data.sideFlows());

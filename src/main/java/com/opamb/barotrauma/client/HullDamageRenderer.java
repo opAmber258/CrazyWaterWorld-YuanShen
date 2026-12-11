@@ -237,6 +237,8 @@ public final class HullDamageRenderer {
             }
             bars.addAll(visible.targets());
         }
+        // 假裂纹只使用同一个 crumbling 贴图层；不写 HullDamage、快照或真实血条。
+        drawPhantomCracks(mc, level, matrix, cameraPos);
         if (emitParticles) {
             lastLeakParticleTick = level.getGameTime();
         }
@@ -285,6 +287,21 @@ public final class HullDamageRenderer {
         }
         // 必须无条件 endBatch（空批次会被 discard）：复用的 builder 若留在 begun 状态，
         // 下一帧 getBuffer 会继续往里累积，顶点坐标跨帧错乱。
+        CRACK_BUFFERS.endBatch(CRACK_TYPE);
+    }
+
+    private static void drawPhantomCracks(Minecraft mc, ClientLevel level, Matrix4f matrix, Vec3 cameraPos) {
+        var phantoms = com.opamb.barotrauma.client.psychosis.PsychosisClient.phantomBreaches();
+        if (phantoms.isEmpty()) {
+            return;
+        }
+        VertexConsumer vertices = CRACK_BUFFERS.getBuffer(CRACK_TYPE);
+        for (var phantom : phantoms) {
+            Matrix4d toWorld = com.opamb.barotrauma.ship.vs.VsClientTurret.shipToWorld(level, phantom.pos());
+            drawCrackCube(level, vertices, matrix, phantom.pos(),
+                    new ShipMapping(toWorld, BlockPos.ZERO), cameraPos,
+                    crackSprite(Mth.clamp(phantom.stage(), 1, 9)));
+        }
         CRACK_BUFFERS.endBatch(CRACK_TYPE);
     }
 

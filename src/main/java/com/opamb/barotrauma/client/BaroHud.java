@@ -117,7 +117,11 @@ public final class BaroHud {
 
         ClientMedicalCache.Snapshot snapshot =
                 ClientMedicalCache.snapshot(minecraft.player.getUUID());
-        float vitality = snapshot == null ? 100f : snapshot.vitality();
+        float realVitality = snapshot == null ? 100f : snapshot.vitality();
+        float phantomDrop = com.opamb.barotrauma.client.psychosis.PsychosisClient.phantomVitalityDrop();
+        // 真实活力已处于倒地或极低保底值以下时保留真实值，避免把倒地玩家画成正活力。
+        float vitality = (phantomDrop > 0f && realVitality > 8f)
+                ? Math.max(8f, realVitality - phantomDrop) : realVitality;
 
         float delta = frameDelta();
         updateAnimation(vitality, delta);
@@ -271,11 +275,8 @@ public final class BaroHud {
     private static void drawStatusIcons(GuiGraphics graphics, Minecraft minecraft,
                                         ClientMedicalCache.Snapshot snapshot,
                                         int width, int height, float s) {
-        if (snapshot == null) {
-            return;
-        }
-        List<Status> statuses = collectStatuses(snapshot);
-        if (statuses.isEmpty()) {
+        String phantomId = com.opamb.barotrauma.client.psychosis.PsychosisClient.phantomStatusId();
+        if (snapshot == null && phantomId == null) {
             return;
         }
         float infoRight = width - PADDING * 2 * s;
@@ -286,6 +287,19 @@ public final class BaroHud {
         float iconSize = ICON_SIZE * s;
         float step = (ICON_SIZE + ICON_GAP) * s;
         int maxIcons = Math.max(1, (int) Math.floor((barWidth(s) + ICON_GAP * s) / step));
+
+        List<Status> statuses = snapshot == null ? new ArrayList<>() : new ArrayList<>(collectStatuses(snapshot));
+        // 优先保留所有原本可见的真实状态图标：仅在有剩余槽位时追加假状态，不挤占真实状态进入 +N 溢出。
+        if (phantomId != null && statuses.size() < maxIcons) {
+            Status phantom = describe(phantomId);
+            boolean exists = statuses.stream().anyMatch(st -> st.label().equals(phantom.label()));
+            if (!exists) {
+                statuses.add(phantom);
+            }
+        }
+        if (statuses.isEmpty()) {
+            return;
+        }
         boolean overflow = statuses.size() > maxIcons;
         int shown = overflow ? maxIcons - 1 : statuses.size();
 

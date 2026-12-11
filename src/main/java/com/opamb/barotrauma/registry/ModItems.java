@@ -10,6 +10,7 @@ import com.opamb.barotrauma.item.GuitarItem;
 import com.opamb.barotrauma.item.InstrumentItem;
 import com.opamb.barotrauma.item.MedicalDebuggerItem;
 import com.opamb.barotrauma.item.OxygenTankItem;
+import com.opamb.barotrauma.item.PsychosisEditorItem;
 import com.opamb.barotrauma.item.TurretBinderItem;
 import com.opamb.barotrauma.item.WeldingToolItem;
 import net.minecraft.world.item.BlockItem;
@@ -335,6 +336,10 @@ public final class ModItems {
     /** 克苏鲁的注视触发器（开发者工具）：右键打开面板，选预设 / 三档 / 时长。 */
     public static final RegistryObject<Item> CTHULHU_TRIGGER = ITEMS.register("cthulhu_trigger",
             () -> new CthulhuTriggerItem(new Item.Properties().stacksTo(1)));
+
+    /** 精神病编辑器：本地幻觉导演与八通道单点测试，不改真实病症或世界状态。 */
+    public static final RegistryObject<Item> PSYCHOSIS_EDITOR = ITEMS.register("psychosis_editor",
+            () -> new PsychosisEditorItem(new Item.Properties().stacksTo(1)));
 
 
     // ---- 潜渊症矿物（独立创造页签） ----
