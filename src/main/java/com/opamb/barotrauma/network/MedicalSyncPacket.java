@@ -14,12 +14,21 @@ import java.util.function.Supplier;
  *
  * <p>target 通常是接收者自己（每秒变化同步）；治疗面板打开时也可以是队友的快照
  * （由 {@link MedicalRequestPacket} 请求）。行格式与 {@code AfflictionContainer.rows()}
- * 一致（id|LIMB|strength、t|... 治疗行）。服务端在变化时才发送。</p>
+ * 一致（id|LIMB|strength、t|... 治疗行）。患者离线、越距或暂不可诊断时，
+ * 以不可用应答清掉该 UUID 的旧快照。</p>
  */
-public record MedicalSyncPacket(UUID target, String[] rows, float vitality, boolean downed) {
+public record MedicalSyncPacket(UUID target, String[] rows, float vitality, boolean downed, boolean available) {
+
+    public MedicalSyncPacket(UUID target, String[] rows, float vitality, boolean downed) {
+        this(target, rows, vitality, downed, true);
+    }
 
     public void encode(FriendlyByteBuf buf) {
         buf.writeUUID(target);
+        buf.writeBoolean(available);
+        if (!available) {
+            return;
+        }
         buf.writeVarInt(rows.length);
         for (String row : rows) {
             buf.writeUtf(row, 256);
@@ -30,6 +39,9 @@ public record MedicalSyncPacket(UUID target, String[] rows, float vitality, bool
 
     public static MedicalSyncPacket decode(FriendlyByteBuf buf) {
         UUID target = buf.readUUID();
+        if (!buf.readBoolean()) {
+            return unavailable(target);
+        }
         int count = buf.readVarInt();
         if (count < 0 || count > AfflictionContainer.MAX_ROWS) {
             throw new IllegalArgumentException("MedicalSyncPacket row count out of range: " + count);
@@ -45,8 +57,18 @@ public record MedicalSyncPacket(UUID target, String[] rows, float vitality, bool
 
     public void handle(Supplier<NetworkEvent.Context> supplier) {
         NetworkEvent.Context context = supplier.get();
-        context.enqueueWork(() -> ClientMedicalCache.accept(target, rows, vitality, downed));
+        context.enqueueWork(() -> {
+            if (available) {
+                ClientMedicalCache.accept(target, rows, vitality, downed);
+            } else {
+                ClientMedicalCache.clear(target);
+            }
+        });
         context.setPacketHandled(true);
+    }
+
+    static MedicalSyncPacket unavailable(UUID target) {
+        return new MedicalSyncPacket(target, new String[0], 0, false, false);
     }
 
     /** 服务端辅助：把 target 的医疗快照定向发给 viewer（治疗面板请求的应答）。 */

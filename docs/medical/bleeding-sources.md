@@ -62,7 +62,7 @@ Explosion structuredamage 90~300 →
 ### 1.6 出血 → 失血 → 死亡链
 
 - `AfflictionBleeding.cs:17`：`失血 += 出血强度/60 × deltaTime`（每 60 强度出血每秒推 1 失血）
-- 出血自身活力消耗：60~100 强度段 6~10%/s（vanilla-baseline §2.2）——**出血每强度点杀伤是内伤 10 倍**（wiki 交叉验证）
+- 出血自身活力消耗在 60–100 强度段为固定 6–10 点。M5 以 1.15.38.1 的 XML 和反编译源码修正原记录的活力单位。[M5 原作核对](../M5_PARTNER_BANDAGING_20261211.md)
 - 失血强度 s → 持续 2s%/s 活力消耗（activationthreshold 5 以下无害）
 - 结论：失血永远不需要独立来源，接通出血 = "钝+出+失"三件套自动成立
 

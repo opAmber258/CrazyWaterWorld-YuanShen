@@ -1,5 +1,7 @@
 # 第 6.7 轮 · 双手持物、柜前姿态与潜水服反馈
 
+[穿服与换瓶](PLAYER_INTERACTION_PLAN.md#s-gear) · [出舱与返艇](PLAYER_INTERACTION_PLAN.md#s-dive)
+
 **第 6.7 轮继续验收，构建协议为 77。** 本次复查头灯照射角度、距离与视角跟随。新潜水服模型尚未推送，模型替换留到后续。
 
 原作参考为本机 Windows 正式版 `1.15.34.1+1db88e75e2b0a8a86d7234d05b1cf93a810b7aa1`，Steam 公开分支 build `27058199`。2026-12-06 已核对。[Steam 公开分支记录](https://steamdb.info/app/602960/depots/#branches)

@@ -68,18 +68,7 @@ public final class TreatmentRenderer {
     public static void draw(GuiGraphics g, List<Zone> zones, List<String> rows,
                             double mouseX, double mouseY, Limb selected) {
         for (Zone zone : zones) {
-            double worst = worstRatio(rows, zone.limb());
-            if (zone.limb() == Limb.HEAD) {
-                // 头部指示型全身病症（眩晕/阿片中毒等）也参与头部着色
-                for (AfflictionType type : AfflictionType.ALL) {
-                    if (type.headIndicator() && !type.limbSpecific()) {
-                        double strength = strengthOf(rows, type, null);
-                        if (strength >= type.showThreshold()) {
-                            worst = Math.max(worst, severityRatio(type, strength));
-                        }
-                    }
-                }
-            }
+            double worst = bodySeverity(rows, zone.limb());
             int fill = worst > 0 ? severityColor(worst) : HEALTHY;
             boolean hover = mouseX >= zone.x() && mouseX < zone.x() + zone.w()
                     && mouseY >= zone.y() && mouseY < zone.y() + zone.h();
@@ -143,6 +132,22 @@ public final class TreatmentRenderer {
             }
         }
         return List.of();
+    }
+
+    static double bodySeverity(List<String> rows, Limb limb) {
+        double worst = worstRatio(rows, limb);
+        if (limb == Limb.HEAD) {
+            // 头部指示型全身病症（眩晕/阿片中毒等）也参与头部着色
+            for (AfflictionType type : AfflictionType.ALL) {
+                if (type.headIndicator() && !type.limbSpecific()) {
+                    double strength = strengthOf(rows, type, null);
+                    if (strength >= type.showThreshold()) {
+                        worst = Math.max(worst, severityRatio(type, strength));
+                    }
+                }
+            }
+        }
+        return worst;
     }
 
     public static double worstRatio(List<String> rows, Limb limb) {

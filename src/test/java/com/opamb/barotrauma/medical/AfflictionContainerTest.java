@@ -82,18 +82,14 @@ class AfflictionContainerTest {
     @Test
     void vitalityIsComputedFromAfflictionsLikeVanilla() {
         // 原作 CharacterHealth.CalculateVitality：vitality = max − Σ GetVitalityDecrease
-        // （分数语义：消耗点数 = Lerp(min,max,强度) × MaxVitality）
         AfflictionContainer container = new AfflictionContainer();
         assertEquals(100.0, container.vitality(100.0), 1.0E-6);
 
-        // 出血 4（0–20 段）→ Lerp(0,2,0.2)=0.4 分数 → 40 点 → vitality 60
         container.add(AfflictionType.BLEEDING, Limb.TORSO, 4);
-        assertEquals(60.0, container.vitality(100.0), 1.0E-6);
+        assertEquals(99.6, container.vitality(100.0), 1.0E-6);
 
-        // 同一个伤害再多加一点强度，血量立即跟着算——没有"每秒积分"
         container.add(AfflictionType.BLEEDING, Limb.TORSO, 2);
-        // 强度 6 → Lerp(0,2,0.3)=0.6 分数 → 60 点 → vitality 40
-        assertEquals(40.0, container.vitality(100.0), 1.0E-6);
+        assertEquals(99.4, container.vitality(100.0), 1.0E-6);
     }
 
     @Test
@@ -113,13 +109,12 @@ class AfflictionContainerTest {
     @Test
     void multipleAfflictionsSumUpAndClampAtZero() {
         AfflictionContainer container = new AfflictionContainer();
-        container.add(AfflictionType.BLEEDING, Limb.TORSO, 4);   // 0.4 分数 → 40 点
-        container.add(AfflictionType.BLUNT_TRAUMA, Limb.TORSO, 20); // 0.2 分数 → 20 点
-        container.add(AfflictionType.OXYGEN_LOW, null, 50);      // 50 = 预警上限，0 点
-        assertEquals(40.0, container.vitality(100.0), 1.0E-6);
+        container.add(AfflictionType.BLEEDING, Limb.TORSO, 40); // 固定 4 点
+        container.add(AfflictionType.BLUNT_TRAUMA, Limb.TORSO, 95); // 95% 最大活力
+        container.add(AfflictionType.OXYGEN_LOW, null, 50);
+        assertEquals(1.0, container.vitality(100.0), 1.0E-6);
 
-        // 复合伤害把消耗推过 100：钳制到 0（死亡）
-        container.add(AfflictionType.BLEEDING, Limb.LEFT_LEG, 6);  // +0.6 分数 → 60 点
+        container.add(AfflictionType.BLEEDING, Limb.LEFT_LEG, 20); // 再扣 2 点
         assertEquals(0.0, container.vitality(100.0), 1.0E-6);
     }
 
@@ -139,17 +134,14 @@ class AfflictionContainerTest {
         AfflictionContainer container = new AfflictionContainer();
         assertEquals(100.0, container.rawVitality(100.0), 1.0E-6);
 
-        // 出血 5 → Lerp(0,2,0.25)×100 = 50 点 → raw 50（正常，掉一半血）
-        container.add(AfflictionType.BLEEDING, Limb.TORSO, 5);
+        container.add(AfflictionType.BLUNT_TRAUMA, Limb.TORSO, 50);
         assertEquals(50.0, container.rawVitality(100.0), 1.0E-6);
         assertTrue(container.rawVitality(100.0) > 0);
 
-        // 加重到出血 10 → 1.0 分数 ×100 = 100 点 → raw 0（倒地！）
-        container.add(AfflictionType.BLEEDING, Limb.TORSO, 5);
+        container.add(AfflictionType.BLUNT_TRAUMA, Limb.TORSO, 50);
         assertEquals(0.0, container.rawVitality(100.0), 1.0E-6);
 
-        // 再加重出血 20（满强度的 1/10）→ 2.0 分数 ×100 = 200 点 → 钳到 −100（真死线）
-        container.add(AfflictionType.BLEEDING, Limb.TORSO, 20);
+        container.add(AfflictionType.BLUNT_TRAUMA, Limb.TORSO, 100);
         assertEquals(AfflictionContainer.MIN_VITALITY, container.rawVitality(100.0), 1.0E-6);
 
         // 失血 25 → Lerp(0,0.75,0.5)×100 = 37.5 点 → raw 62.5（重伤但未倒地）

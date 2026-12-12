@@ -1,5 +1,7 @@
 # 造船厂（Shipyard）
 
+[独立船厂编辑与校验](PLAYER_INTERACTION_PLAN.md#s-yard) · [试航返厂](PLAYER_INTERACTION_PLAN.md#s-blueprint) · [战役购换艇待接入口](PLAYER_INTERACTION_PLAN.md#s-exchange)
+
 状态：M1 世界底座、M2 编辑器（740×416 悬浮 HUD + 14 种建模/连线工具 + 第一人称 8 种建筑工具/自适应 G 圆形轮盘/双套快捷栏/原版式 E 键背包）、M3 校验清单（问题优先折叠 + 可点击定位/下个问题跳转 + 3D 未连通/破口/连线高亮）、M4 船库后端与 UI（owner 隔离、实船校验与新开船台）、M5 试航后端（两阶段前置清场 + 登出/停服自动停泊清理 + `/barotrauma ship vs dock` 联动）已落地。当前协议 **52**。
 
 ## 目标

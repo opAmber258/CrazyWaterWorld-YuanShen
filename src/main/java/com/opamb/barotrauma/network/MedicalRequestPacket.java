@@ -13,6 +13,8 @@ import java.util.function.Supplier;
  */
 public record MedicalRequestPacket(UUID target) {
 
+    public static final double MAX_DISTANCE_SQUARED = 36.0;
+
     public void encode(FriendlyByteBuf buf) {
         buf.writeUUID(target);
     }
@@ -29,10 +31,13 @@ public record MedicalRequestPacket(UUID target) {
                 return;
             }
             ServerPlayer targetPlayer = requester.server.getPlayerList().getPlayer(target);
-            if (targetPlayer != null
+            if (targetPlayer != null && (targetPlayer == requester
+                    || (targetPlayer.isAlive() && !targetPlayer.isSpectator()
                     && targetPlayer.level() == requester.level()
-                    && requester.distanceToSqr(targetPlayer) <= 36.0) {
+                    && requester.distanceToSqr(targetPlayer) <= MAX_DISTANCE_SQUARED))) {
                 MedicalSyncPacket.respondSnapshot(requester, targetPlayer);
+            } else {
+                ModNetwork.sendToPlayer(requester, MedicalSyncPacket.unavailable(target));
             }
         });
         context.setPacketHandled(true);

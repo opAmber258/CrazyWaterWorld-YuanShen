@@ -14,6 +14,7 @@ import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.settings.KeyConflictContext;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 @Mod.EventBusSubscriber(modid = BarotraumaMod.MOD_ID, value = Dist.CLIENT)
@@ -39,15 +40,27 @@ public final class CorpseDragClient {
 
     private static void sendDragRequest() {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || !minecraft.player.isAlive() || minecraft.player.isSpectator()
-                || minecraft.screen != null || minecraft.isPaused() || !minecraft.mouseHandler.isMouseGrabbed()) return;
-        int entityId = CorpseDragPacket.NO_TARGET;
-        if (minecraft.hitResult instanceof EntityHitResult hit) {
-            Entity target = hit.getEntity();
-            if (target instanceof HammerheadEntity || target instanceof HammerheadEntity.HammerheadPart) {
-                entityId = target.getId();
-            }
-        }
-        ModNetwork.sendToServer(new CorpseDragPacket(entityId));
+        if (!canRequestDrag(minecraft)) return;
+        Entity target = pickedDragTarget(minecraft);
+        ModNetwork.sendToServer(new CorpseDragPacket(target == null ? CorpseDragPacket.NO_TARGET : target.getId()));
+    }
+
+    @Nullable
+    static HammerheadEntity focusedDraggableCorpse(Minecraft minecraft) {
+        if (!canRequestDrag(minecraft)) return null;
+        Entity target = pickedDragTarget(minecraft);
+        HammerheadEntity corpse = HammerheadEntity.corpseDragParent(target);
+        return corpse != null && corpse.canStartCorpseDrag(minecraft.player, target) ? corpse : null;
+    }
+
+    private static boolean canRequestDrag(Minecraft minecraft) {
+        return minecraft.player != null && minecraft.player.isAlive() && !minecraft.player.isSpectator()
+                && minecraft.screen == null && !minecraft.isPaused() && minecraft.mouseHandler.isMouseGrabbed();
+    }
+
+    @Nullable
+    private static Entity pickedDragTarget(Minecraft minecraft) {
+        return minecraft.hitResult instanceof EntityHitResult hit && HammerheadEntity.corpseDragParent(hit.getEntity()) != null
+                ? hit.getEntity() : null;
     }
 }

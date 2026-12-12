@@ -41,7 +41,7 @@ import java.util.Map;
  *   <li>信息框内只留实时 3D 头像（原作这里还有职业图标和名字，MC 没有对应物）。</li>
  * </ul>
  * 其余沿用原作：血条底边压住信息框顶边 10、状态图标在血条上方间距 11、
- * 图标与血条同高、横向间距 5、右对齐。</p>
+ * 图标独立于血条缩放、横向间距 5、右对齐。</p>
  *
  * <p>数值来自 {@link ClientMedicalCache}（活力 + 病症行）；活力条动画照原作
  * {@code CharacterHealth}：受伤后绿色残影延迟 1 秒再以 1 倍条速追上，同时整条
@@ -108,6 +108,7 @@ public final class BaroHud {
             return;
         }
         GuiGraphics graphics = event.getGuiGraphics();
+        TargetInteractionHud.render(minecraft, graphics);
         int width = graphics.guiWidth();
         int height = graphics.guiHeight();
         if (width < 320 || height < 200) {
@@ -128,7 +129,7 @@ public final class BaroHud {
         updateHeadFollow(minecraft.player, delta);
         // 先画信息框/头像（内部会 flush），再画血条和图标，保证血条压在信息框顶边上。
         drawPortrait(graphics, minecraft, width, height, s);
-        drawBar(graphics, minecraft, width, height, s, vitality);
+        drawBar(graphics, width, height, s, vitality);
         drawStatusIcons(graphics, minecraft, snapshot, width, height, s);
         drawCrateShelfHint(graphics, minecraft);
     }
@@ -199,11 +200,7 @@ public final class BaroHud {
 
     /** 原作 {@code CharacterHealth.UpdateHUD}：条、残影、脉动。 */
     private static void updateAnimation(float vitality, float delta) {
-        float target = Mth.clamp(vitality / 100f, 0f, 1f);
-        if (vitality < 0f) {
-            // 原作 MinVitality：倒地后条从 0 反向涨到 1（越接近真死越长）。
-            target = Mth.clamp(1f - vitality / (float) AfflictionContainer.MIN_VITALITY, 0f, 1f);
-        }
+        float target = vitalityFraction(vitality);
 
         if (!Float.isNaN(lastTarget) && vitality < lastTarget - 0.05f) {
             pulseTimer = 1f;
@@ -227,7 +224,7 @@ public final class BaroHud {
         }
     }
 
-    private static void drawBar(GuiGraphics graphics, Minecraft minecraft, int width, int height,
+    private static void drawBar(GuiGraphics graphics, int width, int height,
                                 float s, float vitality) {
         float infoRight = width - PADDING * 2 * s;
         float infoTop = height - PADDING * 2 * s - INFO_H * s;
@@ -242,6 +239,24 @@ public final class BaroHud {
         float barTop = centerY - barH * pulse * 0.5f;
         float barBottom = centerY + barH * pulse * 0.5f;
 
+        drawVitalityBar(graphics, left, barTop, right, barBottom, s, vitality, barSize, shadowSize);
+    }
+
+    static void drawVitalityBar(GuiGraphics graphics, int x, int y, int width, int height, float vitality) {
+        float fraction = vitalityFraction(vitality);
+        drawVitalityBar(graphics, x, y, x + width, y + height, height / BAR_H, vitality, fraction, fraction);
+    }
+
+    private static float vitalityFraction(float vitality) {
+        // Downed players show their remaining reserve between zero vitality and death.
+        return vitality < 0f
+                ? Mth.clamp(1f - vitality / (float) AfflictionContainer.MIN_VITALITY, 0f, 1f)
+                : Mth.clamp(vitality / 100f, 0f, 1f);
+    }
+
+    private static void drawVitalityBar(GuiGraphics graphics, float left, float barTop,
+                                        float right, float barBottom, float s, float vitality,
+                                        float fillFraction, float shadowFraction) {
         frame(graphics, left, barTop, right, barBottom);
         float inset = Math.max(2f, 4f * s);
         float innerLeft = left + inset;
@@ -252,13 +267,13 @@ public final class BaroHud {
                 Math.round(innerRight), Math.round(innerBottom), TRACK);
 
         float trackWidth = innerRight - innerLeft;
-        float shadowW = Math.round(trackWidth * Mth.clamp(shadowSize, 0f, 1f));
+        float shadowW = Math.round(trackWidth * Mth.clamp(shadowFraction, 0f, 1f));
         if (shadowW > 0f) {
             graphics.fill(Math.round(innerLeft), Math.round(innerTop),
                     Math.round(innerLeft + shadowW), Math.round(innerBottom), SHADOW);
         }
 
-        float fillW = Math.round(trackWidth * Mth.clamp(barSize, 0f, 1f));
+        float fillW = Math.round(trackWidth * Mth.clamp(fillFraction, 0f, 1f));
         if (fillW > 0f) {
             int color = healthColor(Mth.clamp(vitality / 100f, 0f, 1f));
             int fillRight = Math.round(innerLeft + fillW);
@@ -304,17 +319,16 @@ public final class BaroHud {
         int shown = overflow ? maxIcons - 1 : statuses.size();
 
         Font font = minecraft.font;
-        int index = 0;
-        for (int i = 0; i < shown; i++) {
-            Status status = statuses.get(i);
+        for (int index = 0; index < shown; index++) {
+            Status status = statuses.get(index);
             float x = right - (index + 1) * step + ICON_GAP * s;
-            drawStatusIcon(graphics, font, x, top, iconSize, s, status.label(), status.color());
-            index++;
+            MedicalArt.drawAfflictionIcon(graphics, status.type(), status.strength(),
+                    Math.round(x), Math.round(top), Math.round(iconSize));
         }
         if (overflow) {
             int hidden = statuses.size() - shown;
-            float x = right - (index + 1) * step + ICON_GAP * s;
-            drawStatusIcon(graphics, font, x, top, iconSize, s, "+" + hidden, FRAME_LIGHT);
+            float x = right - (shown + 1) * step + ICON_GAP * s;
+            drawStatusOverflow(graphics, font, x, top, iconSize, "+" + hidden);
         }
     }
 
@@ -322,27 +336,25 @@ public final class BaroHud {
         return INFO_W * s + BAR_FRAME_W * Math.min(s, 1f);
     }
 
-    private static void drawStatusIcon(GuiGraphics graphics, Font font, float x, float y,
-                                       float size, float s, String label, int color) {
+    private static void drawStatusOverflow(GuiGraphics graphics, Font font, float x, float y,
+                                           float size, String label) {
         int l = Math.round(x);
         int t = Math.round(y);
         int r = Math.round(x + size);
         int b = Math.round(y + size);
         graphics.fill(l, t, r, b, 0xCC0A0C0E);
         graphics.fill(l + 1, t + 1, r - 1, b - 1, 0xCC171C1F);
-        frameLine(graphics, l, t, r, b, color);
-        if (size < 8f || label.isEmpty()) {
+        frameLine(graphics, l, t, r, b, FRAME_LIGHT);
+        if (size < 8f) {
             return;
         }
-        // 图标可能比两个字窄（血条压扁/低分辨率），整体缩放文字而不是把“缺氧”截成一个字。
-        int colorText = color | 0xFF000000;
         float textScale = Math.min(1f, (size - 2f) / Math.max(1, font.width(label)));
         com.mojang.blaze3d.vertex.PoseStack pose = graphics.pose();
         pose.pushPose();
         pose.translate((l + r) * 0.5f, (t + b) * 0.5f, 0f);
         pose.scale(textScale, textScale, 1f);
         graphics.drawString(font, label, -font.width(label) / 2,
-                -font.lineHeight / 2 + 1, colorText, false);
+                -font.lineHeight / 2 + 1, FRAME_LIGHT, false);
         pose.popPose();
     }
 
@@ -422,13 +434,23 @@ public final class BaroHud {
         if (snapshot == cachedStatusSnapshot) {
             return cachedStatusList;
         }
-        Map<String, Double> strengths = new LinkedHashMap<>();
-        for (String row : snapshot.rows()) {
+        cachedStatusList = summarizeStatuses(snapshot.rows());
+        cachedStatusSnapshot = snapshot;
+        return cachedStatusList;
+    }
+
+    static List<Status> summarizeStatuses(List<String> rows) {
+        Map<AfflictionType, Double> strengths = new LinkedHashMap<>();
+        for (String row : rows) {
             if (row == null || row.startsWith("t|")) {
                 continue;
             }
             String[] parts = row.split("\\|");
             if (parts.length < 2) {
+                continue;
+            }
+            AfflictionType type = AfflictionType.byId(parts[0]);
+            if (type == null) {
                 continue;
             }
             double strength;
@@ -437,56 +459,21 @@ public final class BaroHud {
             } catch (NumberFormatException ignored) {
                 continue;
             }
-            if (strength > 0.0) {
-                strengths.merge(parts[0], strength, Double::sum);
+            if (MedicalStatusStyle.visibleInHud(type, strength)) {
+                strengths.merge(type, strength, Double::sum);
             }
         }
         List<Status> result = new ArrayList<>();
-        for (Map.Entry<String, Double> entry : strengths.entrySet()) {
-            AfflictionType type = AfflictionType.byId(entry.getKey());
-            if (type == null || entry.getValue() < Math.max(0.01, type.showThreshold())) {
-                continue;
-            }
-            Status def = describe(entry.getKey());
-            result.add(new Status(def.label(), def.color(), entry.getValue(),
-                    type.vitalityDecrease(entry.getValue(), 100.0)));
-        }
+        strengths.forEach((type, total) -> {
+            double strength = Math.min(total, type.maxStrength());
+            result.add(new Status(type, strength, type.vitalityDecrease(strength, 100.0)));
+        });
         result.sort(Comparator.comparingDouble(Status::drain).reversed()
                 .thenComparing(Comparator.comparingDouble(Status::strength).reversed()));
-        cachedStatusSnapshot = snapshot;
-        cachedStatusList = result;
-        return result;
+        return List.copyOf(result);
     }
 
-    private record Status(String label, int color, double strength, double drain) {
-    }
-
-    /** 病症 id → HUD 图标短名/颜色（原作图标是位图，这里用两字标签代替）。 */
-    private static Status describe(String id) {
-        int color = switch (id) {
-            case "blunttrauma" -> 0xFFC46A3A;
-            case "bleeding" -> 0xFFD9433F;
-            case "burn" -> 0xFFE07A2A;
-            case "bloodloss" -> 0xFF9E2B2B;
-            case "oxygenlow" -> 0xFF43B7C7;
-            case "stun" -> 0xFFE0C44A;
-            case "opiateoverdose" -> 0xFF7BA05B;
-            case "opiateaddiction" -> 0xFF8C8F52;
-            case "opiatewithdrawal" -> 0xFF9A8A55;
-            case "organdamage" -> 0xFFB060C0;
-            case "radiationsickness" -> 0xFF9BD13C;
-            default -> 0xFFB0B6BB;
-        };
-        String key = switch (id) {
-            case "blunttrauma", "bleeding", "burn", "bloodloss", "oxygenlow", "stun",
-                    "opiateoverdose", "opiateaddiction", "opiatewithdrawal",
-                    "organdamage", "radiationsickness" -> id;
-            default -> "unknown";
-        };
-        String label = net.minecraft.network.chat.Component
-                .translatable("hud.barotrauma.status." + key).getString();
-        return new Status(label, color, 0, 0);
-    }
+    record Status(AfflictionType type, double strength, double drain) {}
 
     /** 原作 {@code GradientLerp(vitality, Low, Medium, High)}。 */
     private static int healthColor(float t) {
@@ -501,7 +488,7 @@ public final class BaroHud {
                 : lerpColor(HEALTH_MID, HEALTH_HIGH, num - 1f);
     }
 
-    private static int lerpColor(int from, int to, float t) {
+    static int lerpColor(int from, int to, float t) {
         float clamped = Mth.clamp(t, 0f, 1f);
         int a = channelLerp(from >> 24, to >> 24, clamped);
         int r = channelLerp(from >> 16, to >> 16, clamped);

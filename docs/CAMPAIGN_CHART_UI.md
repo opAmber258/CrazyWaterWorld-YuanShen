@@ -1,5 +1,7 @@
 # 战役海图绘制与交互
 
+[玩家在离港海图选线与勾选报价](PLAYER_INTERACTION_PLAN.md#s-depart)
+
 原作基准为 **1.15.33.2**，Steam build **26920098**，本机 ProductVersion 后缀为 `9a0a459131613b4285fe9f2ea829a4311826bd7e`。客户端证据来自该安装版 DLL 的反编译。[官方战役说明](https://barotraumagame.com/wiki/Campaign#Map)。
 
 原版驾驶台或离港提示进入战役地图页。单机和多人战役选择 Map 页，`CampaignUI.CreateUI` 创建全幅地图、自定义绘制组件和隐藏的右侧详情。`DrawMap`、`UpdateMap` 调用 `Map.Draw`、`Map.Update`。选线触发 `OnLocationSelected → CampaignUI.SelectLocation`，勾选状态进入战役任务状态，多人发送地图状态；开始按钮经离港状态检查及空任务确认后，单机开始转场，多人请求开启轮次。

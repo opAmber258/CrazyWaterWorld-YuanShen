@@ -1,25 +1,36 @@
 package com.opamb.barotrauma.client;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.medical.MedicalItem;
+import com.opamb.barotrauma.network.MedicalRequestPacket;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.MovementInputUpdateEvent;
 import net.minecraftforge.client.event.RenderGuiOverlayEvent;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
+import net.minecraftforge.client.settings.KeyConflictContext;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
 
 /**
  * 医疗交互与倒地表现的客户端钩子（仅客户端注册，服务端永不加载本类）：
  * <ul>
- *   <li>AttackEntityEvent：手持药品左键队友 = 打开对方的身体面板（取消攻击）。</li>
+ *   <li>Health：打开准星所指队友的健康面板；E 背包查看自己。</li>
  *   <li>MovementInputUpdateEvent：倒地时清空移动输入（不能移动）。</li>
  *   <li>ComputeCameraAngles：倒地时**视角完全锁定**——拖动鼠标无法转视角（用户指令：
  *       "视角固定"指的就是这个），锁定在倒地瞬间的朝向。</li>
@@ -29,6 +40,10 @@ import net.minecraftforge.fml.common.Mod;
  */
 @Mod.EventBusSubscriber(modid = BarotraumaMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class MedicalClientHooks {
+
+    static final KeyMapping OPEN_HEALTH = new KeyMapping("key.barotrauma.health",
+            KeyConflictContext.UNIVERSAL, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H,
+            "key.categories.barotrauma");
 
     /** 1.20.1 的心数图集（Gui.GUI_ICONS_LOCATION 是 private，自定义同路径）。 */
     private static final ResourceLocation GUI_ICONS =
@@ -131,28 +146,92 @@ public final class MedicalClientHooks {
         }
     }
 
-    /** 手持药品左键玩家 → 打开对方的身体面板（而不是打人）。 */
     @SubscribeEvent
-    public static void onAttackEntity(AttackEntityEvent event) {
-        if (!(event.getEntity() instanceof net.minecraft.client.player.LocalPlayer player)) {
-            return;
+    public static void onRenderInventoryEffects(ScreenEvent.RenderInventoryMobEffects event) {
+        if (event.getScreen() instanceof MedicalInventoryScreen inventory) {
+            inventory.positionStatusEffects(event);
         }
-        if (!(event.getTarget() instanceof net.minecraft.world.entity.player.Player target)
-                || target == event.getEntity()) {
-            return;
+    }
+
+    @SubscribeEvent
+    public static void onHealthKey(InputEvent.Key event) {
+        if (event.getAction() == GLFW.GLFW_PRESS
+                && OPEN_HEALTH.isActiveAndMatches(InputConstants.getKey(event.getKey(), event.getScanCode()))
+                && !InputConstants.isKeyDown(Minecraft.getInstance().getWindow().getWindow(), GLFW.GLFW_KEY_F3)) {
+            toggleHealth();
         }
-        ItemStack mainHand = player.getMainHandItem();
-        if (!(mainHand.getItem() instanceof com.opamb.barotrauma.medical.MedicalItem)) {
-            return;
+    }
+
+    @SubscribeEvent
+    public static void onHealthMouse(InputEvent.MouseButton.Pre event) {
+        if (event.getAction() == GLFW.GLFW_PRESS
+                && OPEN_HEALTH.isActiveAndMatches(InputConstants.Type.MOUSE.getOrCreate(event.getButton()))
+                && toggleHealth()) {
+            event.setCanceled(true);
         }
-        event.setCanceled(true);
-        var self = ClientMedicalCache.snapshot(player.getUUID());
-        if (self != null && self.downed()) {
-            player.displayClientMessage(Component.literal("你已重伤倒地，等待救援"), true);
-            return;
+    }
+
+    private static boolean toggleHealth() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.screen instanceof MedicalInventoryScreen inventory && !inventory.viewingSelf()) {
+            inventory.onClose();
+            return true;
         }
-        Minecraft.getInstance().setScreen(
-                new MedicalScreen(target.getUUID(), target.getName().getString()));
+        LocalPlayer player = worldHealthPlayer(minecraft);
+        if (player == null) {
+            return false;
+        }
+        if (isDowned(player)) {
+            player.displayClientMessage(Component.literal("你已重伤倒地，等待队友救援"), true);
+            return true;
+        }
+        Player patient = resolvePatient(player, minecraft.hitResult);
+        if (patient == null) return false;
+        minecraft.setScreen(new MedicalInventoryScreen(player, patient));
+        return true;
+    }
+
+    @Nullable
+    static Player focusedPatient(Minecraft minecraft) {
+        LocalPlayer player = worldHealthPlayer(minecraft);
+        if (player == null || isDowned(player)) return null;
+        return resolvePatient(player, minecraft.hitResult);
+    }
+
+    private static LocalPlayer worldHealthPlayer(Minecraft minecraft) {
+        LocalPlayer player = minecraft.player;
+        if (player == null || minecraft.level == null || !player.isAlive() || player.isSpectator()
+                || minecraft.screen != null || minecraft.getOverlay() != null || minecraft.isPaused()
+                || !minecraft.isWindowActive() || !minecraft.mouseHandler.isMouseGrabbed()
+                || WorldLabelClient.active() || ShipyardClient.inShipyard() || TurretClient.isActive()) {
+            return null;
+        }
+        return player;
+    }
+
+    private static boolean isDowned(LocalPlayer player) {
+        var snapshot = ClientMedicalCache.snapshot(player.getUUID());
+        return snapshot != null && snapshot.downed();
+    }
+
+    /** The HUD and health input both use Minecraft's current pick, including its reach and occlusion. */
+    @Nullable
+    private static Player resolvePatient(LocalPlayer player, HitResult hit) {
+        if (hit instanceof EntityHitResult entityHit && entityHit.getEntity() instanceof Player target
+                && target != player && target.isAlive() && !target.isSpectator()
+                && player.distanceToSqr(target) <= MedicalRequestPacket.MAX_DISTANCE_SQUARED) {
+            return target;
+        }
+        return null;
+    }
+
+    /** Keep holding medicine from turning an accidental click into a melee hit. */
+    @SubscribeEvent
+    public static void onAttackWithMedicine(AttackEntityEvent event) {
+        if (event.getEntity() instanceof LocalPlayer player && event.getTarget() instanceof Player
+                && player.getMainHandItem().getItem() instanceof MedicalItem) {
+            event.setCanceled(true);
+        }
     }
 
     /** 倒地时无法移动（清空移动输入；视角由相机锁接手）。 */
@@ -238,21 +317,6 @@ public final class MedicalClientHooks {
                 com.opamb.barotrauma.medical.ModMedicalItems.BLOOD_PACK.get(),
                 com.opamb.barotrauma.medical.ModMedicalItems.SALINE.get(),
                 com.opamb.barotrauma.medical.ModMedicalItems.NALOXONE.get());
-    }
-
-    /** 右键打开自己的健康界面（背包在左 + 医疗面板在右——用户指令）。 */
-    public static void openSelfTreatScreen() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null) {
-            return;
-        }
-        var self = ClientMedicalCache.snapshot(minecraft.player.getUUID());
-        if (self != null && self.downed()) {
-            minecraft.player.displayClientMessage(Component.literal("你已重伤倒地，等待队友救援"), true);
-            return;
-        }
-        minecraft.setScreen(new MedicalScreen(minecraft.player.getUUID(),
-                minecraft.player.getName().getString()));
     }
 
     /**
