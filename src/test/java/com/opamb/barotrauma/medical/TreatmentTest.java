@@ -2,7 +2,9 @@ package com.opamb.barotrauma.medical;
 
 import com.opamb.barotrauma.medical.affliction.AfflictionContainer;
 import com.opamb.barotrauma.medical.affliction.AfflictionType;
+import com.opamb.barotrauma.medical.affliction.DamageConversions;
 import com.opamb.barotrauma.medical.affliction.Limb;
+import com.opamb.barotrauma.medical.affliction.TreatmentSpec;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,6 +25,29 @@ class TreatmentTest {
         container.tickSecond();
         assertEquals(28.4, container.strength(AfflictionType.BLEEDING, Limb.TORSO), 1.0E-6);
         assertEquals(28.5 / 60.0 - 0.1, container.strength(AfflictionType.BLOODLOSS, null), 1.0E-6);
+    }
+
+    @Test
+    void survivableFallBandageFollowsTheChosenLegThroughSaveAndLoad() {
+        AfflictionContainer patient = new AfflictionContainer();
+        for (var injury : DamageConversions.fromFall(7)) {
+            patient.add(injury.type(), injury.limb(), injury.strength());
+        }
+        assertEquals(63, patient.rawVitality(100), 1.0E-6);
+        patient.tickSecond();
+        double priorBloodloss = patient.strength(AfflictionType.BLOODLOSS, null);
+        for (var effect : TreatmentSpec.BANDAGE.effects()) {
+            patient.applyTreatment(effect.type(), Limb.LEFT_LEG, effect.perSecond(), effect.seconds());
+        }
+        patient.tickSecond();
+
+        AfflictionContainer rejoined = new AfflictionContainer();
+        patient.rows().forEach(rejoined::loadRow);
+        assertTrue(rejoined.rows().contains("t|bleeding|LEFT_LEG|1.5|19.0"));
+        rejoined.tickSecond();
+        assertEquals(6.7, rejoined.strength(AfflictionType.BLEEDING, Limb.LEFT_LEG), 1.0E-6);
+        assertEquals(9.7, rejoined.strength(AfflictionType.BLEEDING, Limb.RIGHT_LEG), 1.0E-6);
+        assertTrue(rejoined.strength(AfflictionType.BLOODLOSS, null) > priorBloodloss);
     }
 
     @Test

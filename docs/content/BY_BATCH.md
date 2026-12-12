@@ -1,5 +1,7 @@
 # 按施工批次查交付
 
+[各批可交本人的玩家场景与准备档](../PLAYER_INTERACTION_PLAN.md#trials)
+
 三个节点依次为基础可用、完整功能、最终验收。含独立操作的中间批标“分项”。同一条目可跨批签。原行是唯一施工记录。
 
 <a id="functional-batches"></a>

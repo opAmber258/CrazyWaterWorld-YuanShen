@@ -1,6 +1,7 @@
 package com.opamb.barotrauma.medical.bridge;
 
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.campaign.CampaignLobby;
 import com.opamb.barotrauma.equipment.ArmorModifiers;
 import com.opamb.barotrauma.medical.MedicalCapabilities;
 import com.opamb.barotrauma.medical.MedicalDamageTypes;
@@ -130,6 +131,11 @@ public final class MedicalEvents {
             player.getFoodData().setSaturation(0.0F);
         }
         if (player.tickCount % 20 != 0) {
+            return;
+        }
+        // The dedicated lobby temporarily uses spectator mode. Keep the saved patient
+        // state and pause treatment until the player rejoins the campaign.
+        if (player instanceof ServerPlayer serverPlayer && CampaignLobby.waiting(serverPlayer)) {
             return;
         }
         if (player.isSpectator()
@@ -284,7 +290,7 @@ public final class MedicalEvents {
         return true;
     }
 
-    /** 服务端也要取消“手持药品左键玩家”：客户端取消只影响本地攻击，攻击包仍会到服务端。 */
+    /** 手持药品误点队友时，服务端也要阻止近战伤害。 */
     @SubscribeEvent
     public static void onAttackEntity(AttackEntityEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer attacker)) {

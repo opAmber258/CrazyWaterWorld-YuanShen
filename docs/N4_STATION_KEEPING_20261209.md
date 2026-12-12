@@ -1,6 +1,10 @@
 # N4 · 实船航点定点保持 · 2026-12-09
 
-**结论：儒艮双人实机验收通过。** 正前方接近、越点制动回位和水平已稳时单独调深，均在同一艘航行中的实船上连续保持 30 秒。两端在服务端达标后显示「定点保持」，乙随后切回手动并推进实船。
+**本轮玩家操作：把实艇停在选定航点旁，确认稳住后把舵交给同伴。** 下文通过记录来自脚本驱动双客户端。
+
+[N4 玩家如何发现航点、确认稳船及交接操舵](PLAYER_INTERACTION_PLAN.md#s-hold)
+
+**结论：儒艮双客户端技术验证通过。** 正前方接近、越点制动回位和水平已稳时单独调深，均在同一艘航行中的实船上连续保持 30 秒。两端在服务端达标后显示「定点保持」，乙随后切回手动并推进实船。
 
 [双端合辑](../build/n4-hold/evidence/n4-dual.mp4) · [连续 30 秒双端录像](../build/n4-hold/evidence/n4-hold-30s.mp4) · [服务端逐刻 CSV](../build/n4-hold/proof/server/hold.csv) · [甲客户端读数](../build/n4-hold/evidence/a-client.txt) · [乙客户端读数](../build/n4-hold/evidence/b-client.txt) · [指标汇总](../build/n4-hold/evidence/metrics.txt)
 

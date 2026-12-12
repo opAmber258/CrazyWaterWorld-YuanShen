@@ -30,6 +30,7 @@ public final class ClientSetup {
     public static void onRegisterKeyMappings(net.minecraftforge.client.event.RegisterKeyMappingsEvent event) {
         event.register(CampaignClient.OPEN_MAP);
         event.register(CrewSpectatorClient.CREW);
+        event.register(MedicalClientHooks.OPEN_HEALTH);
         event.register(UnderwaterMovement.TOGGLE_NATURAL_SINK);
         event.register(PowerClient.OPEN_POWER);
         event.register(TurretClient.TOGGLE_FIRE_MODE);

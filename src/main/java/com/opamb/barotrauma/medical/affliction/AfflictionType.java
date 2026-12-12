@@ -31,13 +31,13 @@ public final class AfflictionType {
             "blunttrauma", true, 200.0, 0.0,
             List.of(new Tier(0, 200, 0, 2, 0)));
 
-    /** 出血（REQUIREMENTS「流血」）。原作：部位，四段递增掉血，-0.1/s 轻微自愈。 */
+    /** 出血：四段扣除固定活力点数，强度自然衰减 0.1/s。 */
     public static final AfflictionType BLEEDING = new AfflictionType(
             "bleeding", true, 100.0, 0.0,
             List.of(new Tier(0, 20, 0, 2, -0.1),
                     new Tier(20, 40, 2, 4, -0.1),
                     new Tier(40, 60, 4, 6, -0.1),
-                    new Tier(60, 100, 6, 10, -0.1)));
+                    new Tier(60, 100, 6, 10, -0.1)), false, false, 0.0);
 
     public static final AfflictionType LACERATIONS = new AfflictionType(
             "lacerations", true, 200.0, 0.0,

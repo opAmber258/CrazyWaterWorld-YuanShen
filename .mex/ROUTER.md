@@ -42,7 +42,7 @@ edges:
     condition: when publishing changes (走流程 / /publish) — art-only checks and direct main push, or general MEX bookkeeping and PR
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 ---
 
 架构/内容入口：[系统施工](../docs/COOP_SYSTEM_CONSTRUCTION.md) · [内容计划](../docs/CONTENT_IMPLEMENTATION_PLAN.md) · [批准决定](../docs/APPROVED_DECISIONS.md) · [2026-12-11 缺口与排期审计](../docs/content/DEPENDENCY_AUDIT.md)。当前近期顺序 N4 → R4 → M5；种植 W11、宠物 Z7 在第7批整体验收后进入第8批。
@@ -268,7 +268,11 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 - L1 unit tests (46, including `HullDamageNbtTest`) pass; 3 GameTests and L3 `.smoketest-vs` passed earlier.
 - **医疗系统（PR #28 已合并 2026-11-07，含 17 条复审修复）**：病症即血量模型（取消原版玩家伤害/回血，vitality=100−Σ病症消耗，原作 CalculateVitality 语义源码核对）；部位鉴定按伤害来源（摔=腿、投射物=命中高度、近战=躯干；头部不做外伤）；六药（绷带/凝胶/吗啡/血袋/盐水/纳洛酮）+芬太尼，数值对照原作 XML；双界面（E 背包=窄条辅助健康栏+拖拽/双击用药，右键药品=治疗面板点选部位+对症方框）；重伤倒地状态机（≤0 倒地可救、≤−100 真死、自然流失同伤势挂钩）；饱食度机制移除。M0 底表 `docs/medical/vanilla-baseline.md`（§8 vitality 语义源码核对）。L1 医疗测试 29 个全绿、L3 任务链冒烟 PASS；合并后 main 复跑 L1 全绿（2026-11-08）。
   - **出血来源已接通（2026-11-08 方案 A）**：近战 +出血 5×HP×50%、投射物 +2.5×HP×100%、爆炸 ≥8HP 时 5% 概率 40 固定强度、摔落 ≥6HP 双腿各 10；失血由出血推进自动产生（原作 AfflictionBleeding 语义）。设计文档 `docs/medical/bleeding-sources.md`（原作 XML 行号索引）。**downedDrain 已按原版语义移除**（0 以下无额外流失，原 CharacterHealth.cs 复核）。
-  - **未决**：L2 医疗用例缺 gameteststructures 模板（环境基建）；缺氧第二来源（舱内 O2）依赖氧气模块 issue #24；出血来源待实机验收。
+  - **M5 同伴包扎**（2026-12-11，协议 80）功能通过，待本人体验复验。普通权限双端已复测摔伤、同伴指定部位用药、药尽、越距和重连。本人初验后将开窗入口改为可重绑的 H，空手对准队友可查看其伤势，自查入口为 E。世界提示与开窗共用患者选择，显示实际绑定和目标姓名。E 和 H 共用加高的背包右侧医疗栏，人体为六块方形轮廓，活力条复用右下角 HUD，职业徽章待职业接入。E 看本人，H 从准星打开队友，同屏使用操作者自己的背包；旧 H 独立窗已撤。新版双人体验待本人复验。其余伤源、盐水和全身药效对照各按原批次验证。[M5 验收记录](../docs/M5_PARTNER_BANDAGING_20261211.md)
+  - **M5 界面补项**（2026-12-11）：扫描区左侧列当前部位病症，悬停可读名称、档位、说明和实际治疗状态。推荐只显示持有的药品。新版双端包扎、健康部位切换、同连接 H 开合与越距刷新已实测，待本人体验确认。[逐项对照与实机记录](../docs/M5_MEDICAL_UI_PARITY_20261211.md)
+  - **医疗 HUD 图标**（2026-12-11）：头像上方改用本地原作图集。HUD 在合并同类伤势前按单处强度筛选。HUD 与医疗侧栏按伤势占上限的平方根取色，已在单人生存副本以三个测试强度核对，并通过 601 项 JUnit。[HUD 补项记录](../docs/M5_MEDICAL_UI_PARITY_20261211.md#右下角状态图标与伤势颜色)
+  - **准星角色提示**（2026-12-11，协议 81）：复用 H 治疗、G 拖拽的目标解析，按原作姓名、拖拽、治疗的顺序排列，Alt 期间让位。H 自查依 [D12](../docs/APPROVED_DECISIONS.md#d12) 移除。[准星提示验收](../docs/TARGET_INTERACTION_HINTS_20261211.md)
+  - **历史未决**：L2 医疗用例缺 gameteststructures 模板（环境基建）；缺氧第二来源（舱内 O2）依赖氧气模块 issue #24。
 - **开发者工具（PR #37/#38/#40，2026-11-08）**：创造模式独立页签 `itemGroup.barotrauma.dev`（图标医疗调试器）。内容：`medical_debugger`（右键开面板，六部位+全身逐病症 ±1/±10/±100、活力覆盖可设负数；`MedicalDebugPacket` 服务端校验创造/权限≥2；`AfflictionContainer.vitalityOverride` 以 `v|值` 行持久化）、`67`（从主页签挪来）、`cpu_6700x3d`（Blockbench 建模的 2-element 方块，128×64 双贴图 + 32×32 物品栏图标）、`cthulhu_trigger`（一个物品选全部预设/档位/时长）。**坑**：创造模式每秒清空病况的上帝模式要对携带调试器的玩家豁免；`PostChain.passes` 在正式包是 SRG `f_110009_`，反射必须走 `ObfuscationReflectionHelper`。详见 `patterns/developer-tools.md`、`patterns/cthulhu-post-processing.md`、`patterns/blockbench-modeling.md`。
 - **物品与材料页签（2026-11-09）**：创造模式新增 `itemGroup.barotrauma.materials`「潜渊症-物品与材料」，首批两个乐器：`clown_horn`（右键一声，服务端 tick 限流，不使用物品冷却 UI）与 `guitar`（长按右键持续演奏 C–Am–F–G 琶音占位曲目，松手停止）。贴图与音效全部程序化生成（`tools/gen_instrument_textures.py`、`tools/gen_instrument_sounds.py`），**不复制原版/维基素材**；6700X3D 放置时不弹提示，右键已放置的方块显示 CPU/GPU/内存面板。
 - **克苏鲁的注视（PR #38/#40，2026-11-08；2026-11-09 加平面凝视/万花筒）**：8 个纯视觉 MobEffect 预设（鱼眼/深渊低语/星之彩/时间涟漪/静电噪点/梦境漂移/平面凝视/万花筒），共用一套后处理 `shaders/post/cthulhu_gaze.json`（`Mode` 0–7 + `Strength` uniform）；客户端按 amplifier 换算 0.35/0.65/1.0 强度，按 0.05/tick 淡入、0.028/tick 淡出（中档约 0.7s / 1.2s，满档约 1.0s / 1.8s），叠加 FOV 呼吸与镜头滚转；8 张 18×18 `textures/mob_effect/cthulhu_*.png` 统一暗紫眼图标。静电是 3 像素细行带 + 16Hz 重掷 + 3% 概率错位；梦境是 6×4 网格规则透视错位（阈限空间感）。**平面凝视走投影矩阵**：`CameraProjectionMixin` 把透视与正交按 `FLAT_BASE 0.28 ± FLAT_WOBBLE 0.09` 混合，第四档「满」（仅该预设，amplifier 3）= 完全正交。**万花筒走核心顶点着色器**：`tools/gen_kaleido_shaders.py` 生成 5 个 `assets/minecraft/shaders/core/*.vsh` 覆盖（地形 4 + 粒子；**不覆盖 entity 系列**，否则背包/快捷栏图标和掉落物会被一起折），`ShaderUniformMixin` 用实例字段缓存 location 直传 `Kaleido`；形变是连续径向折返 + 六瓣角向调制（不要用无条件镜像，最弱档也会不可玩），强度 `strength × 0.5 × 呼吸`。详见 `patterns/cthulhu-post-processing.md`。

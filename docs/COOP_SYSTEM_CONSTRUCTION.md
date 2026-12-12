@@ -1,5 +1,9 @@
 # 潜艇合作生存模组系统架构与施工规划
 
+每次派工先写一句本轮要本人走通的操作，按[开工、首次交付与复测](PLAYER_INTERACTION_PLAN.md#round-workflow)执行。下表保留系统依赖与批次。
+
+[全项目玩家交互与能力反查](PLAYER_INTERACTION_PLAN.md#coverage) · [分批本人试玩](PLAYER_INTERACTION_PLAN.md#trials) · [当前 M5 单页卡](M5_PLAYER_TRIAL.md)
+
 本地主线 `83317ce`（2026-12-09，协议 78）。设计对象是一艘可步行、可损坏、可修复的物理潜艇，以及能跨多个港口、多人掉线和存档重启继续运行的合作战役。首个试玩版本由两名真人轮岗，船员 AI 后接。下文的责任边界也适用于同一个 Java 类内的多个职责；可以沿用已有类实现，无须为边界各建一个新框架。
 
 **施工单元是一个可单独造出、测坏、修好和复用的能力。** 例如“泵排水”只写泵所在舱的水量，取电压的规则归设备系统，决定人是否缺氧的规则归生存与医疗。即使整趟航程还没验完，已经验证的泵也能交给下一位开发者使用。九轮试玩表只在文末作为端到端验收索引。[原九轮试玩表](COOP_CAMPAIGN_ARCHITECTURE.md)
@@ -180,7 +184,7 @@ flowchart TD
 | **M2** 环境和命中如何成为实际伤势 | M1 I5 F8 | 唯一伤害入口处理护甲、方向、部位与伤型，防止 MC 和医疗重复扣血 | 入口：由玩法或运行时触发。入随伤害 [MedicalEvents](../src/main/java/com/opamb/barotrauma/medical/bridge/MedicalEvents.java) [DamageConversions](../src/main/java/com/opamb/barotrauma/medical/affliction/DamageConversions.java)；测 [DamageConversionsTest](../src/test/java/com/opamb/barotrauma/medical/DamageConversionsTest.java) | 不同伤源与现版本原作逐项复核 | 同一次跌伤、攻击、缺氧各有唯一结果，护甲只修正适用伤源 |
 | **M3** 活力何时使人失能、恢复或死亡 | M1 | 按病症计算活力，控制倒地行动、治疗资格和死亡通知 | 入口：由玩法或运行时触发。规则 [MedicalEvents](../src/main/java/com/opamb/barotrauma/medical/bridge/MedicalEvents.java) [AfflictionContainer](../src/main/java/com/opamb/barotrauma/medical/affliction/AfflictionContainer.java)；测 [AfflictionContainerTest](../src/test/java/com/opamb/barotrauma/medical/AfflictionContainerTest.java)；入随玩家受伤 | 普通救回与跨死亡阈值的双端证据 | 依次跨过倒地、救起、死亡条件；每次状态变化只触发相应事件一次 |
 | **M4** 施救者如何看对人和部位 | M1 B2 | 按维度、距离、目标 UUID 请求快照，显示部位、病症、自身/他人 | 入口：直接操作。实现见 [MedicalRequestPacket](../src/main/java/com/opamb/barotrauma/network/MedicalRequestPacket.java) [MedicalScreen](../src/main/java/com/opamb/barotrauma/client/MedicalScreen.java) [ClientMedicalCache](../src/main/java/com/opamb/barotrauma/client/ClientMedicalCache.java) | 面板持续查看队友时的新鲜度及目标切换待证 | 两名不同伤情船员互查，目标和部位可辨，越距不得取最新现场状态 |
-| **M5** 治疗操作如何只影响所选患者 | M2 M3 M4 I2 | 校验施救者、药品位置及目标，登记即时/持续药效并扣药，返回结果 | 入口：直接操作。实现见 [MedicalTreatPacket](../src/main/java/com/opamb/barotrauma/network/MedicalTreatPacket.java) [TreatmentSpec](../src/main/java/com/opamb/barotrauma/medical/affliction/TreatmentSpec.java)；测 [TreatmentTest](../src/test/java/com/opamb/barotrauma/medical/TreatmentTest.java)；缺该动作双端记录；旧版单机出血验收清单 [项目实测记录](../STATUS.md) | 原作基准、部位选错和并发/药物用尽的双端验证 | 按开工单三复现局部出血，核对双方用药、目标强度、另一伤处和后续失血 |
+| **M5** 治疗操作如何只影响所选患者 | M2 M3 M4 I2 | 校验施救者、药品位置及目标，登记持续药效并扣药，刷新双方 | **功能通过，待本人体验复验。** [双端证据与试玩记录](M5_PARTNER_BANDAGING_20261211.md) · [治疗请求](../src/main/java/com/opamb/barotrauma/network/MedicalTreatPacket.java) | 等本人反馈目标辨识、部位选择、操作、布局与治疗反馈。生理盐水及全身药效对照进入第 2 批 | 本人从正常入口完成同伴包扎并确认体验 |
 | **M6** 伤势和剩余药效如何跨登录 | M1 R1 | 序列化强度、治疗剩余和倒地，区别换维度与死亡克隆 | 入口：由玩法或运行时触发。规则 [MedicalProvider](../src/main/java/com/opamb/barotrauma/medical/MedicalProvider.java) [MedicalEvents](../src/main/java/com/opamb/barotrauma/medical/bridge/MedicalEvents.java)；测 [AfflictionContainerTest](../src/test/java/com/opamb/barotrauma/medical/AfflictionContainerTest.java) | 持续治疗中断线、停服及重生清理待实测 | 重连原患者续当前药效；死亡克隆走对应清理规则，不转移给旁人 |
 | **M7** 诊所如何报价并治疗指定患者 | M5 T2 | 读取症状、服务资格、阵营价和所选治疗，由经济确认付款 | 入口：直接操作。实现见 [MedicalClinicService](../src/main/java/com/opamb/barotrauma/station/MedicalClinicService.java) [ClinicPricing](../src/main/java/com/opamb/barotrauma/station/ClinicPricing.java)；测 [ClinicPricingTest](../src/test/java/com/opamb/barotrauma/station/ClinicPricingTest.java) [ClinicFocusTest](../src/test/java/com/opamb/barotrauma/client/gui/ClinicFocusTest.java) | 目标改变、两人同时付款和疗后刷新 | 同伤不同声望报价可解释，确认一次扣一次，余额不足保留原伤 |
 | **M8** 高级病症及其治疗链怎样扩展 | M1 M2 M5 | 逐个增加感染、毒性、药物副作用的来源、阶段、传播条件、逆转和死因<br>**补充职责：**追加遗传材料鉴定、质量、精炼、合并、污染、效果与持有者绑定；I5 管穿戴，I3 管槽，I8 管加工，R2 管恢复协议。 | 入口：部分路径。部分规则 [AfflictionType](../src/main/java/com/opamb/barotrauma/medical/affliction/AfflictionType.java) [ModMedicalItems](../src/main/java/com/opamb/barotrauma/medical/ModMedicalItems.java) 有部分病症和药品；[医疗底表](medical/vanilla-baseline.md) | 每种病症的来源、药效与传播条件覆盖不齐<br>第6批逐药及基因效果；来源在第7批的留该批补签；仅种植/宠物专属获取或效果第8批。 | 每个开放病种分别验正常获得、恶化、正确/错误处置、保存与终态<br>每药每个部位/目标/时效/副作用与其病症逐项签收；样本移交、移除、换装、死亡及重登不残留或叠加，获取另列证据。 |
@@ -352,7 +356,9 @@ flowchart TD
 
 ### 施工单一　N4　运动中的实船在航点定点保持
 
-**2026-12-09 已验收。** 同版专服与两个客户端实测，含航点坐标、刚体速度、保持时刻和乙接舵。结果见 [N4 双端实船验收](N4_STATION_KEEPING_20261209.md)。
+[玩家从哪里进入、怎样操作及何时交本人](PLAYER_INTERACTION_PLAN.md#s-hold)
+
+**2026-12-09 双客户端技术验证通过。** 同版专服与两个客户端实测，含航点坐标、刚体速度、保持时刻和乙接舵。结果见 [N4 双端实船验收](N4_STATION_KEEPING_20261209.md)。
 
 **交付目的。** 船长可以把艇停在安全水域，交给队友值守或离开舵位。这个动作被靠近设施、采矿、返艇和驻守复用。旧版有“锁位后仍漂到 20.6 格”的实测，后续协议 66 加入了控制器回归，但只有“正在稳船”的现场记录。12 月 9 日自动航点驱动艇移动的证据保留。[历史实船现象](../PLAN.md) · [后续复测](ROUND_5_ACCEPTANCE.md) · [近期航行](ROUND_DUO_FLOOD_20261209.md)
 
@@ -362,7 +368,9 @@ flowchart TD
 
 ### 施工单二　R4　专服团灭后的检查点恢复入口
 
-**2026-12-09 已验收。** 上线先进入战役大厅。团灭后管理员在结算处发起恢复，专服安全关闭，重启后两人重新加入。单人和局域网原有路径也通过回归。测试场景、数据对照、模式限制和仍待验证的分支见 [R4 独立验收记录](R4_DEDICATED_CHECKPOINT_RECOVERY.md)。
+[玩家从哪里进入、怎样操作及何时交本人](PLAYER_INTERACTION_PLAN.md#s-restore)
+
+**2026-12-09 双客户端技术验证通过。** 上线先进入战役大厅。团灭后管理员在结算处发起恢复，专服安全关闭，重启后两人重新加入。单人和局域网原有路径也通过回归。测试场景、数据对照、模式限制和仍待验证的分支见 [R4 独立验收记录](R4_DEDICATED_CHECKPOINT_RECOVERY.md)。
 
 **交付目的。** 一次全灭后，两名船员有清楚的续局路径。有幸存者时可继续当前航次。专服以 [CampaignLobby](../src/main/java/com/opamb/barotrauma/campaign/CampaignLobby.java) 处理加入与恢复资格，以 [DedicatedCheckpointRestore](../src/main/java/com/opamb/barotrauma/campaign/DedicatedCheckpointRestore.java) 在下次启动时安全替换整份存档。
 
@@ -371,6 +379,12 @@ flowchart TD
 **完成条件。** 分别测有效快照、无/损坏快照、未授权请求、重复请求，以及世界仍持锁。成功时两名普通船员能重新加入并控制角色，节点、船、货、钱与任务等于同一检查点，团灭航次零奖励。失败时保留可启动的原世界，输出能指导服主行动的原因。正常停服续航与单人/LAN 恢复各做一个回归；已设铁人死亡及硬核限制继续生效。交专服启动方式、两端画面、快照前后字段对照和恢复失败记录。解锁 V5 专服团灭续局、R5 中断验证以及后续高风险遭遇试玩。[既有分支](FIRST_VOYAGE.md)
 
 ### 施工单三　M5　同伴针对指定部位用药
+
+[玩家从哪里进入、怎样操作及何时交本人](PLAYER_INTERACTION_PLAN.md#medical-flow)
+
+[最新医疗侧栏的逐项核对、双端实测与本人验收单](M5_MEDICAL_UI_PARITY_20261211.md)
+
+**功能通过，待本人体验复验。** 普通权限双端已实测私有绷带采购、真实摔伤、指定部位包扎、距离、患者切换、最后一份连点、重连及倒地自用拒绝。本人初验反馈需按原作使用 H 打开医疗面板，其余操作正常。入口已改为默认 H，开窗前显示当前绑定和准星所指患者。待本人复验 E 自查及 H 队友包扎，经本人确认后结单。[准星目标提示](TARGET_INTERACTION_HINTS_20261211.md)生理盐水及全身药效对照进入第 2 批基础药品验收。[M5 实机验收](M5_PARTNER_BANDAGING_20261211.md)
 
 **交付目的。** 两人都受伤时，乙能识别甲的伤处、用自己的绷带止甲的出血，知道接下来是否仍需处理失血。它是工程事故、舱外受伤和战斗救援的共同前置。现有包已检查距离、维度、目标存活、施救者行动能力和药品来源；已有部位药效与治疗单测。首要工作是把实际伤源、患者、部位、消耗者及两个视角接成可复验的一次操作。[治疗请求](../src/main/java/com/opamb/barotrauma/network/MedicalTreatPacket.java) · [诊断请求](../src/main/java/com/opamb/barotrauma/network/MedicalRequestPacket.java) · [药效状态](../src/main/java/com/opamb/barotrauma/medical/affliction/AfflictionContainer.java)
 

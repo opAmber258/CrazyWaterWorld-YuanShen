@@ -1,5 +1,7 @@
 # 按系统能力查内容
 
+[从能力反查玩家操作与后台结果](../PLAYER_INTERACTION_PLAN.md#coverage)
+
 [134项能力及前置图](../COOP_SYSTEM_CONSTRUCTION.md) · [分批施工](BY_BATCH.md)。
 
 <a id="cap-b1"></a>
