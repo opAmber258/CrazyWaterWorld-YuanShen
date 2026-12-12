@@ -65,13 +65,7 @@ final class CampaignLocalText {
     }
 
     private static Map<String, List<String>> load(String language) {
-        String configured = System.getProperty("barotrauma.referenceGame", System.getenv("BAROTRAUMA_REFERENCE_GAME"));
-        List<Path> installations = configured == null ? List.of(
-                Path.of("D:/Steam/steamapps/common/Barotrauma"),
-                Path.of("C:/Program Files (x86)/Steam/steamapps/common/Barotrauma"))
-                : List.of(Path.of(configured));
-        Path home = installations.stream().filter(path -> Files.isDirectory(path.resolve("Content/Texts")))
-                .findFirst().orElse(null);
+        Path home = LocalReferenceGame.findInstallation("Content/Texts");
         if (home == null) return Map.of();
         Map<String, List<String>> data = new HashMap<>();
         Path folder = home.resolve("Content/Texts").resolve(language);

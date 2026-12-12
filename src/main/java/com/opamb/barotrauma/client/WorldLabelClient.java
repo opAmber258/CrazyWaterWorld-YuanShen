@@ -21,6 +21,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraftforge.api.distmarker.Dist;
@@ -275,12 +276,10 @@ public final class WorldLabelClient {
         var drawnBlocks = new HashSet<BlockPos>();
         for (Candidate candidate : candidates) {
             if (drawnBlocks.contains(candidate.owner)) continue;
-            Vec3 relative = candidate.anchor.subtract(camera);
-            var point = matrix.transform(new Vector4f((float) relative.x, (float) relative.y, (float) relative.z, 1));
-            if (point.w <= 0 || Math.abs(point.x) > point.w || Math.abs(point.y) > point.w
-                    || Math.abs(point.z) > point.w) continue;
-            int x = Math.round((point.x / point.w + 1) * drawnWidth / 2);
-            int y = Math.round((1 - point.y / point.w) * drawnHeight / 2);
+            Vec2 screen = projectAnchor(matrix, candidate.anchor.subtract(camera), drawnWidth, drawnHeight);
+            if (screen == null) continue;
+            int x = Math.round(screen.x);
+            int y = Math.round(screen.y);
             int h = mc.font.lineHeight + 2 * PADDING;
             int w = mc.font.width(candidate.name) + 2 * PADDING;
             var box = WorldLabelLayout.place(x, y, w, h, drawnWidth, drawnHeight - 24, occupied);
@@ -290,6 +289,14 @@ public final class WorldLabelClient {
             if (candidate.owner != null) drawnBlocks.add(candidate.owner);
         }
         labels = projected;
+    }
+
+    @org.jetbrains.annotations.Nullable
+    static Vec2 projectAnchor(Matrix4f matrix, Vec3 relative, int width, int height) {
+        var point = matrix.transform(new Vector4f((float) relative.x, (float) relative.y, (float) relative.z, 1));
+        if (point.w <= 0 || Math.abs(point.x) > point.w || Math.abs(point.y) > point.w
+                || Math.abs(point.z) > point.w) return null;
+        return new Vec2((point.x / point.w + 1) * width / 2, (1 - point.y / point.w) * height / 2);
     }
 
     private static void outline(RenderLevelStageEvent event, Minecraft mc, Candidate candidate) {

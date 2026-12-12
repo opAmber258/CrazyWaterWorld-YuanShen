@@ -1,5 +1,7 @@
 # 6.2 基础玩家交互盘点
 
+[抱箱、存放与交接的玩家验收](PLAYER_INTERACTION_PLAN.md#s-cargo)
+
 首批只调整儒艮号箱子货架。容器界面按 Minecraft 槽位手势验收，这是本轮批准的交互差异。双手栏位已选方案 A。存储、快捷键和持握机制沿用当前实现。
 
 原作暂比采用本机 **1.15.33.2+9a0a459131613b4285fe9f2ea829a4311826bd7e / Steam build 26920098**。Steam public 已见 build **27058199**，其同版 XML、二进制和交互未核对。下表「原作」除特别注明，均为本机版依据。[Steam public](https://steamdb.info/app/602960/depots/#branches)

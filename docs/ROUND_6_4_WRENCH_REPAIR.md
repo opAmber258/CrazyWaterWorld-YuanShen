@@ -1,5 +1,7 @@
 # 第 6.4 轮 · 扳手维修反馈与水泵受损冒烟
 
+[设备维修玩家场景与原验收范围](PLAYER_INTERACTION_PLAN.md#s-repair)
+
 ## 原作核对
 
 2026-12-04 固定为本机《潜渊症》`1.15.34.1+1db88e75e2b0a8a86d7234d05b1cf93a810b7aa1`，Steam 正式分支 build `27058199`。[Steam 正式分支](https://steamdb.info/app/602960/depots/#branches)。依据安装目录的 `Content` 和同批 `Barotrauma.dll`。原作窗口启动到了「按任意键继续」，桌面输入未进入菜单，因此原作行为以下均为实际加载配置与源码核对，原作玩家画面仍待核对。

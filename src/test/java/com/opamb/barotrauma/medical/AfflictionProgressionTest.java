@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 病症推进数学对照 vanilla-baseline.md §2 的原作数值。
  *
  * <p>vitalityDecrease 语义（原作 Affliction.GetVitalityDecrease，源码已核对）：
- * XML 的 min/maxvitalitydecrease 是最大生命的分数，消耗点数 = Lerp × MaxVitality。
+ * 仅启用 multiplybymaxvitality 的效果将插值乘以最大活力。
  * wiki 交叉验证：钝器伤满强度 2.0 分数 × 100 = 200 点 / 200 强度 = −1 vitality per strength ✓</p>
  */
 class AfflictionProgressionTest {
@@ -21,14 +21,12 @@ class AfflictionProgressionTest {
 
     @Test
     void bleedingDrainMatchesVanillaTiers() {
-        // 0-20 段: Lerp(0,2,s/20)×100 —— 强度 10 → 1.0 分数 → 100 点
-        assertEquals(100.0, AfflictionType.BLEEDING.vitalityDecrease(10, MAX_VITALITY), 1.0E-6);
-        // 段边界连续：20 → 2 分数 = 200 点，40 → 400，60 → 600
-        assertEquals(200.0, AfflictionType.BLEEDING.vitalityDecrease(20, MAX_VITALITY), 1.0E-6);
-        assertEquals(400.0, AfflictionType.BLEEDING.vitalityDecrease(40, MAX_VITALITY), 1.0E-6);
-        assertEquals(600.0, AfflictionType.BLEEDING.vitalityDecrease(60, MAX_VITALITY), 1.0E-6);
-        // 上限 100 → 10 分数 = 1000 点（必死；原作出血是第一优先级威胁）
-        assertEquals(1000.0, AfflictionType.BLEEDING.vitalityDecrease(100, MAX_VITALITY), 1.0E-6);
+        assertEquals(1.0, AfflictionType.BLEEDING.vitalityDecrease(10, MAX_VITALITY), 1.0E-6);
+        assertEquals(2.0, AfflictionType.BLEEDING.vitalityDecrease(20, MAX_VITALITY), 1.0E-6);
+        assertEquals(4.0, AfflictionType.BLEEDING.vitalityDecrease(40, MAX_VITALITY), 1.0E-6);
+        assertEquals(6.0, AfflictionType.BLEEDING.vitalityDecrease(60, MAX_VITALITY), 1.0E-6);
+        assertEquals(10.0, AfflictionType.BLEEDING.vitalityDecrease(100, MAX_VITALITY), 1.0E-6);
+        assertEquals(1.0, AfflictionType.BLEEDING.vitalityDecrease(10, 200.0), 1.0E-6);
     }
 
     @Test

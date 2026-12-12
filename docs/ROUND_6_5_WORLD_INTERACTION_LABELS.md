@@ -1,5 +1,7 @@
 # 第 6.5 轮　世界互动标签
 
+[目标重叠、鼠标交接与改键的玩家场景](PLAYER_INTERACTION_PLAN.md#s-focus)
+
 2026-12-06 核对。本机 `Barotrauma.exe` 为 **1.15.34.1+1db88e75e2b0a8a86d7234d05b1cf93a810b7aa1**，Steam build **27058199**，与本日 public 分支一致。行为依据本机同版 DLL 和 XML。 [Steam 正式分支记录](https://steamdb.info/app/602960/depots/#branches)
 
 ## 开工对照

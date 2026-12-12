@@ -1,5 +1,7 @@
 # 双人航行中抢修进水 · 2026-12-09
 
+[玩家发现来水、隔断、焊补与排水](PLAYER_INTERACTION_PLAN.md#s-flood)
+
 **结论：本次儒艮生存副本中的双人航行、门控过水、焊接封口、启泵排水和两次在途重连通过。** 本地主线基线 `9bc2fae`，协议 78。专用服与甲、乙两个 Forge 1.20.1 客户端先共用基线，再共用同一份修复后开发构建。沿用[舱水验收](ROUND_SHIP_WATER_FLOW_20261207.md)的原作参考版本 1.15.34.1。此前同类记录覆盖单人舱水、单独移动的船体和旧版双端登录，无可用于本轮的同构建双端航行记录。
 
 [同步双端录像](../build/duo-flood/evidence/duo-flood.mp4) · [甲的画面](../build/duo-flood/evidence/a-repair.mp4) · [乙的画面](../build/duo-flood/evidence/b-flood.mp4) · [服务端时刻与水量](../build/duo-flood/evidence/server-states.txt) · [甲客户端采样](../build/duo-flood/evidence/a-client.txt) · [乙客户端采样](../build/duo-flood/evidence/b-client.txt)

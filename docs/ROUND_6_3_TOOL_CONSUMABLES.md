@@ -1,4 +1,6 @@
 
+
+[换瓶与跨设备余量的玩家验收](PLAYER_INTERACTION_PLAN.md#s-gear)
 # 工具耗材使用、耗尽和更换
 
 ## 原作依据

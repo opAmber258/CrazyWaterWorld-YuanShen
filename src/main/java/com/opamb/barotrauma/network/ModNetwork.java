@@ -62,7 +62,8 @@ public final class ModNetwork {
     // 77：潜水装备供氧、头灯与双手持物反馈。
     // 78：舱水同步包携带每处破口的实际流量强度。
     // 79：专服战役大厅与检查点恢复。
-    private static final String PROTOCOL = "79";
+    // 81: synchronize the corpse drag owner for the targeting HUD.
+    private static final String PROTOCOL = "81";
     private static final ResourceLocation MAIN_CHANNEL = new ResourceLocation(BarotraumaMod.MOD_ID, "main");
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             MAIN_CHANNEL,

@@ -1,5 +1,7 @@
 # 生物与生态
 
+[首遇、追踪与撤离](../PLAYER_INTERACTION_PLAN.md#s-enemy) · [尸体拖拽与目标资格](../PLAYER_INTERACTION_PLAN.md#drag-matrix) · [最后一批宠物](../PLAYER_INTERACTION_PLAN.md#s-pet)
+
 共 77 项。[总入口与评级口径](../CONTENT_IMPLEMENTATION_PLAN.md) · [按施工批次查询](BY_BATCH.md) · [按能力查询](BY_CAPABILITY.md)。
 
 批次顺序为基础可用、完整功能、最终验收。F4/F5 的证据范围见最后一列。原作路径相对于 Content/。A/ 指模组客户端资源，D/ 指模组数据。

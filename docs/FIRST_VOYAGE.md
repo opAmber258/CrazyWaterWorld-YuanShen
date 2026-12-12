@@ -1,5 +1,7 @@
 # 战役首航 0→1 回归
 
+[新建与加入](PLAYER_INTERACTION_PLAN.md#s-join) · [离港](PLAYER_INTERACTION_PLAN.md#s-depart) · [靠泊结算](PLAYER_INTERACTION_PLAN.md#s-dock) · [死亡观战](PLAYER_INTERACTION_PLAN.md#s-death)
+
 使用启用 VS2 的旧固定图存档，或在测试 JVM 加 `-Dbarotrauma.legacyCampaignFixture=true` 后创建回归专用存档。默认新档使用[生成海图](CAMPAIGN_MAP_GENERATION.md#正常玩法复测)。两名玩家在起始站与站务员对话领报价，在商人处买一件补给并选择「送至潜艇」。回船右键导航终端，打开离港海图，选 B 中继站和货运报价。进入航段后检查货架和舱内补给，驾驶到 B 站入口并用终端对接。结算后核对共享余额、合同和船上库存。
 
 | 场景 | 船和船员 | 货物、钱包和任务 |

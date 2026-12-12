@@ -1,5 +1,7 @@
 # 第 4 轮 · 寒冷深穴信标站
 
+[从发现信标到恢复传输的玩家入口](PLAYER_INTERACTION_PLAN.md#s-beacon)
+
 ## 原作依据
 
 2026-12-01 开工基线为 **1.15.33.2，Steam 公开分支 build 26920098**。本机 `Barotrauma.exe` 版本后缀为 `9a0a459131613b4285fe9f2ea829a4311826bd7e`，`appmanifest_602960.acf` 的 build ID 与公开分支一致。公告正文列的是 1.15.30.0。行为以本机同版 `Barotrauma.dll`、`DedicatedServer.dll`、`Content/ContentPackages/Vanilla.xml` 注册的 XML 和 gzip `.sub` 为准。未取得匹配版本的公共源码快照。官方 Wiki 用于核对玩家流程，以下数值采用本版安装数据和结算代码。 [Steam 更新公告](https://store.steampowered.com/news/app/602960/view/719048701512778979) · [Steam 公开分支](https://steamdb.info/app/602960/depots/) · [官方信标站说明](https://barotraumagame.com/wiki/Beacon_Stations)

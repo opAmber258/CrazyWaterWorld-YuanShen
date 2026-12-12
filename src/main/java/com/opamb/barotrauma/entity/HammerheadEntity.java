@@ -64,6 +64,7 @@ import software.bernie.geckolib.core.object.PlayState;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -179,7 +180,8 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
     private LivingEntity strikeVictim;
     private long encounterRound = Long.MIN_VALUE;
     private final ItemStackHandler corpseItems = new ItemStackHandler(CORPSE_SLOTS);
-    private UUID corpseDragger;
+    private static final EntityDataAccessor<Optional<UUID>> CORPSE_DRAGGER =
+            SynchedEntityData.defineId(HammerheadEntity.class, EntityDataSerializers.OPTIONAL_UUID);
     private int grabbedPart = -1;
     private double dragSlack;
     private Vec3 corpseVelocity = Vec3.ZERO;
@@ -209,6 +211,7 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
         entityData.define(BEND, 0);
         entityData.define(STROKE, 0);
         entityData.define(CORPSE_ROLL, 0F);
+        entityData.define(CORPSE_DRAGGER, Optional.empty());
         for (var pose : CLAW_POSE) entityData.define(pose, 0);
     }
 
@@ -1128,13 +1131,14 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
     private void tickCorpse(ServerLevel server) {
         Vec3 center = bodyCenter();
         Vec3 pull = Vec3.ZERO;
+        UUID corpseDragger = entityData.get(CORPSE_DRAGGER).orElse(null);
         if (corpseDragger != null) {
             Player player = server.getPlayerByUUID(corpseDragger);
             Vec3 grip = corpseGrip(grabbedPart);
             if (player == null || !player.isAlive() || player.isSpectator() || player.level() != server
                     || grip.distanceToSqr(player.position()) > DRAG_RELEASE_DISTANCE * DRAG_RELEASE_DISTANCE) {
                 if (player != null) tellCorpseDrag(player, "released");
-                corpseDragger = null;
+                entityData.set(CORPSE_DRAGGER, Optional.empty());
             } else {
                 Vec3 tether = player.getBoundingBox().getCenter().subtract(grip);
                 double stretch = tether.length() - dragSlack;
@@ -1235,38 +1239,54 @@ public final class HammerheadEntity extends Mob implements GeoEntity {
                 Component.keybind("key.barotrauma.hammerhead_corpse")), true);
     }
 
+    @Nullable
+    public static HammerheadEntity corpseDragParent(@Nullable Entity target) {
+        if (target instanceof HammerheadPart limb) return limb.getParent();
+        return target instanceof HammerheadEntity hammerhead ? hammerhead : null;
+    }
+
+    private boolean isCorpseDragReachable(Player player, Entity target) {
+        return isDeadOrDying() && !isRemoved()
+                && canReachCorpseBox(player.getEyePosition(), target.getBoundingBox());
+    }
+
+    public boolean canStartCorpseDrag(Player player, Entity target) {
+        return isCorpseDragReachable(player, target) && entityData.get(CORPSE_DRAGGER).isEmpty()
+                && draggedCorpse(player) == null;
+    }
+
+    @Nullable
+    private static HammerheadEntity draggedCorpse(Player player) {
+        // The grab point can be on the tail, well away from the entity's center.
+        for (HammerheadEntity corpse : player.level().getEntitiesOfClass(HammerheadEntity.class,
+                player.getBoundingBox().inflate(DRAG_RELEASE_DISTANCE + 14))) {
+            if (corpse.entityData.get(CORPSE_DRAGGER).filter(player.getUUID()::equals).isPresent()) {
+                return corpse;
+            }
+        }
+        return null;
+    }
+
     public static boolean toggleCorpseDrag(ServerLevel level, Player player, int targetId) {
         if (!player.isAlive() || player.isSpectator() || player.level() != level) return false;
-        // The grab point can be on the tail, well away from the entity's center.
-        for (HammerheadEntity corpse : level.getEntitiesOfClass(HammerheadEntity.class,
-                player.getBoundingBox().inflate(DRAG_RELEASE_DISTANCE + 14))) {
-            if (player.getUUID().equals(corpse.corpseDragger)) {
-                corpse.corpseDragger = null;
-                tellCorpseDrag(player, "released");
-                return true;
-            }
+        HammerheadEntity dragged = draggedCorpse(player);
+        if (dragged != null) {
+            dragged.entityData.set(CORPSE_DRAGGER, Optional.empty());
+            tellCorpseDrag(player, "released");
+            return true;
         }
 
         Entity target = level.getEntityOrPart(targetId);
-        HammerheadEntity corpse;
-        int part = -1;
-        if (target instanceof HammerheadPart limb) {
-            corpse = limb.getParent();
-            part = limb.getId() - corpse.getId() - 1;
-        } else if (target instanceof HammerheadEntity hammerhead) {
-            corpse = hammerhead;
-        } else {
-            return false;
-        }
-        if (!corpse.isDeadOrDying() || corpse.isRemoved()
-                || !corpse.canReachCorpseBox(player.getEyePosition(), target.getBoundingBox())) return false;
-        if (corpse.corpseDragger != null) {
+        HammerheadEntity corpse = corpseDragParent(target);
+        if (corpse == null || !corpse.isCorpseDragReachable(player, target)) return false;
+        if (corpse.entityData.get(CORPSE_DRAGGER).isPresent()) {
             tellCorpseDrag(player, "busy");
             return false;
         }
 
+        int part = target instanceof HammerheadPart ? target.getId() - corpse.getId() - 1 : -1;
         corpse.grabbedPart = part;
-        corpse.corpseDragger = player.getUUID();
+        corpse.entityData.set(CORPSE_DRAGGER, Optional.of(player.getUUID()));
         corpse.dragSlack = Mth.clamp(player.getBoundingBox().getCenter().distanceTo(corpse.corpseGrip(part)), 1.5, 3.5);
         tellCorpseDrag(player, "grabbed");
         return true;

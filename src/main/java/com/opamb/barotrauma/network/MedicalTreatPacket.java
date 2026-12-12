@@ -1,10 +1,12 @@
 package com.opamb.barotrauma.network;
 
+import com.opamb.barotrauma.BarotraumaMod;
 import com.opamb.barotrauma.medical.MedicalCapabilities;
 import com.opamb.barotrauma.medical.MedicalItem;
 import com.opamb.barotrauma.medical.affliction.AfflictionContainer;
 import com.opamb.barotrauma.medical.affliction.Limb;
 import com.opamb.barotrauma.medical.affliction.TreatmentSpec;
+import com.opamb.barotrauma.medical.bridge.MedicalEvents;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -40,7 +42,7 @@ public record MedicalTreatPacket(UUID target, String limb, String itemId, boolea
         NetworkEvent.Context context = supplier.get();
         context.enqueueWork(() -> {
             ServerPlayer user = context.getSender();
-            if (user == null) {
+            if (user == null || !user.isAlive() || user.isSpectator()) {
                 return;
             }
             ServerPlayer targetPlayer = user.server.getPlayerList().getPlayer(target);
@@ -52,14 +54,18 @@ public record MedicalTreatPacket(UUID target, String limb, String itemId, boolea
                 user.displayClientMessage(Component.literal("目标已死亡"), true);
                 return;
             }
+            if (targetPlayer.isSpectator()) {
+                user.displayClientMessage(Component.translatable("medical.barotrauma.patient_unavailable"), true);
+                return;
+            }
             if (targetPlayer != user && (targetPlayer.level() != user.level()
-                    || user.distanceToSqr(targetPlayer) > 36.0)) {
+                    || user.distanceToSqr(targetPlayer) > MedicalRequestPacket.MAX_DISTANCE_SQUARED)) {
                 user.displayClientMessage(Component.literal("距离太远"), true);
                 return;
             }
             AfflictionContainer userContainer = MedicalCapabilities.container(user);
             if (userContainer == null
-                    || userContainer.rawVitality(com.opamb.barotrauma.medical.bridge.MedicalEvents.MAX_VITALITY) <= 0) {
+                    || userContainer.rawVitality(MedicalEvents.MAX_VITALITY) <= 0) {
                 user.displayClientMessage(Component.literal("你重伤倒地，无法用药"), true);
                 return;
             }
@@ -67,12 +73,6 @@ public record MedicalTreatPacket(UUID target, String limb, String itemId, boolea
             if (targetContainer == null) {
                 return;
             }
-            if (targetPlayer == user
-                    && targetContainer.rawVitality(com.opamb.barotrauma.medical.bridge.MedicalEvents.MAX_VITALITY) <= 0) {
-                user.displayClientMessage(Component.literal("你已倒地，等待队友救援"), true);
-                return;
-            }
-
             // 找药：fromCarried = 拖拽（消耗光标上的物品）；itemId 空 = 主手；否则主手优先，其次背包
             ItemStack stack;
             if (fromCarried) {
@@ -103,6 +103,10 @@ public record MedicalTreatPacket(UUID target, String limb, String itemId, boolea
                     return;
                 }
             }
+            if (targetPlayer != user && spec == TreatmentSpec.BANDAGE && chosenLimb == null) {
+                user.displayClientMessage(Component.translatable("medical.barotrauma.select_bandage_limb"), true);
+                return;
+            }
             for (TreatmentSpec.Effect effect : spec.effects()) {
                 targetContainer.applyTreatment(effect.type(),
                         effect.type().limbSpecific() ? chosenLimb : null,
@@ -115,12 +119,21 @@ public record MedicalTreatPacket(UUID target, String limb, String itemId, boolea
             }
             // 药品可能在装备背包里：直接改的是背包容器里的物品堆，写回物品 NBT。
             com.opamb.barotrauma.equipment.BagManager.commit(user);
+            if (fromCarried) {
+                user.containerMenu.broadcastChanges();
+                BarotraumaMod.LOGGER.info("[medical] drag treatment tick={} user={} patient={} limb={} item={} cursorRemaining={}",
+                        user.level().getGameTime(), user.getGameProfile().getName(), targetPlayer.getGameProfile().getName(),
+                        chosenLimb, itemId, stack.getCount());
+            }
             targetPlayer.displayClientMessage(Component.literal(
                     (targetPlayer == user ? "使用了 " : user.getName().getString() + " 为你使用了 ")
                             + spec.displayName()
                             + (chosenLimb == null ? "" : "（" + limbDisplayName(chosenLimb) + "）")), true);
-            // 面板保持打开：把最新快照回给使用者（目标自己会经每秒同步收到）
+            // The patient and the treating player can both have a panel open.
             MedicalSyncPacket.respondSnapshot(user, targetPlayer);
+            if (targetPlayer != user) {
+                MedicalSyncPacket.respondSnapshot(targetPlayer, targetPlayer);
+            }
         });
         context.setPacketHandled(true);
     }
