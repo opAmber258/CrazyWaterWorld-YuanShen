@@ -31,6 +31,9 @@ public final class ModParticles {
     public static final RegistryObject<SimpleParticleType> MARINE_SNOW =
             PARTICLES.register("marine_snow", () -> new SimpleParticleType(false));
 
+    public static final RegistryObject<SimpleParticleType> CIGAR_SMOKE =
+            PARTICLES.register("cigar_smoke", () -> new SimpleParticleType(false));
+
     public static final RegistryObject<SimpleParticleType> DEVICE_SMOKE =
             PARTICLES.register("device_smoke", () -> new SimpleParticleType(false));
     public static final RegistryObject<SimpleParticleType> DEVICE_HEAVY_SMOKE =

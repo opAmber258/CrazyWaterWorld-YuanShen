@@ -1,6 +1,8 @@
 package com.opamb.barotrauma.client.psychosis;
 
+import com.opamb.barotrauma.client.ClientMedicalCache;
 import com.opamb.barotrauma.client.gui.ScaledScreen;
+import com.opamb.barotrauma.medical.affliction.AfflictionContainer;
 import com.opamb.barotrauma.psychosis.PsychosisChannel;
 import com.opamb.barotrauma.psychosis.PsychosisConfig;
 import com.opamb.barotrauma.psychosis.PsychosisDirector;
@@ -61,8 +63,16 @@ public final class PsychosisEditorScreen extends ScaledScreen {
         g.fill(0, 0, W, H, BG);
         outline(g, 0, 0, W, H, EDGE);
         g.drawString(font, Component.translatable("psychosis.editor.title"), 10, 9, ACCENT, false);
-        String local = Component.translatable("psychosis.local_only").getString();
-        g.drawString(font, local, W - 10 - font.width(local), 9, DIM, false);
+        var snapshot = minecraft.player == null ? null : ClientMedicalCache.snapshot(minecraft.player.getUUID());
+        String points = "—";
+        String percent = "—";
+        if (snapshot != null) {
+            float value = snapshot.resistancePoints();
+            points = value == (int) value ? Integer.toString((int) value) : String.format(Locale.ROOT, "%.1f", value);
+            percent = String.format(Locale.ROOT, "%.1f%%", 100 * AfflictionContainer.resistanceForPoints(value));
+        }
+        Component resistance = Component.translatable("psychosis.resistance", points, percent);
+        g.drawString(font, resistance, 10, 70, CYAN, false);
 
         g.drawString(font, Component.translatable("psychosis.intensity"), 10, 26, TEXT, false);
         slider(g, 70, 25, 170, config.intensity() / 100.0, CYAN);

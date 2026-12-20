@@ -1,4 +1,6 @@
 {
+  "item.barotrauma.cigar": "雪茄",
+  "command.barotrauma.medical.resistance": "精神抗性 %s 点，减免 %s%%",
   "campaign.barotrauma.service.armory": "军械商店",
   "entity.barotrauma.npc.armory": "军械商",
   "campaign.barotrauma.service.trade": "商店",
@@ -1168,7 +1170,7 @@
   "psychosis.muted": "精神病幻觉已静音",
   "psychosis.running": "导演：运行中",
   "psychosis.editor.title": "精神病编辑器 / Psychosis Editor",
-  "psychosis.local_only": "本机实验切片 · 协议不变",
+  "psychosis.resistance": "精神抗性点数  %1$s / 1000    实际抗性  %2$s",
   "psychosis.intensity": "精神错乱强度",
   "psychosis.locked": "锁定自衰",
   "psychosis.decaying": "自然衰减",

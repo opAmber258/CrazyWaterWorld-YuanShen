@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ClientMedicalCache {
 
     /** 一份玩家医疗快照。vitality 为未钳制值（倒地时为负）。 */
-    public record Snapshot(List<String> rows, float vitality, boolean downed) {
+    public record Snapshot(List<String> rows, float vitality, boolean downed, float resistancePoints) {
     }
 
     private static final Map<UUID, Snapshot> SNAPSHOTS = new ConcurrentHashMap<>();
@@ -22,8 +22,8 @@ public final class ClientMedicalCache {
     private ClientMedicalCache() {
     }
 
-    public static void accept(UUID target, String[] rows, float vitality, boolean downed) {
-        SNAPSHOTS.put(target, new Snapshot(List.of(rows), vitality, downed));
+    public static void accept(UUID target, String[] rows, float vitality, boolean downed, float resistancePoints) {
+        SNAPSHOTS.put(target, new Snapshot(List.of(rows), vitality, downed, resistancePoints));
     }
 
     public static Snapshot snapshot(UUID player) {

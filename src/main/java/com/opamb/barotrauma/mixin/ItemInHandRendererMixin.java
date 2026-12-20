@@ -2,6 +2,10 @@ package com.opamb.barotrauma.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import com.opamb.barotrauma.client.CigarClient;
+import com.opamb.barotrauma.medical.CigarItem;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import com.opamb.barotrauma.client.ShipyardClient;
 import com.opamb.barotrauma.item.TwoHanded;
 import net.minecraft.client.player.LocalPlayer;
@@ -27,6 +31,21 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(ItemInHandRenderer.class)
 public abstract class ItemInHandRendererMixin {
+
+    @Inject(method = "renderItem", at = @At("HEAD"))
+    private void barotrauma$cigarStart(LivingEntity entity, ItemStack stack, ItemDisplayContext view, boolean left,
+                                       PoseStack pose, MultiBufferSource buffer, int light, CallbackInfo ci) {
+        if (entity instanceof Player player && stack.getItem() instanceof CigarItem) {
+            pose.pushPose();
+            CigarClient.poseItem(player, view, left, pose, buffer, light);
+        }
+    }
+
+    @Inject(method = "renderItem", at = @At("RETURN"))
+    private void barotrauma$cigarEnd(LivingEntity entity, ItemStack stack, ItemDisplayContext view, boolean left,
+                                     PoseStack pose, MultiBufferSource buffer, int light, CallbackInfo ci) {
+        if (entity instanceof Player && stack.getItem() instanceof CigarItem) pose.popPose();
+    }
 
     @Inject(method = "renderHandsWithItems", at = @At("HEAD"), cancellable = true)
     private void barotrauma$renderTwoHanded(float partialTicks, PoseStack poseStack,

@@ -37,6 +37,9 @@ public final class MedicalProvider implements ICapabilitySerializable<CompoundTa
             list.add(StringTag.valueOf(row));
         }
         tag.put("afflictions", list);
+        if (container.mentalResistancePoints() > 0) {
+            tag.putDouble("psychosisresistance", container.mentalResistancePoints());
+        }
         tag.putBoolean("downed", container.downedState());
         return tag;
     }
@@ -44,6 +47,7 @@ public final class MedicalProvider implements ICapabilitySerializable<CompoundTa
     @Override
     public void deserializeNBT(CompoundTag tag) {
         container.clear();
+        container.addMentalResistance(tag.getDouble("psychosisresistance"));
         ListTag list = tag.getList("afflictions", Tag.TAG_STRING);
         for (int i = 0; i < list.size(); i++) {
             container.loadRow(list.getString(i));

@@ -63,7 +63,9 @@ public final class ModNetwork {
     // 78：舱水同步包携带每处破口的实际流量强度。
     // 79：专服战役大厅与检查点恢复。
     // 81: synchronize the corpse drag owner for the targeting HUD.
-    private static final String PROTOCOL = "81";
+    // 82：雪茄每秒治疗与松手吐烟。
+    // 83：医疗快照携带精神抗性点数。
+    private static final String PROTOCOL = "83";
     private static final ResourceLocation MAIN_CHANNEL = new ResourceLocation(BarotraumaMod.MOD_ID, "main");
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             MAIN_CHANNEL,
@@ -270,6 +272,9 @@ CHANNEL.messageBuilder(LightColorPacket.class, nextId++, net.minecraftforge.netw
         CHANNEL.messageBuilder(ShipyardInteractPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_SERVER)
                 .encoder(ShipyardInteractPacket::encode).decoder(ShipyardInteractPacket::decode)
                 .consumerNetworkThread(ShipyardInteractPacket::handle).add();
+        CHANNEL.messageBuilder(CigarPacket.class, nextId++, net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(CigarPacket::encode).decoder(CigarPacket::decode)
+                .consumerNetworkThread(CigarPacket::handle).add();
     }
 
     public static boolean isMainChannel(ResourceLocation channel) {

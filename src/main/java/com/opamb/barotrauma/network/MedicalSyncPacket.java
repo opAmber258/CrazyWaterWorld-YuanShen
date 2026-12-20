@@ -10,17 +10,17 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * 服务端 → 客户端：某玩家的完整病症行 + 未钳制 vitality（可为负）+ 倒地标志。
+ * 服务端 → 客户端：某玩家的完整病症行 + 未钳制 vitality（可为负）+ 倒地标志 + 精神抗性点数。
  *
  * <p>target 通常是接收者自己（每秒变化同步）；治疗面板打开时也可以是队友的快照
  * （由 {@link MedicalRequestPacket} 请求）。行格式与 {@code AfflictionContainer.rows()}
  * 一致（id|LIMB|strength、t|... 治疗行）。患者离线、越距或暂不可诊断时，
  * 以不可用应答清掉该 UUID 的旧快照。</p>
  */
-public record MedicalSyncPacket(UUID target, String[] rows, float vitality, boolean downed, boolean available) {
+public record MedicalSyncPacket(UUID target, String[] rows, float vitality, boolean downed, float resistancePoints, boolean available) {
 
     public MedicalSyncPacket(UUID target, String[] rows, float vitality, boolean downed) {
-        this(target, rows, vitality, downed, true);
+        this(target, rows, vitality, downed, 0, true);
     }
 
     public void encode(FriendlyByteBuf buf) {
@@ -35,6 +35,7 @@ public record MedicalSyncPacket(UUID target, String[] rows, float vitality, bool
         }
         buf.writeFloat(vitality);
         buf.writeBoolean(downed);
+        buf.writeFloat(resistancePoints);
     }
 
     public static MedicalSyncPacket decode(FriendlyByteBuf buf) {
@@ -52,14 +53,14 @@ public record MedicalSyncPacket(UUID target, String[] rows, float vitality, bool
         }
         float vitality = buf.readFloat();
         boolean downed = buf.readBoolean();
-        return new MedicalSyncPacket(target, rows, vitality, downed);
+        return new MedicalSyncPacket(target, rows, vitality, downed, buf.readFloat(), true);
     }
 
     public void handle(Supplier<NetworkEvent.Context> supplier) {
         NetworkEvent.Context context = supplier.get();
         context.enqueueWork(() -> {
             if (available) {
-                ClientMedicalCache.accept(target, rows, vitality, downed);
+                ClientMedicalCache.accept(target, rows, vitality, downed, resistancePoints);
             } else {
                 ClientMedicalCache.clear(target);
             }
@@ -68,7 +69,7 @@ public record MedicalSyncPacket(UUID target, String[] rows, float vitality, bool
     }
 
     static MedicalSyncPacket unavailable(UUID target) {
-        return new MedicalSyncPacket(target, new String[0], 0, false, false);
+        return new MedicalSyncPacket(target, new String[0], 0, false, 0, false);
     }
 
     /** 服务端辅助：把 target 的医疗快照定向发给 viewer（治疗面板请求的应答）。 */
@@ -81,6 +82,6 @@ public record MedicalSyncPacket(UUID target, String[] rows, float vitality, bool
         float raw = (float) container.rawVitality(
                 com.opamb.barotrauma.medical.bridge.MedicalEvents.MAX_VITALITY);
         ModNetwork.sendToPlayer(viewer, new MedicalSyncPacket(target.getUUID(),
-                container.rows().toArray(String[]::new), raw, raw <= 0));
+                container.rows().toArray(String[]::new), raw, raw <= 0, (float) container.mentalResistancePoints(), true));
     }
 }

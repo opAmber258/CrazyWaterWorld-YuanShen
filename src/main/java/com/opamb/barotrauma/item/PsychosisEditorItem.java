@@ -14,7 +14,7 @@ import net.minecraftforge.fml.DistExecutor;
 
 import java.util.List;
 
-/** 统一的精神病实验入口；M1/M2 只控制本机画面与声音，不同步或写入世界。 */
+/** 统一的精神病实验入口；幻觉只影响本机，打开时服务端提供抗性读数。 */
 public final class PsychosisEditorItem extends Item {
     public PsychosisEditorItem(Properties properties) {
         super(properties);
@@ -28,6 +28,9 @@ public final class PsychosisEditorItem extends Item {
                 player.displayClientMessage(Component.translatable("psychosis.permission_denied"), true);
             }
             return InteractionResultHolder.fail(stack);
+        }
+        if (player instanceof net.minecraft.server.level.ServerPlayer serverPlayer && !player.isShiftKeyDown()) {
+            com.opamb.barotrauma.network.MedicalSyncPacket.respondSnapshot(serverPlayer, serverPlayer);
         }
         if (level.isClientSide) {
             if (player.isShiftKeyDown()) {
