@@ -106,6 +106,7 @@ public final class ClientSetup {
 
     @SubscribeEvent
     public static void onRegisterParticleProviders(RegisterParticleProvidersEvent event) {
+        event.registerSpriteSet(ModParticles.CIGAR_SMOKE.get(), CigarSmokeParticle.Provider::new);
         event.registerSpriteSet(ModParticles.SHIP_BUBBLE.get(), ShipBubbleParticle.Provider::new);
         event.registerSpriteSet(ModParticles.SHIP_SPLASH.get(), ShipSplashParticle.Provider::new);
         event.registerSpriteSet(ModParticles.SHIP_SPRAY.get(), ShipSprayParticle.Provider::new);

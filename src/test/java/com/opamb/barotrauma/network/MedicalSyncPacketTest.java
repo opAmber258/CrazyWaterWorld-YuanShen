@@ -13,6 +13,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MedicalSyncPacketTest {
     @Test
+    void resistanceSurvivesWireAndUpdatesWithoutInjuries() {
+        UUID target = UUID.randomUUID();
+        var wire = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            for (float points : new float[]{1000, 750, 748, 25, 0}) {
+                new MedicalSyncPacket(target, new String[0], 100, false, points, true).encode(wire);
+                var packet = MedicalSyncPacket.decode(wire);
+                assertEquals(points, packet.resistancePoints());
+                assertEquals(0, wire.readableBytes());
+            }
+        } finally {
+            wire.release();
+        }
+    }
+
+    @Test
     void unavailablePatientIsDistinctFromAHealthyPatient() {
         UUID target = UUID.randomUUID();
         var wire = new FriendlyByteBuf(Unpooled.buffer());

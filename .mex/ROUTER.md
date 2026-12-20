@@ -46,7 +46,7 @@ edges:
     condition: when tuning the Psychosis Editor, local hallucination director, ten client-only effects, or their lifecycle/render seams
   - target: patterns/vs2-physical-ship.md
     condition: when launching, docking, or debugging a VS2 physical ship
-last_updated: 2026-12-11
+last_updated: 2026-12-21
 ---
 
 架构/内容入口：[系统施工](../docs/COOP_SYSTEM_CONSTRUCTION.md) · [内容计划](../docs/CONTENT_IMPLEMENTATION_PLAN.md) · [批准决定](../docs/APPROVED_DECISIONS.md) · [2026-12-11 缺口与排期审计](../docs/content/DEPENDENCY_AUDIT.md)。当前近期顺序 N4 → R4 → M5；种植 W11、宠物 Z7 在第7批整体验收后进入第8批。
@@ -79,6 +79,9 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 这是随 Git 分享的开工阅读入口，不是自动通知；合作者获取包含本提醒的提交后才能看到。
 
 ## Current Project State
+
+- 雪茄（协议 83，医疗快照同步精神抗性）：右键长按按秒结算耐久、抗性及本地精神错乱治疗。见 [试玩步骤](../docs/PSYCHOSIS_PLAN.md)。
+- 精神抗性分支：服务端医疗容器已支持点数、衰减和减免换算。客户端幻觉仍独立，详见 [psychosis](patterns/psychosis.md)。
 
 - **精神错乱 M1+M2 本地十通道幻觉切片（2026-12-11，零协议变更，协议保持 79）**：新增开发者物品 `psychosis_editor`、580×350 `ScaledScreen` 编辑器（选中高亮 + 悬停摘要）、十套零撞车情景预设（含 `INSTRUMENT_DRIFT` 与不锁自衰的 `DECAY_CYCLE`，切预设 2–3.5s 暖机首触发）、十通道语境导演器（含 `phantom_brownout` 假灯光电压跌落与 `phantom_telemetry` 假仪表读数）与 25 项定向测试。所有幻觉只在本机运行、零真实状态写入、不抢 `PostChain`、默认强度 0% 静默启动。M3 医疗病症与联机同步待后续展开。详见 [计划](../docs/PSYCHOSIS_PLAN.md) 和 [工作流](patterns/psychosis.md)。
 - **N4 实船航点保持（2026-12-09，协议 78）**。控制器持续用引擎制动，按固定质心目标分离平移和偏航，并用船核心实际位置判定保持。儒艮专服双端验证正前方接近、越点制动及单独调深各 30 秒，乙接舵能改变实船航速。见 [N4 双端验收](../docs/N4_STATION_KEEPING_20261209.md)。

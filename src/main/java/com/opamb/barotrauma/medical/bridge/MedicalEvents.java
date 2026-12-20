@@ -146,7 +146,12 @@ public final class MedicalEvents {
             clearDownedEffects(player);
             AfflictionContainer c = MedicalCapabilities.container(player);
             if (c != null) {
-                c.clear();
+                if (player.isCreative()) {
+                    c.clearConditions();
+                    c.tickSecond();
+                } else {
+                    c.clear();
+                }
                 if (player instanceof ServerPlayer serverPlayer) {
                     lastSyncSignatures.remove(serverPlayer.getUUID());
                     syncIfChanged(serverPlayer, c);
@@ -418,11 +423,11 @@ public final class MedicalEvents {
         double raw = container.rawVitality(MAX_VITALITY);
         boolean downed = raw <= 0;
         String signature = String.join(";", container.rows())
-                + "|" + String.format("%.1f", raw) + "|" + downed;
+                + "|" + String.format("%.1f", raw) + "|" + downed + "|" + container.mentalResistancePoints();
         if (!signature.equals(lastSyncSignatures.get(player.getUUID()))) {
             lastSyncSignatures.put(player.getUUID(), signature);
             ModNetwork.sendToPlayer(player, new MedicalSyncPacket(player.getUUID(),
-                    container.rows().toArray(String[]::new), (float) raw, downed));
+                    container.rows().toArray(String[]::new), (float) raw, downed, (float) container.mentalResistancePoints(), true));
         }
     }
 

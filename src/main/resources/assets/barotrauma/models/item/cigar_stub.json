@@ -1,0 +1,28 @@
+{
+  "parent": "minecraft:builtin/generated",
+  "gui_light": "front",
+  "textures": {
+    "layer0": "barotrauma:item/cigar_stub"
+  },
+  "display": {
+    "ground": {
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "translation": [
+        0,
+        2,
+        0
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        0,
+        180,
+        0
+      ]
+    }
+  }
+}

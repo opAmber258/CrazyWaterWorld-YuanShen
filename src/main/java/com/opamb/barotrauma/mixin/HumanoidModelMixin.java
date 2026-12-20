@@ -22,7 +22,9 @@ public abstract class HumanoidModelMixin {
     private void barotrauma$twoHandedArmPose(LivingEntity entity, float limbSwing, float limbSwingAmount,
                                              float ageInTicks, float netHeadYaw, float headPitch,
                                              CallbackInfo ci) {
-        if (!(entity instanceof Player player) || !TwoHanded.isCarrying(player)) {
+        if (!(entity instanceof Player player)) return;
+        com.opamb.barotrauma.client.CigarClient.poseArm(player, (HumanoidModel<?>) (Object) this);
+        if (!TwoHanded.isCarrying(player)) {
             return;
         }
         HumanoidModel<?> self = (HumanoidModel<?>) (Object) this;

@@ -28,6 +28,33 @@ public final class AfflictionContainer {
     /** 倒地时置 true：进入倒地只清一次残余治疗；倒地后队友新登记的治疗仍结算。 */
     private boolean downed;
 
+    // 服务端增益，独立于医疗界面的伤病列表。
+    private double mentalResistancePoints;
+
+    public double mentalResistancePoints() {
+        return mentalResistancePoints;
+    }
+
+    public void addMentalResistance(double points) {
+        if (Double.isFinite(points) && points > 0) {
+            mentalResistancePoints = Math.min(1000.0, mentalResistancePoints + points);
+        }
+    }
+
+    /** 每 10 点减免 1%，超过 750 点的部分只延长满抗时间。 */
+    public double mentalResistance() {
+        return resistanceForPoints(mentalResistancePoints);
+    }
+
+    public static double resistanceForPoints(double points) {
+        return Math.min(0.75, points / 1000.0);
+    }
+
+    /** 只减免新增的精神错乱，负数代表治疗，原样返回。 */
+    public double resistedPsychosisDelta(double delta) {
+        return delta > 0 ? delta * (1.0 - mentalResistance()) : delta;
+    }
+
     /**
      * 调试器的活力覆盖（开发者工具）：非 null 时 {@link #rawVitality(double)} 直接返回它，
      * 不再按病症实时计算。用于自由摆布血量（含倒地/真死边界）而不用造一堆假病症。
@@ -165,6 +192,7 @@ public final class AfflictionContainer {
      * （原作没有"每秒持续扣血"——血量是随算的，见 {@link #vitality(double)}。）
      */
     public void tickSecond() {
+        mentalResistancePoints = Math.max(0.0, mentalResistancePoints - 2.0);
         // 1) 治疗 buffer（倒地前残留的治疗在进入倒地时已清空；倒地后队友打的药仍结算）
         if (!treatments.isEmpty()) {
             List<TreatmentEntry> expired = new ArrayList<>();
@@ -273,6 +301,12 @@ public final class AfflictionContainer {
 
     /** 全部清空（死亡时调用；REQUIREMENTS §5.5 验收点）。治疗与调试覆盖也一并清空。 */
     public void clear() {
+        mentalResistancePoints = 0.0;
+        clearConditions();
+    }
+
+    /** 创造模式只清伤病，保留仍在自然衰减的增益。 */
+    public void clearConditions() {
         byKey.clear();
         treatments.clear();
         downed = false;
@@ -319,6 +353,7 @@ public final class AfflictionContainer {
                     entry.perSecond, entry.secondsRemaining));
         }
         downed = other.downed;
+        mentalResistancePoints = other.mentalResistancePoints;
         vitalityOverride = other.vitalityOverride;
     }
 

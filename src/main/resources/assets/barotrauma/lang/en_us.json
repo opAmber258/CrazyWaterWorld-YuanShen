@@ -1,4 +1,6 @@
 {
+  "item.barotrauma.cigar": "Cigar",
+  "command.barotrauma.medical.resistance": "Mental resistance: %s points, %s%% reduction",
   "campaign.barotrauma.service.armory": "Armory",
   "entity.barotrauma.npc.armory": "Armory Merchant",
   "campaign.barotrauma.service.trade": "Store",
@@ -1168,7 +1170,7 @@
   "psychosis.muted": "Psychosis hallucinations muted",
   "psychosis.running": "Director: running",
   "psychosis.editor.title": "Psychosis Editor / 精神病编辑器",
-  "psychosis.local_only": "Local experiment · protocol unchanged",
+  "psychosis.resistance": "Points %1$s/1000   Resistance %2$s",
   "psychosis.intensity": "Psychosis intensity",
   "psychosis.locked": "Lock decay",
   "psychosis.decaying": "Natural decay",

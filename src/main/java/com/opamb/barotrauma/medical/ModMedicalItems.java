@@ -51,6 +51,8 @@ public final class ModMedicalItems {
     public static final RegistryObject<Item> ANTIBIOTICS = ITEMS.register("antibiotics",
             () -> new Item(new Item.Properties().stacksTo(16)));
 
+    public static final RegistryObject<Item> CIGAR = ITEMS.register("cigar", CigarItem::new);
+
     private ModMedicalItems() {
     }
 

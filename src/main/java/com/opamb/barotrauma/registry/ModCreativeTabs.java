@@ -108,6 +108,7 @@ public final class ModCreativeTabs {
                         output.accept(com.opamb.barotrauma.medical.ModMedicalItems.NALOXONE.get());
                         output.accept(com.opamb.barotrauma.medical.ModMedicalItems.FENTANYL.get());
                         output.accept(com.opamb.barotrauma.medical.ModMedicalItems.ANTIBIOTICS.get());
+                        output.accept(com.opamb.barotrauma.medical.ModMedicalItems.CIGAR.get());
                     })
                     .build());
 

@@ -42,6 +42,10 @@ public final class MedicalCommand {
     public static LiteralArgumentBuilder<CommandSourceStack> node() {
         return Commands.literal("medical")
                 .executes(MedicalCommand::show)
+                .then(Commands.literal("resistance").requires(source -> source.hasPermission(2))
+                        .executes(ctx -> resistance(ctx, 0))
+                        .then(Commands.argument("points", DoubleArgumentType.doubleArg(0.0))
+                                .executes(ctx -> resistance(ctx, DoubleArgumentType.getDouble(ctx, "points")))))
                 .then(Commands.literal("clear").requires(source -> source.hasPermission(2)).executes(MedicalCommand::clear))
                 .then(Commands.literal("give").requires(source -> source.hasPermission(2))
                         .then(Commands.argument("affliction", StringArgumentType.word())
@@ -50,6 +54,18 @@ public final class MedicalCommand {
                                 .executes(ctx -> give(ctx, 50.0))
                                 .then(Commands.argument("strength", DoubleArgumentType.doubleArg(0.0, 200.0))
                                         .executes(ctx -> give(ctx, DoubleArgumentType.getDouble(ctx, "strength"))))));
+    }
+
+    private static int resistance(CommandContext<CommandSourceStack> ctx, double points) throws CommandSyntaxException {
+        AfflictionContainer container = MedicalCapabilities.container(ctx.getSource().getPlayerOrException());
+        if (container == null) {
+            return 0;
+        }
+        container.addMentalResistance(points);
+        Component result = Component.translatable("command.barotrauma.medical.resistance",
+                format(container.mentalResistancePoints()), format(100 * container.mentalResistance()));
+        ctx.getSource().sendSuccess(() -> result, points > 0);
+        return 1;
     }
 
     private static int show(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {

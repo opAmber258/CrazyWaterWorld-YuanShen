@@ -1,5 +1,7 @@
 # Multi-Harness：近期改动与代码审查摘要
 
+- 2026-12-21 精神抗性与雪茄使用协议 83。按[试玩步骤](PSYCHOSIS_PLAN.md)复核抗性上限、衰减、编辑器读数、左右手姿势、余颤和烟雾。雪茄治疗只发给使用者，吐烟同步给附近观察者。HUD 按病症类型去重假状态图标。
+
 > **更新日期**：2026-12-11  
 > **主线基线**：`main` @ `c359d81`（PR #126），网络协议 **`PROTOCOL = "79"`**（[ModNetwork.java](file:///d:/zcodeplayground/barotrauma-mc-mod/src/main/java/com/opamb/barotrauma/network/ModNetwork.java)，本批造船厂改动**零协议变更**）  
 > **工作区状态**：待建分支 / PR，共 **28 个任务文件**（19 修改 + 9 新增，不含 4 项无关未追踪路径）；覆盖造船厂物理船根治与试航假水空气海域、旧调色板兼容与每船出厂状态预设、完整潜艇造船工具链与「崔顿号 Mk.III」、造船厂灯光满亮预览与下层补光。  
