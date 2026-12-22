@@ -83,6 +83,14 @@ public final class FuelRodGameTests {
             helper.assertTrue(patient.totalStrength(type) == 8, "No exposure after removal");
             patient.tickSecond();
             helper.assertTrue(Math.abs(patient.totalStrength(type) - 7.93) < 1e-6, "Natural decay");
+            // 背包菜单的 1～4 是个人合成输入格，0 是结果预览。
+            for (int i = 1; i <= 4; i++) {
+                player.inventoryMenu.getSlot(i).set(rod.copy());
+            }
+            player.inventoryMenu.getSlot(0).set(rod.copy());
+            CarriedRadiation.applySecond(player, patient);
+            helper.assertTrue(Math.abs(patient.totalStrength(type) - 10.93) < 1e-6,
+                    "Four crafting inputs count under suit protection, preview must not count");
             helper.succeed();
         } finally {
             BagManager.clear(player);

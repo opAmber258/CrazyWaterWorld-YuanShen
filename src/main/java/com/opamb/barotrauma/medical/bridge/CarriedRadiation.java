@@ -33,6 +33,10 @@ public final class CarriedRadiation {
             count += countIn(equipment, true);
         }
         count += countStack(player.containerMenu.getCarried(), true);
+        // 个人合成输入格不在 Inventory 内。跳过结果预览（0）和外部工作台。
+        for (int slot = 1; slot <= 4; slot++) {
+            count += countStack(player.inventoryMenu.getSlot(slot).getItem(), true);
+        }
         if (count > 0) {
             double multiplier = ArmorModifiers.damageMultiplier(player, AfflictionType.RADIATION, null);
             patient.add(AfflictionType.RADIATION, null, count * PER_ITEM_PER_SECOND * multiplier);
