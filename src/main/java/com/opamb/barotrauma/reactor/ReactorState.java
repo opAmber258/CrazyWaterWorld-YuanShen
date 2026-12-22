@@ -22,8 +22,8 @@ package com.opamb.barotrauma.reactor;
  * </ul>
  *
  * <p>燃料消耗在方块实体里做（要动物品栏），这里只接收"可用燃料值"。原作
- * AvailableFuel 是每根燃料棒的额定值（铀 80 / 钍 100 / 富尔古瑞姆 150），多根相加；
- * 四根富尔古瑞姆全满就是 600。剩余耐久只影响燃料棒还能烧多久，不影响额定值。</p>
+ * AvailableFuel 是每根燃料棒的额定值（铀 80 / 钍 100 / 两种雷素棒均为 150），多根相加；
+ * 四根雷素燃料棒全满就是 600。剩余耐久只影响燃料棒还能烧多久，不影响额定值。</p>
  */
 public final class ReactorState {
 
@@ -82,7 +82,7 @@ public final class ReactorState {
      * 推进一个时间步（耐久按满值算）。
      *
      * @param dt              秒（方块实体每 tick 调一次，传 0.05）
-     * @param availableFuel   可用燃料值（原作 AvailableFuel：铀 80 / 钍 100 / 富尔古瑞姆 150，
+     * @param availableFuel   可用燃料值（原作 AvailableFuel：铀 80 / 钍 100 / 两种雷素棒均为 150，
      *                        四根全满最多 600）
      * @param loadKw          本船当前电力负载（kW，含电池充电请求）
      * @return 位掩码，{@link #EVENT_FIRE} / {@link #EVENT_MELTDOWN}

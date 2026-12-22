@@ -81,7 +81,7 @@ public class FabricatorScreen extends ScaledContainerScreen<FabricatorMenu> {
                 continue;
             }
             if (!search.isEmpty()) {
-                String name = FabricatorData.result(recipe).getHoverName().getString();
+                String name = recipeName(recipe, FabricatorData.result(recipe)).getString();
                 if (!name.toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT))) {
                     continue;
                 }
@@ -95,29 +95,35 @@ public class FabricatorScreen extends ScaledContainerScreen<FabricatorMenu> {
         return selectedId == null ? null : FabricatorData.catalog().recipe(selectedId);
     }
 
+    private static Component recipeName(FabricatorCatalog.Recipe recipe, ItemStack result) {
+        if (recipe.ingredients().stream().anyMatch(i -> i.condition() == FabricatorCatalog.Condition.LOW)) {
+            return Component.translatable("gui.barotrauma.fabricator.refill", result.getHoverName());
+        }
+        return result.getHoverName();
+    }
+
     /** 背包 + 台面输入格里一共有多少件（背包格也算）。 */
-    private int available(String itemId) {
-        var item = FabricatorData.item(itemId);
+    private int available(FabricatorCatalog.Ingredient ingredient) {
         int have = 0;
         if (minecraft != null && minecraft.player != null) {
             var inv = minecraft.player.getInventory();
             for (int i = 0; i < inv.getContainerSize(); i++) {
                 ItemStack stack = inv.getItem(i);
-                if (!stack.isEmpty() && stack.is(item)) {
+                if (FabricatorData.matches(stack, ingredient)) {
                     have += stack.getCount();
                 }
             }
             var bag = BagManager.container(minecraft.player);
             for (int i = 0; i < bag.getContainerSize(); i++) {
                 ItemStack stack = bag.getItem(i);
-                if (!stack.isEmpty() && stack.is(item)) {
+                if (FabricatorData.matches(stack, ingredient)) {
                     have += stack.getCount();
                 }
             }
         }
         for (int i = 0; i < FabricatorMenu.INPUT_SLOTS; i++) {
             ItemStack stack = menu.getSlot(i).getItem();
-            if (!stack.isEmpty() && stack.is(item)) {
+            if (FabricatorData.matches(stack, ingredient)) {
                 have += stack.getCount();
             }
         }
@@ -228,16 +234,20 @@ public class FabricatorScreen extends ScaledContainerScreen<FabricatorMenu> {
             return;
         }
         ItemStack result = FabricatorData.result(recipe);
-        graphics.drawString(font, result.getHoverName(), 228, 28, TEXT, false);
+        graphics.drawString(font, recipeName(recipe, result), 228, 28, TEXT, false);
         graphics.drawString(font, Component.translatable(
                 "gui.barotrauma.fabricator.materials").getString(), 206, 46, DIM, false);
         int y = 60;
         for (FabricatorCatalog.Ingredient ingredient : recipe.ingredients()) {
-            int have = available(ingredient.itemId());
+            int have = available(ingredient);
             ItemStack stack = new ItemStack(FabricatorData.item(ingredient.itemId()));
             graphics.renderItem(stack, 206, y - 2);
             int need = ingredient.count() * amount;
-            graphics.drawString(font, stack.getHoverName().getString() + "  " + have + "/" + need,
+            String material = stack.getHoverName().getString();
+            if (ingredient.condition() == FabricatorCatalog.Condition.LOW) {
+                material += " (≤10%)";
+            }
+            graphics.drawString(font, material + "  " + have + "/" + need,
                     226, y + 1, have >= need ? GREEN : RED, false);
             y += 16;
         }
@@ -286,7 +296,8 @@ public class FabricatorScreen extends ScaledContainerScreen<FabricatorMenu> {
             }
             ItemStack result = FabricatorData.result(recipe);
             graphics.renderItem(result, x + LIST_X, rowY - 2);
-            graphics.drawString(font, result.getHoverName(), x + LIST_X + 20, rowY + 1,
+            graphics.drawString(font, font.plainSubstrByWidth(recipeName(recipe, result).getString(), LIST_W - 20),
+                    x + LIST_X + 20, rowY + 1,
                     chosen ? TEXT : DIM, false);
         }
         if (recipes.isEmpty()) {

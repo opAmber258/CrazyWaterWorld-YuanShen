@@ -164,6 +164,55 @@
       ]
     },
     {
+      "id": "volatile_fulgurium_fuel_rod",
+      "output": "barotrauma:volatile_fulgurium_fuel_rod",
+      "count": 1,
+      "time": 25.0,
+      "money": 0,
+      "category": "Equipment",
+      "ingredients": [
+        {
+          "item": "barotrauma:steel",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:lead",
+          "count": 2
+        },
+        {
+          "item": "barotrauma:fulgurium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:thorium",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "volatile_fulgurium_fuel_rod#2",
+      "output": "barotrauma:volatile_fulgurium_fuel_rod",
+      "count": 1,
+      "time": 10.0,
+      "money": 0,
+      "category": "Equipment",
+      "ingredients": [
+        {
+          "item": "barotrauma:fulgurium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:thorium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:volatile_fulgurium_fuel_rod",
+          "count": 1,
+          "condition": "low"
+        }
+      ]
+    },
+    {
       "id": "welding_tool",
       "output": "barotrauma:welding_tool",
       "count": 1,
@@ -654,6 +703,31 @@
         {
           "item": "barotrauma:fulgurium",
           "count": 1
+        }
+      ]
+    },
+    {
+      "id": "fulguriumfuelrodvolatile",
+      "input": "barotrauma:volatile_fulgurium_fuel_rod",
+      "time": 15.0,
+      "outputs": [
+        {
+          "item": "barotrauma:steel",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:lead",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:fulgurium",
+          "count": 1,
+          "condition": "above95"
+        },
+        {
+          "item": "barotrauma:thorium",
+          "count": 1,
+          "condition": "above95"
         }
       ]
     },

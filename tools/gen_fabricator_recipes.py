@@ -51,6 +51,8 @@ def load_mod_items() -> dict[str, str]:
     mapping: dict[str, str] = {}
     for item_id in ids:
         mapping[item_id.replace("_", "")] = item_id
+    # 原版挥发性棒的限定词在末尾，模组注册名则在开头。
+    mapping["fulguriumfuelrodvolatile"] = mapping["volatilefulguriumfuelrod"]
     return mapping
 
 
@@ -192,6 +194,8 @@ def main() -> int:
         used_ids[out] = count
         recipe_id = out if count == 1 else f"{out}#{count}"
         category = entry["category"] or "Equipment"
+        if out == "volatile_fulgurium_fuel_rod":
+            category = "Equipment"  # 和模组已有燃料棒同页
         recipes.append({
             "id": recipe_id,
             "output": f"barotrauma:{out}",
@@ -204,6 +208,11 @@ def main() -> int:
                 for ing, amount in merged.items()
             ],
         })
+        if out == "volatile_fulgurium_fuel_rod":
+            for ingredient in recipes[-1]["ingredients"]:
+                if ingredient["item"] == item_id(out):
+                    # 模组燃料棒耗尽消失，仅回填原作 maxcondition=0.1 内的旧棒。
+                    ingredient["condition"] = "low"
 
     decon = []
     for entry in deconstructs:
@@ -220,6 +229,8 @@ def main() -> int:
                 ok = False
                 break
             outputs.append({"item": item_id(mapped), "count": out["amount"]})
+            if source == "volatile_fulgurium_fuel_rod" and mapped in ("fulgurium", "thorium"):
+                outputs[-1]["condition"] = "above95"
         if not ok or not outputs:
             continue
         decon.append({

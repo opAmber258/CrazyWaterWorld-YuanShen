@@ -239,11 +239,14 @@ public class DeconstructorBlockEntity extends BlockEntity
         if (input.isEmpty()) {
             return;
         }
+        int damage = input.getDamageValue();
+        int maximum = input.getMaxDamage();
         input.shrink(1);
         if (input.isEmpty()) {
             items.set(slot, ItemStack.EMPTY);
         }
         for (FabricatorCatalog.Ingredient output : recipe.outputs()) {
+            if (!output.allows(damage, maximum)) continue;
             ItemStack stack = new ItemStack(FabricatorData.item(output.itemId()), output.count());
             if (stack.isEmpty() || stack.getItem() == net.minecraft.world.item.Items.AIR) {
                 continue;
