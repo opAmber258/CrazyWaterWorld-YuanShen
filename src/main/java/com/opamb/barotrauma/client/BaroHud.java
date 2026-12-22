@@ -306,10 +306,9 @@ public final class BaroHud {
         List<Status> statuses = snapshot == null ? new ArrayList<>() : new ArrayList<>(collectStatuses(snapshot));
         // 优先保留所有原本可见的真实状态图标：仅在有剩余槽位时追加假状态，不挤占真实状态进入 +N 溢出。
         if (phantomId != null && statuses.size() < maxIcons) {
-            Status phantom = describe(phantomId);
-            boolean exists = statuses.stream().anyMatch(st -> st.label().equals(phantom.label()));
-            if (!exists) {
-                statuses.add(phantom);
+            AfflictionType phantom = AfflictionType.byId(phantomId);
+            if (phantom != null && statuses.stream().noneMatch(st -> st.type() == phantom)) {
+                statuses.add(new Status(phantom, phantom.maxStrength() * 0.5, 0.0));
             }
         }
         if (statuses.isEmpty()) {

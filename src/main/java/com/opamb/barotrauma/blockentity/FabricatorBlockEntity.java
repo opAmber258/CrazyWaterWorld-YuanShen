@@ -285,7 +285,7 @@ public class FabricatorBlockEntity extends BlockEntity
         int have = 0;
         for (int i = 0; i < INPUT_SLOTS; i++) {
             ItemStack stack = items.get(i);
-            if (!stack.isEmpty() && stack.is(FabricatorData.item(ingredient.itemId()))) {
+            if (FabricatorData.matches(stack, ingredient)) {
                 have += stack.getCount();
             }
         }
@@ -297,7 +297,7 @@ public class FabricatorBlockEntity extends BlockEntity
         var inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
             ItemStack stack = inventory.getItem(i);
-            if (!stack.isEmpty() && stack.is(FabricatorData.item(ingredient.itemId()))) {
+            if (FabricatorData.matches(stack, ingredient)) {
                 have += stack.getCount();
             }
         }
@@ -305,7 +305,7 @@ public class FabricatorBlockEntity extends BlockEntity
         var bag = com.opamb.barotrauma.equipment.BagManager.container(player);
         for (int i = 0; i < bag.getContainerSize(); i++) {
             ItemStack stack = bag.getItem(i);
-            if (!stack.isEmpty() && stack.is(FabricatorData.item(ingredient.itemId()))) {
+            if (FabricatorData.matches(stack, ingredient)) {
                 have += stack.getCount();
             }
         }
@@ -331,7 +331,7 @@ public class FabricatorBlockEntity extends BlockEntity
                               java.util.List<ItemStack> taken) {
         for (int i = 0; i < INPUT_SLOTS && amount > 0; i++) {
             ItemStack stack = items.get(i);
-            if (stack.isEmpty() || !stack.is(FabricatorData.item(ingredient.itemId()))) {
+            if (!FabricatorData.matches(stack, ingredient)) {
                 continue;
             }
             int take = Math.min(amount, stack.getCount());
@@ -350,7 +350,7 @@ public class FabricatorBlockEntity extends BlockEntity
         var inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize() && amount > 0; i++) {
             ItemStack stack = inventory.getItem(i);
-            if (stack.isEmpty() || !stack.is(FabricatorData.item(ingredient.itemId()))) {
+            if (!FabricatorData.matches(stack, ingredient)) {
                 continue;
             }
             int take = Math.min(amount, stack.getCount());
@@ -365,7 +365,7 @@ public class FabricatorBlockEntity extends BlockEntity
         boolean bagChanged = false;
         for (int i = 0; i < bag.getContainerSize() && amount > 0; i++) {
             ItemStack stack = bag.getItem(i);
-            if (stack.isEmpty() || !stack.is(FabricatorData.item(ingredient.itemId()))) {
+            if (!FabricatorData.matches(stack, ingredient)) {
                 continue;
             }
             int take = Math.min(amount, stack.getCount());

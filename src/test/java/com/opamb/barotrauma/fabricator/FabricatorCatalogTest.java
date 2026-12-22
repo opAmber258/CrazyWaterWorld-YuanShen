@@ -91,6 +91,33 @@ class FabricatorCatalogTest {
     }
 
     @Test
+    void volatileRodRecipesRespectRemainingCondition() throws IOException {
+        try (Reader reader = Files.newBufferedReader(Path.of("src/main/resources/data/barotrauma/fabricator/recipes.json"))) {
+            var catalog = FabricatorCatalog.parse(reader);
+            String id = "volatile_fulgurium_fuel_rod";
+            var craft = catalog.recipe(id);
+            assertEquals(25.0, craft.time());
+            assertEquals(List.of("barotrauma:steel", "barotrauma:lead", "barotrauma:fulgurium", "barotrauma:thorium"),
+                    craft.ingredients().stream().map(FabricatorCatalog.Ingredient::itemId).toList());
+            assertEquals(List.of(1, 2, 1, 1), craft.ingredients().stream().map(FabricatorCatalog.Ingredient::count).toList());
+            var refill = catalog.recipe(id + "#2");
+            assertEquals(10.0, refill.time());
+            var rod = refill.ingredients().stream().filter(i -> i.itemId().equals(craft.outputId()))
+                    .findFirst().orElseThrow();
+            assertFalse(rod.allows(359, 400));
+            assertTrue(rod.allows(360, 400));
+            assertTrue(rod.allows(399, 400));
+            assertFalse(rod.allows(400, 400));
+            var recycle = catalog.deconstruct(craft.outputId());
+            assertEquals(15.0, recycle.time());
+            assertEquals(4, recycle.outputs().stream().filter(i -> i.allows(19, 400)).count());
+            assertEquals(List.of("barotrauma:steel", "barotrauma:lead"),
+                    recycle.outputs().stream().filter(i -> i.allows(20, 400))
+                            .map(FabricatorCatalog.Ingredient::itemId).toList());
+        }
+    }
+
+    @Test
     void 仓库里的配方表自洽() throws IOException {
         Path path = Path.of("src/main/resources/data/barotrauma/fabricator/recipes.json");
         assertTrue(Files.exists(path), "配方表不存在，先跑 tools/gen_fabricator_recipes.py");

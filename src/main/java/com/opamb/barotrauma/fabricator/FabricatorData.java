@@ -55,6 +55,11 @@ public final class FabricatorData {
         return item == null ? Items.AIR : item;
     }
 
+    public static boolean matches(ItemStack stack, FabricatorCatalog.Ingredient ingredient) {
+        return !stack.isEmpty() && stack.is(item(ingredient.itemId()))
+                && ingredient.allows(stack.getDamageValue(), stack.getMaxDamage());
+    }
+
     public static ItemStack result(FabricatorCatalog.Recipe recipe) {
         Item item = item(recipe.outputId());
         return item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item, recipe.count());

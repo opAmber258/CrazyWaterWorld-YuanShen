@@ -359,7 +359,7 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
         return state;
     }
 
-    /** 四格燃料棒的额定燃料值之和（原作 AvailableFuel：铀 80 / 钍 100 / 富尔古瑞姆 150）。 */
+    /** 四格燃料棒的额定燃料值之和（原作 AvailableFuel：铀 80 / 钍 100 / 两种雷素棒均为 150）。 */
     public double availableFuel() {
         double sum = 0.0D;
         for (ItemStack stack : fuel) {

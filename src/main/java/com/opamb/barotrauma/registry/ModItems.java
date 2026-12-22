@@ -226,9 +226,11 @@ public final class ModItems {
     /** 钍燃料棒：100 点。 */
     public static final RegistryObject<Item> THORIUM_FUEL_ROD = ITEMS.register("thorium_fuel_rod",
             () -> new Item(new Item.Properties().durability(100)));
-    /** 富尔古瑞姆燃料棒：150 点。 */
+    /** 雷素燃料棒：150 点。 */
     public static final RegistryObject<Item> FULGURIUM_FUEL_ROD = ITEMS.register("fulgurium_fuel_rod",
             () -> new Item(new Item.Properties().durability(150)));
+    public static final RegistryObject<Item> VOLATILE_FULGURIUM_FUEL_ROD = ITEMS.register("volatile_fulgurium_fuel_rod",
+            () -> new Item(new Item.Properties().durability(400)));
 
     public static final RegistryObject<Item> DRAIN_OUTLET = blockItem("drain_outlet", ModBlocks.DRAIN_OUTLET);
 

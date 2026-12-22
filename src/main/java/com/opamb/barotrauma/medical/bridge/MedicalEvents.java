@@ -172,6 +172,7 @@ public final class MedicalEvents {
         container.addStrength(AfflictionType.OXYGEN_LOW, null,
                 availableOxygen >= com.opamb.barotrauma.ship.ShipBreathing.INSUFFICIENT_OXYGEN
                         ? -OXYGEN_RECOVERY_PER_SECOND : OXYGEN_DRAIN_PER_SECOND);
+        CarriedRadiation.applySecond(player, container);
         container.tickSecond();
         updateLifeState(player, container);
     }

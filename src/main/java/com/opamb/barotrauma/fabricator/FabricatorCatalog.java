@@ -20,7 +20,19 @@ import java.util.List;
 public final class FabricatorCatalog {
 
     /** 一条配方里的一项材料。 */
-    public record Ingredient(String itemId, int count) {
+    public record Ingredient(String itemId, int count, Condition condition) {
+        /** 制造时检查原料，拆解时检查被拆物品。旧配方默认不限制耐久。 */
+        public boolean allows(int damage, int maximum) {
+            return switch (condition) {
+                case ANY -> true;
+                case LOW -> damage < maximum && (maximum - damage) * 10L <= maximum;
+                case ABOVE95 -> maximum > 0 && damage * 100L < maximum * 5L;
+            };
+        }
+    }
+
+    public enum Condition {
+        ANY, LOW, ABOVE95
     }
 
     /** 加工台配方：原作 {@code <Fabricate>}。 */
@@ -100,8 +112,11 @@ public final class FabricatorCatalog {
         List<Ingredient> list = new ArrayList<>();
         for (JsonElement element : array) {
             JsonObject object = element.getAsJsonObject();
+            Condition condition = object.has("condition")
+                    ? Condition.valueOf(object.get("condition").getAsString().toUpperCase(java.util.Locale.ROOT))
+                    : Condition.ANY;
             list.add(new Ingredient(object.get("item").getAsString(),
-                    object.get("count").getAsInt()));
+                    object.get("count").getAsInt(), condition));
         }
         return List.copyOf(list);
     }
