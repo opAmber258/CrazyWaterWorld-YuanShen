@@ -34,6 +34,24 @@
       ]
     },
     {
+      "id": "empty_fuel_rod",
+      "output": "barotrauma:empty_fuel_rod",
+      "count": 1,
+      "time": 5.0,
+      "money": 0,
+      "category": "Equipment",
+      "ingredients": [
+        {
+          "item": "barotrauma:lead",
+          "count": 2
+        },
+        {
+          "item": "barotrauma:steel",
+          "count": 1
+        }
+      ]
+    },
+    {
       "id": "flashlight",
       "output": "barotrauma:flashlight",
       "count": 1,
@@ -87,6 +105,24 @@
         },
         {
           "item": "barotrauma:fulgurium_fuel_rod",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "fulgurium_fuel_rod#empty",
+      "output": "barotrauma:fulgurium_fuel_rod",
+      "count": 1,
+      "time": 10.0,
+      "money": 0,
+      "category": "Equipment",
+      "ingredients": [
+        {
+          "item": "barotrauma:fulgurium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:empty_fuel_rod",
           "count": 1
         }
       ]
@@ -164,6 +200,83 @@
       ]
     },
     {
+      "id": "thorium_fuel_rod#empty",
+      "output": "barotrauma:thorium_fuel_rod",
+      "count": 1,
+      "time": 10.0,
+      "money": 0,
+      "category": "Equipment",
+      "ingredients": [
+        {
+          "item": "barotrauma:thorium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:empty_fuel_rod",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "uranium_fuel_rod",
+      "output": "barotrauma:uranium_fuel_rod",
+      "count": 1,
+      "time": 15.0,
+      "money": 0,
+      "category": "Equipment",
+      "ingredients": [
+        {
+          "item": "barotrauma:uranium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:steel",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:lead",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "uranium_fuel_rod#2",
+      "output": "barotrauma:uranium_fuel_rod",
+      "count": 1,
+      "time": 10.0,
+      "money": 0,
+      "category": "Equipment",
+      "ingredients": [
+        {
+          "item": "barotrauma:uranium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:uranium_fuel_rod",
+          "count": 1,
+          "condition": "low"
+        }
+      ]
+    },
+    {
+      "id": "uranium_fuel_rod#empty",
+      "output": "barotrauma:uranium_fuel_rod",
+      "count": 1,
+      "time": 10.0,
+      "money": 0,
+      "category": "Equipment",
+      "ingredients": [
+        {
+          "item": "barotrauma:uranium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:empty_fuel_rod",
+          "count": 1
+        }
+      ]
+    },
+    {
       "id": "volatile_fulgurium_fuel_rod",
       "output": "barotrauma:volatile_fulgurium_fuel_rod",
       "count": 1,
@@ -209,6 +322,28 @@
           "item": "barotrauma:volatile_fulgurium_fuel_rod",
           "count": 1,
           "condition": "low"
+        }
+      ]
+    },
+    {
+      "id": "volatile_fulgurium_fuel_rod#empty",
+      "output": "barotrauma:volatile_fulgurium_fuel_rod",
+      "count": 1,
+      "time": 25.0,
+      "money": 0,
+      "category": "Equipment",
+      "ingredients": [
+        {
+          "item": "barotrauma:thorium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:fulgurium",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:empty_fuel_rod",
+          "count": 1
         }
       ]
     },
@@ -684,6 +819,37 @@
         {
           "item": "barotrauma:potassium",
           "count": 1
+        }
+      ]
+    },
+    {
+      "id": "emptyfuelrod",
+      "input": "barotrauma:empty_fuel_rod",
+      "time": 10.0,
+      "outputs": [
+        {
+          "item": "barotrauma:lead",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:steel",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "fuelrod",
+      "input": "barotrauma:uranium_fuel_rod",
+      "time": 10.0,
+      "outputs": [
+        {
+          "item": "barotrauma:steel",
+          "count": 1
+        },
+        {
+          "item": "barotrauma:uranium",
+          "count": 1,
+          "condition": "above95"
         }
       ]
     },

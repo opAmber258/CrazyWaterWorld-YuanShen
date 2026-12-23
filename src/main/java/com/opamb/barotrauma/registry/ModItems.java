@@ -231,6 +231,8 @@ public final class ModItems {
             () -> new Item(new Item.Properties().durability(150)));
     public static final RegistryObject<Item> VOLATILE_FULGURIUM_FUEL_ROD = ITEMS.register("volatile_fulgurium_fuel_rod",
             () -> new Item(new Item.Properties().durability(400)));
+    public static final RegistryObject<Item> EMPTY_FUEL_ROD = ITEMS.register("empty_fuel_rod",
+            () -> new Item(new Item.Properties()));
 
     public static final RegistryObject<Item> DRAIN_OUTLET = blockItem("drain_outlet", ModBlocks.DRAIN_OUTLET);
 

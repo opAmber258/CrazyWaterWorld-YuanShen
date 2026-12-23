@@ -51,7 +51,8 @@ def load_mod_items() -> dict[str, str]:
     mapping: dict[str, str] = {}
     for item_id in ids:
         mapping[item_id.replace("_", "")] = item_id
-    # 原版挥发性棒的限定词在末尾，模组注册名则在开头。
+    # 原版铀棒不带 uranium 前缀，挥发性棒的限定词在末尾。
+    mapping["fuelrod"] = mapping["uraniumfuelrod"]
     mapping["fulguriumfuelrodvolatile"] = mapping["volatilefulguriumfuelrod"]
     return mapping
 
@@ -59,7 +60,7 @@ def load_mod_items() -> dict[str, str]:
 def self_test() -> None:
     """映射自检：辅助注册的物品也必须进映射（防止有效配方被静默删除）。"""
     mapping = load_mod_items()
-    for expected in ("metalcrate", "detonator", "battery"):
+    for expected in ("metalcrate", "detonator", "battery", "fuelrod", "emptyfuelrod"):
         if expected not in mapping:
             raise SystemExit("mapping missing " + expected)
     print("mapping self-test ok:", len(mapping), "items")
@@ -141,6 +142,29 @@ def parse_items(content: Path):
     return items, fabricates, deconstructs
 
 
+def add_rod_recipes(recipes: list[dict], decon: list[dict]) -> None:
+    """模组自有的空棒与简化制棒配方，独立 ID 保留原版配方及存档队列。"""
+    def material(name: str, count: int = 1) -> dict:
+        return {"item": f"barotrauma:{name}", "count": count}
+
+    def craft(output: str, suffix: str, seconds: float, *ingredients: dict) -> None:
+        recipes.append({
+            "id": output + suffix, "output": f"barotrauma:{output}", "count": 1,
+            "time": seconds, "money": 0, "category": "Equipment",
+            "ingredients": list(ingredients),
+        })
+
+    craft("empty_fuel_rod", "", 5.0, material("lead", 2), material("steel"))
+    for fuel in ("uranium", "thorium", "fulgurium"):
+        craft(f"{fuel}_fuel_rod", "#empty", 10.0, material(fuel), material("empty_fuel_rod"))
+    craft("volatile_fulgurium_fuel_rod", "#empty", 25.0,
+          material("thorium"), material("fulgurium"), material("empty_fuel_rod"))
+    decon.append({
+        "id": "emptyfuelrod", "input": "barotrauma:empty_fuel_rod", "time": 10.0,
+        "outputs": [material("lead"), material("steel")],
+    })
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true",
@@ -169,6 +193,7 @@ def main() -> int:
     def item_id(value: str) -> str:
         return value if ":" in value else f"barotrauma:{value}"
 
+    refillable = {"uranium_fuel_rod", "volatile_fulgurium_fuel_rod"}
     recipes = []
     skipped = {"output": 0, "ingredient": 0}
     used_ids: dict[str, int] = {}
@@ -194,7 +219,7 @@ def main() -> int:
         used_ids[out] = count
         recipe_id = out if count == 1 else f"{out}#{count}"
         category = entry["category"] or "Equipment"
-        if out == "volatile_fulgurium_fuel_rod":
+        if out in refillable:
             category = "Equipment"  # 和模组已有燃料棒同页
         recipes.append({
             "id": recipe_id,
@@ -208,10 +233,10 @@ def main() -> int:
                 for ing, amount in merged.items()
             ],
         })
-        if out == "volatile_fulgurium_fuel_rod":
+        if out in refillable:
             for ingredient in recipes[-1]["ingredients"]:
                 if ingredient["item"] == item_id(out):
-                    # 模组燃料棒耗尽消失，仅回填原作 maxcondition=0.1 内的旧棒。
+                    # 燃尽后为通用空棒，仅回填尚有余量且不超过 10% 的同种棒。
                     ingredient["condition"] = "low"
 
     decon = []
@@ -229,7 +254,7 @@ def main() -> int:
                 ok = False
                 break
             outputs.append({"item": item_id(mapped), "count": out["amount"]})
-            if source == "volatile_fulgurium_fuel_rod" and mapped in ("fulgurium", "thorium"):
+            if source in refillable and mapped in ("uranium", "fulgurium", "thorium"):
                 outputs[-1]["condition"] = "above95"
         if not ok or not outputs:
             continue
@@ -240,6 +265,7 @@ def main() -> int:
             "outputs": outputs,
         })
 
+    add_rod_recipes(recipes, decon)
     recipes.sort(key=lambda r: (r["category"], r["id"]))
     decon.sort(key=lambda r: r["id"])
     payload = {
