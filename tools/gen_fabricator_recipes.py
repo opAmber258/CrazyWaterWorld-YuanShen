@@ -165,6 +165,13 @@ def add_rod_recipes(recipes: list[dict], decon: list[dict]) -> None:
     })
 
 
+def recipe_order(recipe: dict) -> tuple:
+    # 加工台按列表下标选配方。新增配方放在末尾，避免改变旧版客户端使用的下标。
+    appended = (recipe["id"] == "empty_fuel_rod" or recipe["id"].endswith("#empty")
+                or recipe["output"] == "barotrauma:uranium_fuel_rod")
+    return appended, recipe["category"], recipe["id"]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true",
@@ -266,7 +273,7 @@ def main() -> int:
         })
 
     add_rod_recipes(recipes, decon)
-    recipes.sort(key=lambda r: (r["category"], r["id"]))
+    recipes.sort(key=recipe_order)
     decon.sort(key=lambda r: r["id"])
     payload = {
         "//": "由 tools/gen_fabricator_recipes.py 从本机 Barotrauma 内容生成，不要手改。",

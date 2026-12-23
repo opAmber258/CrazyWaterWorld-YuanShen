@@ -80,7 +80,7 @@ General code/shared-tool tasks read this file fully. Art-only tasks use the entr
 
 ## Current Project State
 
-- **雷素燃料棒与携带辐射**。普通棒保留 ID。挥发性棒耐久 400、额定燃料值 150，剩余 1～40 点可回填。铀、钍、雷素和挥发性雷素燃料棒正常燃尽后均在原槽位留下无辐射的空燃料棒。空棒可加工、拆解或装填四种燃料棒，装填挥发性棒需要 1 空棒、1 钍和 1 雷素块。服务端按 `barotrauma:radioactive` 标签每件每秒对携带者施加 1 点辐射病，受装备减免。见[配方与复测说明](../docs/VOLATILE_FULGURIUM.md)。
+- **雷素燃料棒与携带辐射**。普通棒保留 ID。挥发性棒耐久 400、额定燃料值 150，剩余 1～40 点可回填。铀、钍、雷素和挥发性雷素燃料棒正常燃尽后均在原槽位留下无辐射的空燃料棒。造船厂不把空棒计为燃料，保护模式保留空棒并只向空闲槽补给。空棒可加工、拆解或装填四种燃料棒，装填挥发性棒需要 1 空棒、1 钍和 1 雷素块。服务端按 `barotrauma:radioactive` 标签每件每秒对携带者施加 1 点辐射病，受装备减免。见[配方与复测说明](../docs/VOLATILE_FULGURIUM.md)。
 - **精神错乱 M1+M2 本地十通道幻觉切片（2026-12-11，零协议变更，协议保持 79）**：新增开发者物品 `psychosis_editor`、580×350 `ScaledScreen` 编辑器（选中高亮 + 悬停摘要）、十套零撞车情景预设（含 `INSTRUMENT_DRIFT` 与不锁自衰的 `DECAY_CYCLE`，切预设 2–3.5s 暖机首触发）、十通道语境导演器（含 `phantom_brownout` 假灯光电压跌落与 `phantom_telemetry` 假仪表读数）与 25 项定向测试。所有幻觉只在本机运行、零真实状态写入、不抢 `PostChain`、默认强度 0% 静默启动。M3 医疗病症与联机同步待后续展开。详见 [计划](../docs/PSYCHOSIS_PLAN.md) 和 [工作流](patterns/psychosis.md)。
 - **N4 实船航点保持（2026-12-09，协议 78）**。控制器持续用引擎制动，按固定质心目标分离平移和偏航，并用船核心实际位置判定保持。儒艮专服双端验证正前方接近、越点制动及单独调深各 30 秒，乙接舵能改变实船航速。见 [N4 双端验收](../docs/N4_STATION_KEEPING_20261209.md)。
 

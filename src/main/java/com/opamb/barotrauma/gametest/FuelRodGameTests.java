@@ -16,6 +16,8 @@ import com.opamb.barotrauma.medical.bridge.CarriedRadiation;
 import com.opamb.barotrauma.reactor.ReactorFuel;
 import com.opamb.barotrauma.registry.ModBlocks;
 import com.opamb.barotrauma.registry.ModItems;
+import com.opamb.barotrauma.world.shipyard.ShipyardSavedData;
+import com.opamb.barotrauma.world.shipyard.ShipyardShipPresetService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -48,7 +50,8 @@ public final class FuelRodGameTests {
         helper.assertTrue(empty.is(ModItems.EMPTY_FUEL_ROD.get()), "Empty rod output");
         var recycler = new DeconstructorBlockEntity(pos, ModBlocks.DECONSTRUCTOR.get().defaultBlockState());
         recycler.setItem(0, empty.copy());
-        helper.assertTrue(recycler.recipeForInput() == catalog.deconstruct(shell.outputId()),
+        var recycling = recycler.recipeForInput();
+        helper.assertTrue(recycling != null && recycling == catalog.deconstruct(shell.outputId()),
                 "Deconstructor recognizes an empty rod");
         machine.setItem(0, empty);
         for (String material : java.util.List.of("uranium", "thorium", "fulgurium")) {
@@ -68,6 +71,28 @@ public final class FuelRodGameTests {
         helper.assertTrue(machine.countAvailable(null, volatileFill) == 0
                 && FabricatorData.result(volatileFill).is(ModItems.VOLATILE_FULGURIUM_FUEL_ROD.get()),
                 "Fill an empty rod with thorium and fulgurium");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "fuel_rods", template = "empty_16x8x16")
+    public static void shipyardCapturesOnlyUsableFuel(GameTestHelper helper) {
+        var pos = helper.absolutePos(new BlockPos(3, 2, 3));
+        var level = helper.getLevel();
+        level.setBlock(pos, ModBlocks.REACTOR.get().defaultBlockState(), 2);
+        var reactor = (ReactorBlockEntity) level.getBlockEntity(pos);
+        var plot = new ShipyardSavedData().allocate(UUID.randomUUID());
+        plot.minX = plot.maxX = pos.getX();
+        plot.minZ = plot.maxZ = pos.getZ();
+        plot.maxY = pos.getY();
+        reactor.setItem(0, new ItemStack(ModItems.THORIUM_FUEL_ROD.get()));
+        reactor.setItem(1, new ItemStack(ModItems.EMPTY_FUEL_ROD.get()));
+        var mixed = ShipyardShipPresetService.captureFromPlotInWorld(level, plot, "mixed");
+        helper.assertTrue(mixed.fuelRodCount() == 1 && mixed.fuelRodId().equals("barotrauma:thorium_fuel_rod"),
+                "A spent rod must not replace the captured fuel type or increase its count");
+        reactor.setItem(0, ItemStack.EMPTY);
+        var empty = ShipyardShipPresetService.captureFromPlotInWorld(level, plot, "empty");
+        helper.assertTrue(empty.fuelRodCount() == 2 && empty.fuelRodId().equals("barotrauma:uranium_fuel_rod"),
+                "With only empty rods, keep the default two uranium rods");
         helper.succeed();
     }
 
