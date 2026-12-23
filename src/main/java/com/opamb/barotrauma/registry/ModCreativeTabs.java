@@ -95,6 +95,7 @@ public final class ModCreativeTabs {
                         output.accept(ModItems.THORIUM_FUEL_ROD.get());
                         output.accept(ModItems.FULGURIUM_FUEL_ROD.get());
                         output.accept(ModItems.VOLATILE_FULGURIUM_FUEL_ROD.get());
+                        output.accept(ModItems.EMPTY_FUEL_ROD.get());
                         output.accept(ModItems.DRAIN_OUTLET.get());
                         output.accept(ModItems.IRON_LADDER.get());
                         output.accept(ModItems.COILGUN.get());

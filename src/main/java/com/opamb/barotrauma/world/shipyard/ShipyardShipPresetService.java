@@ -10,6 +10,7 @@ import com.opamb.barotrauma.blockentity.DrainPumpBlockEntity;
 import com.opamb.barotrauma.blockentity.ReactorBlockEntity;
 import com.opamb.barotrauma.blockentity.SupercapacitorBlockEntity;
 import com.opamb.barotrauma.equipment.ItemSubSlot;
+import com.opamb.barotrauma.reactor.ReactorFuel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -291,16 +292,7 @@ public final class ShipyardShipPresetService {
                     }
                     nbt.put("ReactorState", state);
                 }
-                boolean hasFuel = !nbt.getList("Items", Tag.TAG_COMPOUND).isEmpty();
-                if ((!preserve || !hasFuel) && preset.fuelRodCount() > 0 && !preset.fuelRodId().isBlank()) {
-                    ListTag items = new ListTag();
-                    int rods = Math.min(4, preset.fuelRodCount());
-                    for (int slot = 0; slot < rods; slot++) {
-                        items.add(makeSlotItem(slot, preset.fuelRodId(), 1, null));
-                    }
-                    nbt.put("Items", items);
-                    fuelRodsLoaded += rods;
-                }
+                fuelRodsLoaded += supplyReactor(nbt, preset, preserve);
             }
 
             // 蓄电池充能与方块状态同步
@@ -597,7 +589,7 @@ public final class ShipyardShipPresetService {
                 int rods = 0;
                 for (int s = 0; s < reactor.getContainerSize(); s++) {
                     ItemStack st = reactor.getItem(s);
-                    if (!st.isEmpty()) {
+                    if (ReactorFuel.fuelValue(st) > 0.0D) {
                         rods++;
                         ResourceLocation key = BuiltInRegistries.ITEM.getKey(st.getItem());
                         if (key != null) {
@@ -786,6 +778,40 @@ public final class ShipyardShipPresetService {
         created.putString("id", beId);
         blockTag.put("nbt", created);
         return created;
+    }
+
+    // 结构预设也在没有运行时注册表的环境中使用，直接检查存档里的物品 ID。
+    private static boolean isFuelRodId(String id) {
+        return switch (id) {
+            case "barotrauma:uranium_fuel_rod", "barotrauma:thorium_fuel_rod",
+                    "barotrauma:fulgurium_fuel_rod", "barotrauma:volatile_fulgurium_fuel_rod" -> true;
+            default -> false;
+        };
+    }
+
+    private static int supplyReactor(CompoundTag reactor, ShipyardShipPreset preset, boolean preserve) {
+        if (preset.fuelRodCount() <= 0 || !isFuelRodId(preset.fuelRodId())) {
+            return 0;
+        }
+        ListTag items = preserve ? reactor.getList("Items", Tag.TAG_COMPOUND) : new ListTag();
+        boolean[] occupied = new boolean[ReactorBlockEntity.FUEL_SLOTS];
+        for (int i = 0; i < items.size(); i++) {
+            CompoundTag item = items.getCompound(i);
+            int slot = item.getByte("Slot") & 255;
+            if (slot >= occupied.length) continue;
+            if (isFuelRodId(item.getString("id"))) return 0;
+            // 空棒仍属于玩家，保护模式只向空闲槽位补给。
+            occupied[slot] = true;
+        }
+        int loaded = 0;
+        for (int slot = 0; slot < occupied.length && loaded < preset.fuelRodCount(); slot++) {
+            if (!occupied[slot]) {
+                items.add(makeSlotItem(slot, preset.fuelRodId(), 1, null));
+                loaded++;
+            }
+        }
+        reactor.put("Items", items);
+        return loaded;
     }
 
     private static CompoundTag makeSlotItem(int slot, String itemId, int count, @Nullable String containedId) {

@@ -2,6 +2,9 @@ package com.opamb.barotrauma.gametest;
 
 import com.mojang.authlib.GameProfile;
 import com.opamb.barotrauma.BarotraumaMod;
+import com.opamb.barotrauma.blockentity.DeconstructorBlockEntity;
+import com.opamb.barotrauma.blockentity.FabricatorBlockEntity;
+import com.opamb.barotrauma.blockentity.ReactorBlockEntity;
 import com.opamb.barotrauma.equipment.BagManager;
 import com.opamb.barotrauma.equipment.EquipmentData;
 import com.opamb.barotrauma.equipment.EquipmentItems;
@@ -11,9 +14,15 @@ import com.opamb.barotrauma.medical.affliction.AfflictionContainer;
 import com.opamb.barotrauma.medical.affliction.AfflictionType;
 import com.opamb.barotrauma.medical.bridge.CarriedRadiation;
 import com.opamb.barotrauma.reactor.ReactorFuel;
+import com.opamb.barotrauma.registry.ModBlocks;
 import com.opamb.barotrauma.registry.ModItems;
+import com.opamb.barotrauma.world.shipyard.ShipyardSavedData;
+import com.opamb.barotrauma.world.shipyard.ShipyardShipPresetService;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -25,6 +34,107 @@ import java.util.UUID;
 @PrefixGameTestTemplate(false)
 public final class FuelRodGameTests {
     private FuelRodGameTests() {}
+
+    @GameTest(batch = "fuel_rods", template = "empty_16x8x16")
+    public static void fuelRodMachineInputs(GameTestHelper helper) {
+        var pos = helper.absolutePos(new BlockPos(4, 2, 4));
+        var machine = new FabricatorBlockEntity(pos, ModBlocks.FABRICATOR.get().defaultBlockState());
+        var catalog = FabricatorData.catalog();
+        var shell = catalog.recipe("empty_fuel_rod");
+        machine.setItem(0, new ItemStack(ModItems.STEEL.get()));
+        machine.setItem(1, new ItemStack(ModItems.LEAD.get()));
+        helper.assertTrue(machine.countAvailable(null, shell) == 1, "One lead is insufficient");
+        machine.setItem(1, new ItemStack(ModItems.LEAD.get(), 2));
+        helper.assertTrue(machine.countAvailable(null, shell) == 0, "Two lead and steel make an empty rod");
+        var empty = FabricatorData.result(shell);
+        helper.assertTrue(empty.is(ModItems.EMPTY_FUEL_ROD.get()), "Empty rod output");
+        var recycler = new DeconstructorBlockEntity(pos, ModBlocks.DECONSTRUCTOR.get().defaultBlockState());
+        recycler.setItem(0, empty.copy());
+        var recycling = recycler.recipeForInput();
+        helper.assertTrue(recycling != null && recycling == catalog.deconstruct(shell.outputId()),
+                "Deconstructor recognizes an empty rod");
+        machine.setItem(0, empty);
+        for (String material : java.util.List.of("uranium", "thorium", "fulgurium")) {
+            machine.setItem(1, new ItemStack(FabricatorData.item("barotrauma:" + material)));
+            var fill = catalog.recipe(material + "_fuel_rod#empty");
+            helper.assertTrue(machine.countAvailable(null, fill) == 0, "Fill with " + material);
+            var rod = FabricatorData.result(fill);
+            helper.assertTrue(ReactorFuel.isFuel(rod) && ReactorFuel.conditionPercent(rod) == 100,
+                    "Filling must produce a full rod");
+        }
+        machine.setItem(0, new ItemStack(ModItems.THORIUM.get()));
+        machine.setItem(1, new ItemStack(ModItems.FULGURIUM.get()));
+        var volatileFill = catalog.recipe("volatile_fulgurium_fuel_rod#empty");
+        helper.assertTrue(machine.countAvailable(null, volatileFill) == 1,
+                "Thorium and fulgurium alone must not make a volatile rod");
+        machine.setItem(2, empty.copy());
+        helper.assertTrue(machine.countAvailable(null, volatileFill) == 0
+                && FabricatorData.result(volatileFill).is(ModItems.VOLATILE_FULGURIUM_FUEL_ROD.get()),
+                "Fill an empty rod with thorium and fulgurium");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "fuel_rods", template = "empty_16x8x16")
+    public static void shipyardCapturesOnlyUsableFuel(GameTestHelper helper) {
+        var pos = helper.absolutePos(new BlockPos(3, 2, 3));
+        var level = helper.getLevel();
+        level.setBlock(pos, ModBlocks.REACTOR.get().defaultBlockState(), 2);
+        var reactor = (ReactorBlockEntity) level.getBlockEntity(pos);
+        var plot = new ShipyardSavedData().allocate(UUID.randomUUID());
+        plot.minX = plot.maxX = pos.getX();
+        plot.minZ = plot.maxZ = pos.getZ();
+        plot.maxY = pos.getY();
+        reactor.setItem(0, new ItemStack(ModItems.THORIUM_FUEL_ROD.get()));
+        reactor.setItem(1, new ItemStack(ModItems.EMPTY_FUEL_ROD.get()));
+        var mixed = ShipyardShipPresetService.captureFromPlotInWorld(level, plot, "mixed");
+        helper.assertTrue(mixed.fuelRodCount() == 1 && mixed.fuelRodId().equals("barotrauma:thorium_fuel_rod"),
+                "A spent rod must not replace the captured fuel type or increase its count");
+        reactor.setItem(0, ItemStack.EMPTY);
+        var empty = ShipyardShipPresetService.captureFromPlotInWorld(level, plot, "empty");
+        helper.assertTrue(empty.fuelRodCount() == 2 && empty.fuelRodId().equals("barotrauma:uranium_fuel_rod"),
+                "With only empty rods, keep the default two uranium rods");
+        helper.succeed();
+    }
+
+    @GameTest(batch = "fuel_rods", template = "empty_16x8x16")
+    public static void allRodsLeaveEmptyShells(GameTestHelper helper) {
+        var pos = helper.absolutePos(new BlockPos(3, 2, 3));
+        var block = ModBlocks.REACTOR.get().defaultBlockState();
+        var reactor = new ReactorBlockEntity(pos, block);
+        var rods = java.util.List.of(ModItems.URANIUM_FUEL_ROD, ModItems.THORIUM_FUEL_ROD,
+                ModItems.FULGURIUM_FUEL_ROD, ModItems.VOLATILE_FULGURIUM_FUEL_ROD);
+        for (int i = 0; i < rods.size(); i++) {
+            var rod = new ItemStack(rods.get(i).get());
+            rod.setDamageValue(rod.getMaxDamage() - 1);
+            reactor.setItem(i, rod);
+        }
+        helper.assertTrue(reactor.availableFuel() == 480, "All four rods still have fuel");
+        reactor.state().setPowerOn(true);
+        reactor.state().setAutoTemp(false);
+        reactor.state().setTargetFission(50);
+        // 将四格都推进到最后一点消耗前，走正常服务端 tick，无需长时间等待。
+        var tag = reactor.saveWithoutMetadata();
+        var carry = tag.getList("ReactorBurn", Tag.TAG_DOUBLE);
+        for (int i = 0; i < rods.size(); i++) {
+            carry.set(i, DoubleTag.valueOf(0.999999));
+        }
+        reactor.load(tag);
+        ReactorBlockEntity.serverTick(helper.getLevel(), pos, block, reactor);
+        helper.assertTrue(reactor.availableFuel() == 0, "Empty rods cannot supply fuel");
+        var restored = new ReactorBlockEntity(pos, block);
+        restored.load(reactor.saveWithoutMetadata());
+        for (int i = 0; i < rods.size(); i++) {
+            var empty = restored.getItem(i);
+            helper.assertTrue(empty.is(ModItems.EMPTY_FUEL_ROD.get()) && empty.getCount() == 1,
+                    "Expected one empty rod in slot " + i);
+            helper.assertTrue(!restored.canPlaceItem(i, empty) && ReactorFuel.conditionPercent(empty) == 0,
+                    "Cannot insert an empty rod as fuel");
+            helper.assertTrue(restored.removeItem(i, 1).is(ModItems.EMPTY_FUEL_ROD.get()),
+                    "Player can remove the empty rod");
+        }
+        helper.assertTrue(restored.isEmpty(), "No duplicate shells");
+        helper.succeed();
+    }
 
     @GameTest(batch = "fuel_rods", template = "empty_16x8x16")
     public static void volatileRodFuelAndRefill(GameTestHelper helper) {
@@ -60,6 +170,9 @@ public final class FuelRodGameTests {
         var rod = new ItemStack(ModItems.VOLATILE_FULGURIUM_FUEL_ROD.get());
         var type = AfflictionType.RADIATION;
         try {
+            inv.setItem(0, new ItemStack(ModItems.EMPTY_FUEL_ROD.get()));
+            CarriedRadiation.applySecond(player, patient);
+            helper.assertTrue(patient.totalStrength(type) == 0, "Empty rod must not irradiate");
             inv.setItem(0, new ItemStack(ModItems.FULGURIUM_FUEL_ROD.get()));
             CarriedRadiation.applySecond(player, patient);
             helper.assertTrue(patient.totalStrength(type) == 0, "Normal rod must not irradiate");

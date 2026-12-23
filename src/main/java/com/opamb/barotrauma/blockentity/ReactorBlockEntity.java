@@ -8,6 +8,7 @@ import com.opamb.barotrauma.medical.affliction.Limb;
 import com.opamb.barotrauma.reactor.ReactorFuel;
 import com.opamb.barotrauma.reactor.ReactorState;
 import com.opamb.barotrauma.registry.ModBlockEntities;
+import com.opamb.barotrauma.registry.ModItems;
 import com.opamb.barotrauma.ship.DeviceConditionSmoke;
 import com.opamb.barotrauma.ship.PowerConnection;
 import com.opamb.barotrauma.registry.ModSounds;
@@ -69,7 +70,7 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
         beaconCapacity = capacity;
         state.setBeaconCapacity(capacity);
         if (active) {
-            setItem(0, new ItemStack(com.opamb.barotrauma.registry.ModItems.URANIUM_FUEL_ROD.get()));
+            setItem(0, new ItemStack(ModItems.URANIUM_FUEL_ROD.get()));
             setAutoTemp(true);
             setPowerOn(true);
         }
@@ -272,7 +273,7 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
         }
     }
 
-    /** 每 tick 按当前裂变速率烧每根燃料棒；烧完清空该格。 */
+    /** 每 tick 按当前裂变速率烧每根燃料棒；正常燃尽后在原槽位留下空燃料棒。 */
     private void burnFuel(double dt) {
         if (state.meltedDown()) {
             return;
@@ -300,7 +301,7 @@ public class ReactorBlockEntity extends BlockEntity implements Container, Repair
             }
             int damage = stack.getDamageValue() + whole;
             if (damage >= max) {
-                fuel.set(i, ItemStack.EMPTY);
+                fuel.set(i, new ItemStack(ModItems.EMPTY_FUEL_ROD.get()));
                 burnCarry[i] = 0.0D;
             } else {
                 stack.setDamageValue(damage);

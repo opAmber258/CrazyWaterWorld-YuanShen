@@ -95,10 +95,8 @@ public class FabricatorScreen extends ScaledContainerScreen<FabricatorMenu> {
         return selectedId == null ? null : FabricatorData.catalog().recipe(selectedId);
     }
 
+    /** 加工台列表统一显示产物物品名，不区分装填、回填或原始制作配方。 */
     private static Component recipeName(FabricatorCatalog.Recipe recipe, ItemStack result) {
-        if (recipe.ingredients().stream().anyMatch(i -> i.condition() == FabricatorCatalog.Condition.LOW)) {
-            return Component.translatable("gui.barotrauma.fabricator.refill", result.getHoverName());
-        }
         return result.getHoverName();
     }
 

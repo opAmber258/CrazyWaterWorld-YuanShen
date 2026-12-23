@@ -109,6 +109,33 @@ class ShipyardShipPresetTest {
     }
 
     @Test
+    void emptyRodsDoNotCountAsFuelOrGetOverwrittenWhenPreservingSupplies() {
+        var ship = ShipyardBuiltins.buildSubmarineTag(13, 6, 7);
+        var preset = ShipyardShipPreset.scout();
+        ShipyardShipPresetService.applyToStructureTag(ship, BlockPos.ZERO, preset, false);
+        var reactor = ship.getList("blocks", Tag.TAG_COMPOUND).stream()
+                .map(block -> ((CompoundTag) block).getCompound("nbt"))
+                .filter(tag -> tag.contains("ReactorState")).findFirst().orElseThrow();
+        reactor.getList("Items", Tag.TAG_COMPOUND).getCompound(0).putString("id", "barotrauma:empty_fuel_rod");
+        var refill = ShipyardShipPresetService.applyToStructureTag(ship, BlockPos.ZERO, preset, false);
+        assertEquals(1, refill.fuelRodsLoaded());
+        var slots = reactor.getList("Items", Tag.TAG_COMPOUND);
+        assertEquals("barotrauma:empty_fuel_rod", slots.getCompound(0).getString("id"));
+        assertEquals("barotrauma:uranium_fuel_rod", slots.getCompound(1).getString("id"));
+        assertEquals(1, slots.getCompound(1).getByte("Slot"));
+        assertEquals(0, ShipyardShipPresetService.applyToStructureTag(ship, BlockPos.ZERO, preset, false).fuelRodsLoaded());
+    }
+
+    @Test
+    void emptyRodPresetCannotSupplyFuel() {
+        var ship = ShipyardBuiltins.buildSubmarineTag(13, 6, 7);
+        var preset = ShipyardShipPreset.fromJson("""
+                {"reactor":{"fuelRodId":"barotrauma:empty_fuel_rod","fuelRodCount":2}}
+                """);
+        assertEquals(0, ShipyardShipPresetService.applyToStructureTag(ship, BlockPos.ZERO, preset, true).fuelRodsLoaded());
+    }
+
+    @Test
     void autoWiringNeverCreatesCycleWithExistingDownstreamJunctionBox() {
         // R(0,2,0) 无上级，A(5,2,0) 已手工连向 B(6,2,0)，B(6,2,0) 无上级；
         // 补线后必须保留 A->B 并让 B 连向已连通根的 R，不得生成 B->A 环路。
